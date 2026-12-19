@@ -10,6 +10,8 @@
     <!-- Synchros planifiées sans être coupées par l'optimisation de batterie. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Nom du Wi-Fi (option « seulement sur mon Wi-Fi »), demandé seulement quand elle est activée. -->
+    <!-- Android 12+ : la position précise se demande toujours avec la position approximative. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
