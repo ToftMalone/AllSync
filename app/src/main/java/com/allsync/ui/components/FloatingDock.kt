@@ -4,6 +4,7 @@ package com.allsync.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -12,14 +13,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -51,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.allsync.R
 import com.allsync.nav.Tab
 import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.LocalReduceMotion
 import com.allsync.ui.theme.Motion
 import com.allsync.ui.theme.Shadows
 import com.allsync.ui.theme.Sym
@@ -69,8 +67,10 @@ private val FabShape = RoundedCornerShape(20.dp)
 fun FloatingDock(tab: Tab, onTab: (Tab) -> Unit, onHome: () -> Unit, modifier: Modifier = Modifier) {
     val haptics = AllSyncTheme.haptics
     // Petit écrasement élastique d'ART, ici au changement d'onglet.
+    val reduce = LocalReduceMotion.current
     val squash = remember { Animatable(0f) }
     LaunchedEffect(tab) {
+        if (reduce) return@LaunchedEffect
         squash.snapTo(1f)
         launch { squash.animateTo(0f, spring(0.5f, 500f)) }
     }
@@ -169,7 +169,7 @@ private val TabEnd = 18.dp
 
 /** FAB « Nouveau job » de l'Accueil : carré arrondi de 64, `primary`, icône `add` 28. */
 @Composable
-fun NewJobFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun NewJobFab(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val haptics = AllSyncTheme.haptics
     val label = stringResource(R.string.new_job)
     Box(
@@ -178,15 +178,19 @@ fun NewJobFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .dropShadow(FabShape, Shadow(radius = 24.dp, color = Shadows.Fab, offset = DpOffset(0.dp, 8.dp)))
             .clip(FabShape)
             .background(cs.primary)
-            .clickable(role = Role.Button) { haptics.tick(); onClick() },
+            .clickable(enabled = enabled, role = Role.Button) { haptics.tick(); onClick() },
         contentAlignment = Alignment.Center,
     ) { Symbol(Sym.Add, size = 28.dp, tint = cs.onPrimary, description = label) }
 }
 
 /**
- * Le dock en bas de l'écran, 24 dp au-dessus de la barre de navigation, avec le FAB à sa droite sur l'Accueil.
- * Il monte avec un ressort quand on revient aux onglets et descend quand une page s'ouvre (ART DockLayer) ; un dégradé
- * fond la page sous lui. Le FAB apparaît avec `pop` quand on revient sur l'onglet Jobs.
+ * Le dock en bas de l'écran, 24 dp au-dessus de la barre de navigation, avec le FAB à sa droite sur l'Accueil, le tout
+ * centré. Il monte avec un ressort quand on revient aux onglets et descend quand une page s'ouvre (ART DockLayer) ; un
+ * dégradé fond la page sous lui.
+ *
+ * Changement d'onglet (SPEC 10.A-12) : le FAB entre avec `pop` (échelle 0,4 → 1, rotation −40° → 0, ressort 0,55 /
+ * 420) et sort avec le même geste à l'envers, sans rebond ; sa place (8 + 64 dp) s'ouvre ou se referme avec
+ * `Motion.standard()`, si bien que le dock glisse pour rester centré.
  */
 @Composable
 fun DockLayer(
@@ -198,30 +202,40 @@ fun DockLayer(
     onNewJob: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    val hidden = with(density) { 180.dp.toPx() }
-    val offset = remember { Animatable(if (visible) 0f else hidden) }
-    LaunchedEffect(visible) {
-        if (visible) offset.animateTo(0f, spring(0.6f, 500f))
-        else offset.animateTo(hidden, tween(350, easing = Motion.EmphasizedAccelerate))
+    val reduce = LocalReduceMotion.current
+    val fab = remember { Animatable(if (showFab) 1f else 0f) }
+    LaunchedEffect(showFab, reduce) {
+        val target = if (showFab) 1f else 0f
+        when {
+            reduce -> fab.snapTo(target)
+            showFab -> fab.animateTo(1f, spring(0.55f, 420f))
+            else -> fab.animateTo(0f, spring(1f, 420f))
+        }
     }
-    if (!visible && offset.value >= hidden) return
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-        // La page se fond sous le dock au lieu de buter dessus ; le dégradé part avec lui et ne prend aucun toucher.
-        Box(
-            Modifier.fillMaxWidth().height(150.dp).graphicsLayer { translationY = offset.value * 0.8f }
-                .background(Brush.verticalGradient(listOf(Color.Transparent, cs.background.copy(alpha = 0.92f), cs.background))),
-        )
-        Row(
-            Modifier
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 24.dp)
-                .graphicsLayer { translationY = offset.value },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    val slot by animateDpAsState(
+        if (showFab) FabSlot else 0.dp,
+        if (reduce) snap() else Motion.standard(),
+        label = "fabSlot",
+    )
+    BottomLayer(visible, modifier, insets = WindowInsets.navigationBars, enterOnStart = false) { offset ->
+        Row(Modifier.graphicsLayer { translationY = offset() }, verticalAlignment = Alignment.CenterVertically) {
             FloatingDock(tab, onTab, onHome)
-            if (showFab) NewJobFab(onNewJob, Modifier.pop(key = tab))
+            // La place du FAB : elle s'ouvre et se referme en ressort, le FAB y entre (ou en sort) sans être écrasé.
+            Box(Modifier.width(slot).height(64.dp), contentAlignment = Alignment.CenterStart) {
+                if (showFab || fab.value > 0.01f) {
+                    NewJobFab(
+                        onNewJob,
+                        Modifier
+                            .wrapContentWidth(Alignment.Start, unbounded = true)
+                            .padding(start = FabGap)
+                            .popLayer { fab.value },
+                        enabled = showFab,
+                    )
+                }
+            }
         }
     }
 }
+
+private val FabGap = 8.dp
+private val FabSlot = FabGap + 64.dp
