@@ -1,33 +1,486 @@
 package com.allsync.ui.screens.config
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
-import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageAuth
+import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.AllSyncFilterChip
+import com.allsync.ui.components.BottomActions
+import com.allsync.ui.components.FieldLabel
+import com.allsync.ui.components.FilledField
+import com.allsync.ui.components.IconActionButton
+import com.allsync.ui.components.PageHeader
+import com.allsync.ui.components.PasswordField
+import com.allsync.ui.components.PillButton
+import com.allsync.ui.components.PillStyle
+import com.allsync.ui.components.Symbol
+import com.allsync.ui.components.TextPillButton
+import com.allsync.ui.components.TileGrid
+import com.allsync.ui.components.pop
+import com.allsync.ui.components.shapeSpec
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.Motion
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.rf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Ajouter (ou modifier) un stockage (maquette `AjoutStockage.dc.html`), pré-rempli d'après [args]. Sert dans l'app
  * (pile de pages) et dans le parcours d'accueil : [onClose] reçoit l'id du stockage enregistré, ou null pour Retour.
+ *
+ * Choix du type en grille 2 × 2 (SPEC 10.A Q2 : la clé USB et la carte SD sont retirées), formulaire propre à chaque
+ * type (SPEC §10 Q35 : partage SMB, mot de passe ou clé SFTP, URL WebDAV, FTPS explicite ou implicite, port par défaut
+ * selon le type), « Chercher sur le réseau local » dans une feuille, « Tester » qui montre son résultat dans le bouton,
+ * « Enregistrer ». En modification, une corbeille dans l'en-tête supprime le stockage.
  */
 @Composable
 fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: (savedStorageId: Long?) -> Unit) {
-    PlaceholderScreen(
-        title = stringResource(R.string.screen_ajout_stockage),
-        details = listOfNotNull(args.preset?.name, args.host, args.editStorageId?.let { "editStorageId = $it" })
-            .joinToString(" · ").ifEmpty { null },
-        links = listOf(
-            PlaceholderLink(stringResource(R.string.action_back)) { onClose(null) },
-            PlaceholderLink(stringResource(R.string.action_save)) {
-                val existing = args.editStorageId?.let(vm.repository::storage)
-                val type = args.preset ?: StorageType.SMB
-                val storage = existing ?: Storage(id = 0, type = type, name = args.host ?: type.name, host = args.host)
-                onClose(vm.repository.saveStorage(storage))
+    val repo = vm.repository
+    // Gardé tel qu'à l'ouverture : après « Supprimer », l'en-tête ne repasse pas à « Ajouter » pendant la sortie.
+    val existing = remember(args) { args.editStorageId?.let(repo::storage) }
+    val names = defaultNames()
+    val form = rememberSaveable(args, saver = StorageForm.Saver) {
+        if (existing != null) StorageForm.from(existing) else StorageForm.new(args.preset, args.host) { names.getValue(it) }
+    }
+    val haptics = AllSyncTheme.haptics
+    val scope = rememberCoroutineScope()
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) form.updateKey(displayName(context, uri) ?: uri.lastPathSegment)
+    }
+
+    fun runTest() {
+        if (form.test == TestState.Testing) return
+        haptics.tick()
+        if (!form.canTest) {
+            form.test = TestState.Failed(incomplete = true)
+            return
+        }
+        form.test = TestState.Testing
+        val target = form.target
+        scope.launch {
+            // Pas encore de vrai moteur : un stockage connu hors ligne échoue, les autres répondent.
+            delay(1_200)
+            if (form.test != TestState.Testing) return@launch
+            val known = repo.storages.value.firstOrNull { it.host == target && it.id != existing?.id }
+                ?: existing?.takeIf { it.host == target }
+            form.test = if (known?.status == StorageStatus.Offline) TestState.Failed(incomplete = false) else TestState.Ok
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE) {
+            PageHeader.DetailSub(
+                title = stringResource(if (existing != null) R.string.cfg_edit_title else R.string.cfg_add_title),
+                onBack = { onClose(null) },
+            ) {
+                if (existing != null) {
+                    IconActionButton(Sym.Delete, onClick = { deleting = true }, label = stringResource(R.string.cfg_add_delete))
+                }
+            }
+
+            TypeGrid(form.type, onSelect = { form.selectType(it) { t -> names.getValue(t) } }, Modifier.padding(top = 16.dp))
+
+            StorageFields(form, onPickKey = { keyPicker.launch(arrayOf("*/*")) }, modifier = Modifier.padding(top = 20.dp))
+
+            TestMessage(form)
+
+            TextPillButton(
+                stringResource(R.string.cfg_add_search),
+                onClick = { haptics.tick(); searching = true },
+                modifier = Modifier.padding(top = 12.dp),
+                icon = Sym.Wifi,
+            )
+        }
+
+        BottomActions(Modifier.align(Alignment.BottomCenter)) {
+            TestButton(form.test, onClick = ::runTest, modifier = Modifier.weight(1f))
+            PillButton(
+                stringResource(R.string.cfg_add_save),
+                onClick = {
+                    haptics.confirm()
+                    onClose(repo.saveStorage(form.toStorage(existing)))
+                },
+                modifier = Modifier.weight(2f),
+                enabled = form.canSave,
+            )
+        }
+    }
+
+    if (searching) {
+        NetworkSearchSheet(
+            vm = vm,
+            onPick = { device ->
+                form.applyDevice(device) { names.getValue(it) }
+                searching = false
+            },
+            onDismiss = { searching = false },
+        )
+    }
+
+    if (deleting && existing != null) {
+        val jobs by repo.jobs.collectAsStateWithLifecycle()
+        val users = jobs.count { it.source.storageId == existing.id || it.destination.storageId == existing.id }
+        if (users > 0) {
+            InfoDialog(
+                title = stringResource(R.string.cfg_add_delete_blocked_title),
+                text = pluralStringResource(R.plurals.cfg_add_delete_blocked_text, users, existing.name, users),
+                onDismiss = { deleting = false },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { deleting = false },
+                title = { Text(stringResource(R.string.cfg_add_delete_title)) },
+                text = {
+                    Text(stringResource(R.string.cfg_add_delete_text, existing.name), style = rf(14, 20), color = cs.onSurfaceVariant)
+                },
+                confirmButton = {
+                    TextButton({
+                        deleting = false
+                        haptics.confirm()
+                        repo.deleteStorage(existing.id)
+                        onClose(null)
+                    }) { Text(stringResource(R.string.cfg_add_delete_confirm), color = cs.error) }
+                },
+                dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.cfg_cancel)) } },
+            )
+        }
+    }
+}
+
+/** Place laissée sous le formulaire : les boutons du bas (56) et leurs 24 dp de marge, plus 24 dp d'air. */
+private val BOTTOM_SPACE = 104.dp
+
+/** Nom proposé pour chaque type tant qu'on n'en a pas tapé un (« NAS », « Serveur », « Cloud perso », « Serveur FTP »). */
+@Composable
+private fun defaultNames(): Map<StorageType, String> = mapOf(
+    StorageType.PHONE to stringResource(R.string.screen_stockages),
+    StorageType.SMB to stringResource(R.string.cfg_default_name_smb),
+    StorageType.SFTP to stringResource(R.string.cfg_default_name_sftp),
+    StorageType.WEBDAV to stringResource(R.string.cfg_default_name_webdav),
+    StorageType.FTP to stringResource(R.string.cfg_default_name_ftp),
+)
+
+@Composable
+private fun typeLabel(type: StorageType): String = when (type) {
+    StorageType.SMB -> stringResource(R.string.cfg_type_smb)
+    StorageType.SFTP -> stringResource(R.string.cfg_type_sftp)
+    StorageType.WEBDAV -> stringResource(R.string.cfg_type_webdav)
+    StorageType.FTP -> stringResource(R.string.cfg_type_ftp)
+    StorageType.PHONE -> stringResource(R.string.cfg_storages_internal)
+}
+
+/**
+ * Le choix du type : grille 2 × 2, écart 8, tuiles de 64 dp, rayon 20, icône 20 à 4 dp d'un texte 13/600. Choisie :
+ * container du type, contour 2 dp intérieur couleur du type ; sinon `surfaceContainer`, icône couleur du type.
+ */
+@Composable
+private fun TypeGrid(selected: StorageType, onSelect: (StorageType) -> Unit, modifier: Modifier) {
+    val groupLabel = stringResource(R.string.cfg_add_type_group)
+    TileGrid(FormTypes, modifier.selectableGroup().semantics { contentDescription = groupLabel }) { type, _, cell ->
+        TypeTile(type, type == selected, onClick = { onSelect(type) }, modifier = cell)
+    }
+}
+
+@Composable
+private fun TypeTile(type: StorageType, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val roles = AllSyncTheme.storage[type]
+    val haptics = AllSyncTheme.haptics
+    val shape = RoundedCornerShape(20.dp)
+    val spec = tween<Color>(250, easing = Motion.Emphasized)
+    val bg by animateColorAsState(if (selected) roles.container else cs.surfaceContainer, spec, label = "typeBg")
+    val fg by animateColorAsState(if (selected) roles.onContainer else cs.onSurface, spec, label = "typeFg")
+    val icon by animateColorAsState(if (selected) roles.onContainer else roles.accent, spec, label = "typeIcon")
+    val edge by animateColorAsState(if (selected) roles.accent else roles.accent.copy(alpha = 0f), spec, label = "typeEdge")
+    Column(
+        modifier
+            .height(64.dp)
+            .clip(shape)
+            .background(bg)
+            .border(2.dp, edge, shape)
+            .selectable(selected, role = Role.RadioButton) {
+                if (!selected) haptics.segment()
+                onClick()
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Symbol(type.shapeSpec().icon, size = 20.dp, tint = icon, description = null)
+        Text(typeLabel(type), style = rf(13, 18, 600), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Les champs du formulaire, écart 12 ; ceux qui ne valent que pour un type apparaissent et disparaissent en dépliant. */
+@Composable
+private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Modifier) {
+    val type = form.type
+    Column(modifier.fillMaxWidth()) {
+        FilledField(
+            form.name, form::updateName, label = stringResource(R.string.cfg_add_name),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        )
+        Appear(type == StorageType.WEBDAV) {
+            FilledField(
+                form.url, form::updateUrl, label = stringResource(R.string.cfg_add_url),
+                placeholder = stringResource(R.string.cfg_add_url_hint),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        }
+        Appear(type != StorageType.WEBDAV) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledField(
+                    form.host, form::updateHost, Modifier.weight(1f), label = stringResource(R.string.cfg_add_host),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                )
+                FilledField(
+                    form.port, form::updatePort, Modifier.width(96.dp), label = stringResource(R.string.cfg_add_port),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+        }
+        Appear(type == StorageType.SMB) {
+            FilledField(
+                form.share, form::updateShare, label = stringResource(R.string.cfg_add_share),
+                placeholder = stringResource(R.string.cfg_add_share_hint),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        }
+        Appear(type == StorageType.FTP) {
+            ChoiceChips(
+                label = stringResource(R.string.cfg_add_ftp_security),
+                options = listOf(
+                    FtpSecurity.None to stringResource(R.string.cfg_add_ftp_none),
+                    FtpSecurity.Explicit to stringResource(R.string.cfg_add_ftp_explicit),
+                    FtpSecurity.Implicit to stringResource(R.string.cfg_add_ftp_implicit),
+                ),
+                selected = form.ftp,
+                onSelect = form::updateFtp,
+            )
+        }
+        Spacer12()
+        FilledField(
+            form.user, form::updateUser, label = stringResource(R.string.cfg_add_user),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
+        )
+        Appear(type == StorageType.SFTP) {
+            ChoiceChips(
+                label = stringResource(R.string.cfg_add_auth),
+                options = listOf(
+                    StorageAuth.Password to stringResource(R.string.cfg_add_auth_password),
+                    StorageAuth.SshKey to stringResource(R.string.cfg_add_auth_key),
+                ),
+                selected = form.auth,
+                onSelect = form::updateAuth,
+            )
+        }
+        val usesKey = type == StorageType.SFTP && form.auth == StorageAuth.SshKey
+        Appear(usesKey) {
+            Column {
+                FieldLabel(stringResource(R.string.cfg_add_key))
+                TextPillButton(
+                    form.keyName?.let { stringResource(R.string.cfg_add_key_chosen, it) }
+                        ?: stringResource(R.string.cfg_add_key_choose),
+                    onClick = onPickKey,
+                    icon = Sym.Key,
+                )
+            }
+        }
+        Appear(!usesKey) {
+            PasswordField(
+                form.password, form::updatePassword, label = stringResource(R.string.cfg_add_password),
+                placeholder = stringResource(R.string.cfg_add_password_hint),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Spacer12() = Box(Modifier.height(12.dp))
+
+/**
+ * Un champ propre à certains types : dépli et fondu (`AppearSection` d'ART), précédé des 12 dp d'écart du formulaire.
+ */
+@Composable
+private fun ColumnScope.Appear(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        Column(Modifier.padding(top = 12.dp)) { content() }
+    }
+}
+
+/** Libellé de champ puis puces à choix unique (chiffrement FTP, identification SFTP). */
+@Composable
+private fun <T> ChoiceChips(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Column {
+        FieldLabel(label, Modifier.padding(bottom = 4.dp))
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, text) ->
+                AllSyncFilterChip(text, selected = value == selected, onClick = { onSelect(value) })
+            }
+        }
+    }
+}
+
+/** Le détail du dernier test sous le formulaire : vert s'il a répondu, rouge sinon ; apparaît en dépliant. */
+@Composable
+private fun ColumnScope.TestMessage(form: StorageForm) {
+    val state = form.test
+    val target = form.target.orEmpty()
+    val text = when (state) {
+        TestState.Ok -> stringResource(R.string.cfg_add_test_ok_detail, target)
+        is TestState.Failed -> if (state.incomplete) stringResource(R.string.cfg_add_test_incomplete)
+        else stringResource(R.string.cfg_add_test_failed_detail, target)
+        else -> null
+    }
+    AnimatedVisibility(text != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Text(
+            text.orEmpty(),
+            Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            style = rf(13, 18),
+            color = if (state == TestState.Ok) AllSyncTheme.storage.good else cs.error,
+        )
+    }
+}
+
+/**
+ * « Tester » : bouton tonal 56 dp, rayon 28, 15/600 qui montre son résultat (SPEC §10 Q35) : roue pendant le test,
+ * coche sur le vert de réussite, ou erreur sur `errorContainer` ; l'icône arrive avec `pop`, le fond change en 250 ms.
+ */
+@Composable
+private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier) {
+    val good = AllSyncTheme.storage.smb
+    val spec = tween<Color>(250, easing = Motion.Emphasized)
+    val bg by animateColorAsState(
+        when (state) {
+            TestState.Ok -> good.container
+            is TestState.Failed -> cs.errorContainer
+            else -> cs.primaryContainer
+        },
+        spec, label = "testBg",
+    )
+    val fg by animateColorAsState(
+        when (state) {
+            TestState.Ok -> good.onContainer
+            is TestState.Failed -> cs.onErrorContainer
+            else -> cs.onPrimaryContainer
+        },
+        spec, label = "testFg",
+    )
+    Box(
+        modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(bg)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            state,
+            transitionSpec = { fadeIn(tween(200, easing = Motion.Emphasized)) togetherWith fadeOut(tween(90)) },
+            label = "test",
+        ) { s ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                when (s) {
+                    TestState.Idle -> Unit
+                    TestState.Testing -> CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
+                    TestState.Ok -> Symbol(Sym.Check, Modifier.pop(), size = 20.dp, tint = fg, description = null)
+                    is TestState.Failed -> Symbol(Sym.Error, Modifier.pop(), size = 20.dp, tint = fg, description = null)
+                }
+                TestLabel(s, fg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TestLabel(state: TestState, color: Color) {
+    Text(
+        stringResource(
+            when (state) {
+                TestState.Idle -> R.string.cfg_add_test
+                TestState.Testing -> R.string.cfg_add_testing
+                TestState.Ok -> R.string.cfg_add_test_ok
+                is TestState.Failed -> R.string.cfg_add_test_failed
             },
         ),
+        style = rf(15, 20, 600), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
+
+/** Nom affichable d'un fichier choisi dans le sélecteur du système. */
+private fun displayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }
+}.getOrNull()

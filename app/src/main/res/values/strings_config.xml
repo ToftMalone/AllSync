@@ -1,4 +1,202 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Configurer : Historique, Stockages, Ajouter un stockage, Réglages. -->
-<resources>
+<!--
+    Configurer : Historique, Stockages, Ajouter un stockage, Réglages.
+    Typographie : apostrophe ’, \u202F (espace fine insécable) avant « ! ? : ; » et dans les milliers,
+    \u00A0 entre un nombre et son unité.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="cfg_separator">" · "</string>
+
+    <!-- ==================== Historique ==================== -->
+    <plurals name="cfg_history_month">
+        <item quantity="one">%1$s synchro en %2$s</item>
+        <item quantity="many">%1$s synchros en %2$s</item>
+        <item quantity="other">%1$s synchros en %2$s</item>
+    </plurals>
+    <string name="cfg_history_export">Exporter en CSV</string>
+    <string name="cfg_history_exported">Historique exporté</string>
+    <string name="cfg_history_export_failed">L’export a échoué</string>
+    <string name="cfg_history_export_file">allsync-historique-%1$s.csv</string>
+    <string name="cfg_history_filters">Filtrer</string>
+    <string name="cfg_history_filter_all">Tous</string>
+    <string name="cfg_history_filter_success">Réussies</string>
+    <string name="cfg_history_filter_conflicts">Conflits</string>
+    <string name="cfg_history_filter_errors">Erreurs</string>
+    <string name="cfg_history_today">Aujourd’hui</string>
+    <string name="cfg_history_yesterday">Hier</string>
+    <string name="cfg_history_row_title">%1$s · %2$s</string>
+    <string name="cfg_history_deleted_job">Job supprimé</string>
+    <plurals name="cfg_history_files">
+        <item quantity="one">%1$s\u00A0fichier</item>
+        <item quantity="many">%1$s\u00A0fichiers</item>
+        <item quantity="other">%1$s\u00A0fichiers</item>
+    </plurals>
+    <string name="cfg_history_automatic">automatique</string>
+    <plurals name="cfg_history_pending_conflicts">
+        <item quantity="one">%1$s\u00A0conflit en attente</item>
+        <item quantity="many">%1$s\u00A0conflits en attente</item>
+        <item quantity="other">%1$s\u00A0conflits en attente</item>
+    </plurals>
+    <string name="cfg_history_unreachable">%1$s injoignable</string>
+    <string name="cfg_history_unreachable_retry">%1$s injoignable, nouvel essai à %2$s</string>
+    <string name="cfg_history_auth">%1$s a refusé l’identification</string>
+    <string name="cfg_history_auth_retry">%1$s a refusé l’identification, nouvel essai à %2$s</string>
+    <string name="cfg_history_failed">Échec</string>
+    <string name="cfg_history_unknown_storage">Le stockage</string>
+    <string name="cfg_history_success">Réussie</string>
+    <string name="cfg_history_to_decide">À trancher</string>
+    <string name="cfg_history_empty">Aucune synchro pour l’instant</string>
+    <string name="cfg_history_empty_hint">Les synchros terminées s’afficheront ici.</string>
+    <string name="cfg_history_empty_filter">Aucune synchro dans ce filtre</string>
+    <string name="cfg_duration_s">%1$d\u00A0s</string>
+    <string name="cfg_duration_min_s">%1$d\u00A0min %2$d\u00A0s</string>
+    <string name="cfg_duration_min">%1$d\u00A0min</string>
+    <string name="cfg_duration_h_min">%1$d\u00A0h %2$02d\u00A0min</string>
+    <!-- En-tête du fichier CSV exporté (séparateur point-virgule, comme les tableurs français). -->
+    <string name="cfg_csv_header" translatable="false">Date;Heure;Job;Résultat;Fichiers envoyés;Octets envoyés;Fichiers reçus;Octets reçus;Conflits;Erreurs;Inchangés;Durée (s);Automatique</string>
+    <string name="cfg_csv_yes">oui</string>
+    <string name="cfg_csv_no">non</string>
+
+    <!-- ==================== Stockages ==================== -->
+    <plurals name="cfg_storages_count">
+        <item quantity="one">%1$s connexion</item>
+        <item quantity="many">%1$s connexions</item>
+        <item quantity="other">%1$s connexions</item>
+    </plurals>
+    <plurals name="cfg_storages_reachable">
+        <item quantity="one">%1$s joignable</item>
+        <item quantity="many">%1$s joignables</item>
+        <item quantity="other">%1$s joignables</item>
+    </plurals>
+    <string name="cfg_storages_add">Ajouter</string>
+    <string name="cfg_storages_add_tile">Ajouter un stockage</string>
+    <string name="cfg_storages_add_tile_hint">NAS, serveur SFTP, cloud perso ou FTP</string>
+    <string name="cfg_storages_internal">Stockage interne</string>
+    <string name="cfg_storages_free">%1$s libres</string>
+    <string name="cfg_storages_port">port %1$d</string>
+    <string name="cfg_storages_ssh_key">clé SSH</string>
+    <string name="cfg_storages_password">mot de passe</string>
+    <string name="cfg_storages_https">HTTPS</string>
+    <string name="cfg_storages_http">HTTP</string>
+    <string name="cfg_storages_seen">vu %1$s</string>
+    <string name="cfg_storages_never_seen">jamais joint</string>
+    <string name="cfg_storages_online">En ligne</string>
+    <string name="cfg_storages_offline">Hors ligne</string>
+    <string name="cfg_storages_unknown">Non vérifié</string>
+    <string name="cfg_storages_edit">Modifier %1$s</string>
+    <string name="cfg_ago_now">à l’instant</string>
+    <plurals name="cfg_ago_minutes">
+        <item quantity="one">il y a %1$d\u00A0min</item>
+        <item quantity="many">il y a %1$d\u00A0min</item>
+        <item quantity="other">il y a %1$d\u00A0min</item>
+    </plurals>
+    <plurals name="cfg_ago_hours">
+        <item quantity="one">il y a %1$d\u00A0heure</item>
+        <item quantity="many">il y a %1$d\u00A0heures</item>
+        <item quantity="other">il y a %1$d\u00A0heures</item>
+    </plurals>
+    <plurals name="cfg_ago_days">
+        <item quantity="one">il y a %1$d\u00A0jour</item>
+        <item quantity="many">il y a %1$d\u00A0jours</item>
+        <item quantity="other">il y a %1$d\u00A0jours</item>
+    </plurals>
+
+    <!-- Noms et protocoles des types -->
+    <string name="cfg_type_smb" translatable="false">SMB</string>
+    <string name="cfg_type_sftp" translatable="false">SFTP</string>
+    <string name="cfg_type_webdav" translatable="false">WebDAV</string>
+    <string name="cfg_type_ftp">FTP / FTPS</string>
+    <string name="cfg_proto_ftp" translatable="false">FTP</string>
+    <string name="cfg_proto_ftps" translatable="false">FTPS</string>
+    <string name="cfg_default_name_smb">NAS</string>
+    <string name="cfg_default_name_sftp">Serveur</string>
+    <string name="cfg_default_name_webdav">Cloud perso</string>
+    <string name="cfg_default_name_ftp">Serveur FTP</string>
+
+    <!-- ==================== Ajouter un stockage ==================== -->
+    <string name="cfg_add_title">Ajouter un stockage</string>
+    <string name="cfg_edit_title">Modifier le stockage</string>
+    <string name="cfg_add_type_group">Type de stockage</string>
+    <string name="cfg_add_name">Nom</string>
+    <string name="cfg_add_host">Adresse</string>
+    <string name="cfg_add_port">Port</string>
+    <string name="cfg_add_share">Partage</string>
+    <string name="cfg_add_share_hint">photos</string>
+    <string name="cfg_add_url">Adresse WebDAV</string>
+    <string name="cfg_add_url_hint" tools:ignore="Typos">https://cloud.exemple.fr/remote.php/dav/files/moi</string>
+    <string name="cfg_add_user">Utilisateur</string>
+    <string name="cfg_add_password">Mot de passe</string>
+    <string name="cfg_add_password_hint">Chiffré sur l’appareil</string>
+    <string name="cfg_add_auth">Identification</string>
+    <string name="cfg_add_auth_password">Mot de passe</string>
+    <string name="cfg_add_auth_key">Clé SSH</string>
+    <string name="cfg_add_key">Clé privée</string>
+    <string name="cfg_add_key_choose">Choisir le fichier de la clé</string>
+    <string name="cfg_add_key_chosen">Clé\u202F: %1$s</string>
+    <string name="cfg_add_ftp_security">Chiffrement</string>
+    <string name="cfg_add_ftp_none">Aucun</string>
+    <string name="cfg_add_ftp_explicit">FTPS explicite</string>
+    <string name="cfg_add_ftp_implicit">FTPS implicite</string>
+    <string name="cfg_add_search">Chercher sur le réseau local</string>
+    <string name="cfg_add_test">Tester</string>
+    <string name="cfg_add_testing">Test…</string>
+    <string name="cfg_add_test_ok">Joignable</string>
+    <string name="cfg_add_test_failed">Échec</string>
+    <string name="cfg_add_test_ok_detail">%1$s répond.</string>
+    <string name="cfg_add_test_failed_detail">Impossible de joindre %1$s. Vérifie l’adresse et que l’appareil est allumé.</string>
+    <string name="cfg_add_test_incomplete">Renseigne l’adresse pour tester la connexion.</string>
+    <string name="cfg_add_save">Enregistrer</string>
+    <string name="cfg_add_delete">Supprimer ce stockage</string>
+    <string name="cfg_add_delete_title">Supprimer ce stockage\u202F?</string>
+    <string name="cfg_add_delete_text">%1$s sera retiré d’AllSync. Les fichiers qu’il contient ne sont pas touchés.</string>
+    <string name="cfg_add_delete_confirm">Supprimer</string>
+    <string name="cfg_add_delete_blocked_title">Stockage utilisé</string>
+    <plurals name="cfg_add_delete_blocked_text">
+        <item quantity="one">%1$s sert à %2$d\u00A0job. Supprime d’abord ce job ou change son stockage.</item>
+        <item quantity="many">%1$s sert à %2$d\u00A0jobs. Supprime d’abord ces jobs ou change leur stockage.</item>
+        <item quantity="other">%1$s sert à %2$d\u00A0jobs. Supprime d’abord ces jobs ou change leur stockage.</item>
+    </plurals>
+    <string name="cfg_ok">OK</string>
+    <string name="cfg_cancel">Annuler</string>
+
+    <!-- Feuille « Chercher sur le réseau local » -->
+    <string name="cfg_search_title">Sur le réseau local</string>
+    <string name="cfg_search_running">Recherche en cours</string>
+    <string name="cfg_search_empty">Aucun appareil trouvé</string>
+    <string name="cfg_search_empty_hint">Vérifie que le téléphone est sur le même Wi-Fi que ton NAS ou ton serveur.</string>
+    <string name="cfg_search_again">Chercher à nouveau</string>
+    <string name="cfg_search_device_detail">%1$s · %2$s</string>
+
+    <!-- ==================== Réglages ==================== -->
+    <string name="cfg_settings_title">Réglages</string>
+    <string name="cfg_settings_appearance">Apparence</string>
+    <string name="cfg_settings_theme">Thème</string>
+    <string name="cfg_settings_theme_system">Système</string>
+    <string name="cfg_settings_theme_light">Clair</string>
+    <string name="cfg_settings_theme_dark">Sombre</string>
+    <string name="cfg_settings_dynamic">Couleurs dynamiques</string>
+    <string name="cfg_settings_dynamic_sub">D’après le fond d’écran</string>
+    <string name="cfg_settings_sync">Synchronisation</string>
+    <string name="cfg_settings_background">En arrière-plan</string>
+    <string name="cfg_settings_background_sub">Les jobs planifiés tournent seuls</string>
+    <string name="cfg_settings_battery">Optimisation de batterie</string>
+    <string name="cfg_settings_battery_off">Désactivée pour AllSync</string>
+    <string name="cfg_settings_battery_on">Activée\u202F: les synchros peuvent être retardées</string>
+    <string name="cfg_settings_mobile">Données mobiles</string>
+    <string name="cfg_settings_mobile_never">Jamais</string>
+    <string name="cfg_settings_mobile_small">Fichiers de moins de 10\u00A0Mo</string>
+    <string name="cfg_settings_mobile_small_short">Moins de 10\u00A0Mo</string>
+    <string name="cfg_settings_mobile_always">Toujours</string>
+    <string name="cfg_settings_notifications">Notifications</string>
+    <string name="cfg_settings_notify">Conflits et erreurs</string>
+    <string name="cfg_settings_notify_sub">Pas de notification si tout va bien</string>
+    <string name="cfg_settings_about">À propos</string>
+    <string name="cfg_settings_version">AllSync %1$s</string>
+    <string name="cfg_settings_up_to_date">À jour · mises à jour via GitHub</string>
+    <string name="cfg_settings_check">Vérifier</string>
+    <string name="cfg_settings_check_soon">La vérification des mises à jour arrive bientôt</string>
+    <string name="cfg_settings_about_title">AllSync %1$s</string>
+    <string name="cfg_settings_about_text" tools:ignore="TypographyDashes">AllSync est un logiciel libre, publié sous la licence GNU GPL version 3 (GPL-3.0). Tu peux le redistribuer et le modifier selon ses termes\u202F; il est fourni sans aucune garantie.\n\nSon interface est adaptée de All Radio Tools (GPL-3.0).\n\nLicences des composants\u202F:\nRoboto Flex, Google Sans Flex · SIL Open Font License 1.1\nMaterial Symbols · Apache 2.0\nAndroidX, Jetpack Compose, Material 3 · Apache 2.0\nMaterial Components for Android · Apache 2.0\nKotlin, kotlinx.coroutines · Apache 2.0</string>
+    <string name="cfg_settings_source">Code source</string>
+    <string name="cfg_settings_source_url" translatable="false">https://github.com/ToftMalone/AllSync</string>
 </resources>

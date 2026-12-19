@@ -29,27 +29,12 @@
     <string name="new_job">Nouveau job</string>
 
     <!-- Titres des écrans (titres de pages, accessibilité) -->
-    <string name="screen_bienvenue">Bienvenue</string>
-    <string name="screen_permissions">Autorisations</string>
-    <string name="screen_premier_stockage">Premier stockage</string>
-    <string name="screen_pret">Prêt</string>
-    <string name="screen_accueil">Accueil</string>
-    <string name="screen_job">Détail du job</string>
-    <string name="screen_analyse">Analyse</string>
-    <string name="screen_en_cours">Synchro en cours</string>
-    <string name="screen_termine">Synchro terminée</string>
-    <string name="screen_nouveau_1">Nouveau job · 1 / 3</string>
-    <string name="screen_nouveau_2">Nouveau job · 2 / 3</string>
-    <string name="screen_nouveau_3">Nouveau job · 3 / 3</string>
     <string name="screen_dossier">Choisir un dossier</string>
     <string name="screen_historique">Historique</string>
     <string name="screen_stockages">Stockages</string>
-    <string name="screen_ajout_stockage">Ajouter un stockage</string>
-    <string name="screen_reglages">Réglages</string>
 
     <!-- Actions communes à plusieurs écrans -->
     <string name="action_back">Retour</string>
-    <string name="action_close">Fermer</string>
     <string name="action_cancel">Annuler</string>
     <string name="action_next">Suivant</string>
     <string name="action_save">Enregistrer</string>
@@ -58,8 +43,4 @@
     <string name="action_create_job">Créer le job</string>
     <string name="action_sync">Synchroniser</string>
     <string name="action_add">Ajouter</string>
-
-    <!-- Écrans provisoires de l’étape 1 (à retirer quand chaque écran est fait) -->
-    <string name="placeholder_note">Écran provisoire</string>
-    <string name="placeholder_skip">Passer pour l’instant</string>
 </resources>
