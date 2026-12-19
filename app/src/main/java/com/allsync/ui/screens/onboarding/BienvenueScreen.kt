@@ -9,11 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +30,9 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.ui.components.BottomActions
 import com.allsync.ui.components.PillButton
+import com.allsync.ui.components.IconShape
 import com.allsync.ui.components.ShapedIcon
+import com.allsync.ui.components.toShape
 import com.allsync.ui.components.StepDots
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.pop
@@ -58,8 +59,11 @@ fun BienvenueScreen(vm: MainViewModel, flow: OnboardingFlow) {
             WelcomeIllustration(Modifier.padding(top = 24.dp))
             Text(
                 stringResource(R.string.onb_welcome_title),
-                Modifier.fillMaxWidth().padding(top = 32.dp).semantics { heading() },
+                // Ligne de 52 comme la maquette : Compose garderait les 58 dp de la police (interligne plus petit).
+                Modifier.fillMaxWidth().padding(top = 32.dp).height(52.dp).wrapContentHeight(unbounded = true)
+                    .semantics { heading() },
                 style = gs(45, 52, 500, tracking = -0.5f), color = cs.onSurface, textAlign = TextAlign.Center,
+                maxLines = 1,
             )
             Text(
                 stringResource(R.string.onb_welcome_slogan),
@@ -97,12 +101,12 @@ private fun WelcomeIllustration(modifier: Modifier = Modifier) {
             angle = -14f, spinMs = spinOf(0), reverse = false,
         )
         ShapedIcon(
-            Sym.Terminal, MaterialShapes.Clover4Leaf.toShape(), 112.dp, storage.sftp.container, storage.sftp.accent, 36.dp,
+            Sym.Terminal, IconShape.Clover.toShape(112.dp), 112.dp, storage.sftp.container, storage.sftp.accent, 36.dp,
             Modifier.align(Alignment.TopEnd).offset(x = (-10).dp).pop(90),
             spinMs = spinOf(1), reverse = true,
         )
         ShapedIcon(
-            Sym.Cloud, MaterialShapes.Burst.toShape(), 108.dp, storage.webdav.container, storage.webdav.accent, 36.dp,
+            Sym.Cloud, IconShape.Burst.toShape(108.dp), 108.dp, storage.webdav.container, storage.webdav.accent, 36.dp,
             Modifier.align(Alignment.BottomStart).offset(x = 24.dp, y = (-6).dp).pop(180),
             spinMs = spinOf(2), reverse = false,
         )

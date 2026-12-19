@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -42,7 +40,9 @@ import com.allsync.data.model.SyncMode
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BottomActions
 import com.allsync.ui.components.PillButton
+import com.allsync.ui.components.IconShape
 import com.allsync.ui.components.ShapedIcon
+import com.allsync.ui.components.toShape
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.groupShape
@@ -81,7 +81,7 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
         OnboardingColumn(top = 24.dp, bottomSpace = TwoButtonsSpace) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 ShapedIcon(
-                    Sym.Check, MaterialShapes.Burst.toShape(), 112.dp, cs.primary, cs.onPrimary, 48.dp,
+                    Sym.Check, IconShape.Burst.toShape(112.dp), 112.dp, cs.primary, cs.onPrimary, 48.dp,
                     Modifier.pop(), spinMs = 30_000,
                 )
                 Text(
@@ -137,7 +137,7 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         )
                     }
                     IdeaRow(
-                        2, colors.sftp, Sym.MusicNote, MaterialShapes.Clover4Leaf.toShape(), iconSize = 20.dp,
+                        2, colors.sftp, Sym.MusicNote, IconShape.Clover.toShape(44.dp), iconSize = 20.dp,
                         title = stringResource(R.string.onb_idea_music),
                         subtitle = stringResource(R.string.onb_idea_music_sub, name),
                     ) {
