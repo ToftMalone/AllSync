@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Le logo de Bienvenue : un carré arrondi expressif tourné de 18°, rosé clair, et les deux flèches de synchro droites
+    par-dessus, dans la zone sûre de 66 dp de l'icône adaptative.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="18">
+        <path android:fillColor="#FFD9E0"
+            android:pathData="M45,29 H63 A16,16 0 0 1 79,45 V63 A16,16 0 0 1 63,79 H45 A16,16 0 0 1 29,63 V45 A16,16 0 0 1 45,29 Z" />
+    </group>
+    <group android:translateX="42.6" android:translateY="42.6" android:scaleX="0.95" android:scaleY="0.95">
+        <path android:fillColor="#00000000" android:strokeColor="#8C4A5A" android:strokeWidth="2.2"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M20,12 A8,8 0 0 1 6,17.3 M4,12 A8,8 0 0 1 18,6.7 M18,3 V7 H14 M6,21 V17 H10" />
+    </group>
+</vector>
