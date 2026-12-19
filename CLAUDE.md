@@ -38,6 +38,6 @@ d'OnAir (couverts par des conditions d'attribution supplémentaires) : AllSync e
 - Distribution : GitHub uniquement (`MANAGE_EXTERNAL_STORAGE` autorisé).
 - Langue : français seul au départ, mais tous les textes dans `strings.xml`.
 - Thème sombre : dérivé automatiquement de la palette rosée ; couleurs dynamiques activées par défaut.
-- Stockages voulus : SMB, SFTP, WebDAV, Nextcloud, Google Drive, OneDrive, Dropbox, Box, MEGA, pCloud.
+- Stockages voulus : SMB, SFTP, WebDAV (dont Nextcloud). Pas de services cloud propriétaires.
 - Licence : GPL-3.0.
 - Mises à jour dans l'app via les releases GitHub, comme All Radio Tools.
