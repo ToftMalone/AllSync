@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -38,6 +39,12 @@ val SymbolsFilled = FontFamily(
     Font(R.font.material_symbols_rounded, variationSettings = FontVariation.Settings(FontVariation.Setting("FILL", 1f))),
 )
 
+/**
+ * Interligne à la manière du CSS des maquettes : la ligne garde toute sa hauteur (pas de rognage de la première et de
+ * la dernière ligne, que Compose fait par défaut) et le texte est centré dedans.
+ */
+private val CssLineHeight = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+
 private fun lsPx(px: Float, size: Float): TextUnit = (px / size).em
 
 /** Style Google Sans Flex ; tailles en sp = px de la maquette, [tracking] en px de la maquette. */
@@ -48,6 +55,7 @@ fun gs(size: Int, line: Int = size, weight: Int = 500, tracking: Float = 0f, tnu
     fontWeight = FontWeight(weight),
     letterSpacing = lsPx(tracking, size.toFloat()),
     fontFeatureSettings = if (tnum) "tnum" else null,
+    lineHeightStyle = CssLineHeight,
 )
 
 /** Style Roboto Flex ; interligne par défaut 1,4 × la taille. */
@@ -58,6 +66,7 @@ fun rf(size: Number, line: Number = size.toFloat() * 1.4f, weight: Int = 400, tr
     fontWeight = FontWeight(weight),
     letterSpacing = lsPx(tracking, size.toFloat()),
     fontFeatureSettings = if (tnum) "tnum" else null,
+    lineHeightStyle = CssLineHeight,
 )
 
 val AllSyncTypography = Typography(
