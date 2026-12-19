@@ -61,6 +61,16 @@ kotlin {
     }
 }
 
+// Banc de captures (ScreenBench) : PNG dans build/screens, seulement avec -Pscreens.
+val benchScreens = providers.gradleProperty("screens").isPresent
+val benchDir = layout.buildDirectory.dir("screens")
+tasks.withType<Test>().configureEach {
+    systemProperty("allsync.screens", benchScreens.toString())
+    systemProperty("allsync.screens.dir", benchDir.get().asFile.absolutePath)
+    // Le banc rend 17 écrans en graphisme natif : il lui faut de la place.
+    maxHeapSize = "3g"
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
