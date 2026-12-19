@@ -1,0 +1,158 @@
+package com.allsync.ui.screens.create
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.allsync.MainViewModel
+import com.allsync.R
+import com.allsync.data.model.JobDraft
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageType
+import com.allsync.nav.Navigator
+import com.allsync.ui.components.BottomActions
+import com.allsync.ui.components.EndpointInfo
+import com.allsync.ui.components.StepHeader
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.ToolBack
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.gs
+import com.allsync.ui.theme.rf
+import kotlinx.coroutines.launch
+
+/** Place sous le contenu d'une étape : les boutons du bas (56 dp), leur marge de 24 dp et 24 dp d'air. */
+private val WizardBottomSpace = 104.dp
+
+/**
+ * Gabarit d'une étape de l'assistant : en-tête à segments (« Nouveau job », « 1 / 3 »), contenu défilant (qui remonte
+ * au-dessus du clavier) et boutons du bas posés sur le dégradé de [BottomActions].
+ */
+@Composable
+internal fun WizardPage(
+    step: Int,
+    editing: Boolean,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(Modifier.imePadding(), bottomSpace = WizardBottomSpace) {
+            StepHeader.Wizard(
+                step = step,
+                onClose = onClose,
+                title = stringResource(if (editing) R.string.create_edit_title else R.string.new_job),
+            )
+            content()
+        }
+        BottomActions(Modifier.align(Alignment.BottomCenter), content = actions)
+    }
+}
+
+/** Titre de section des étapes 2 et 3 : 15/22/600 `onSurface`. */
+@Composable
+internal fun WizardSection(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.semantics { heading() }, style = rf(15, 22, 600), color = cs.onSurface)
+}
+
+/**
+ * Fermeture de l'assistant (X, « Annuler », et retour système quand il quitterait l'assistant) : si le brouillon a
+ * changé depuis son ouverture, demande « Abandonner ce job ? » (ou « Abandonner les modifications ? » en
+ * modification) ; sinon ferme tout de suite. Renvoie l'action de fermeture.
+ *
+ * @param backLeaves le retour système quitterait l'assistant (étape 1 d'un nouveau job, ou toute étape en
+ *   modification) : il passe alors lui aussi par la question.
+ */
+@Composable
+internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDraft, editing: Boolean, backLeaves: Boolean): () -> Unit {
+    val changed = draft != vm.draftBaseline
+    var asking by rememberSaveable { mutableStateOf(false) }
+    ToolBack(enabled = changed && backLeaves) { asking = true }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(if (editing) R.string.create_abandon_edit_title else R.string.create_abandon_title)) },
+            text = {
+                Text(
+                    stringResource(if (editing) R.string.create_abandon_edit_text else R.string.create_abandon_text),
+                    style = rf(14, 20),
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    asking = false
+                    nav.closeWizard()
+                }) { Text(stringResource(R.string.create_abandon_confirm)) }
+            },
+            dismissButton = { TextButton({ asking = false }) { Text(stringResource(R.string.create_abandon_dismiss)) } },
+        )
+    }
+    return { if (changed) asking = true else nav.closeWizard() }
+}
+
+/**
+ * Feuille de choix (port de la feuille de filtres d'ART : `ModalBottomSheet` `surfaceContainerLow`, titre
+ * `gs(24,30,500)`, marges 20). [content] reçoit `dismiss`, qui referme la feuille en l'animant avant [onDismiss].
+ */
+@Composable
+internal fun ChoiceSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
+) {
+    val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val scope = rememberCoroutineScope()
+    val dismiss: () -> Unit = {
+        scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = cs.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            Text(
+                title, Modifier.padding(start = 4.dp, bottom = 16.dp).semantics { heading() },
+                style = gs(24, 30, 500), color = cs.onSurface,
+            )
+            content(dismiss)
+        }
+    }
+}
+
+/** « Téléphone », « NAS · SMB », « Nextcloud · WebDAV », « Serveur FTP · FTPS ». */
+@Composable
+internal fun storageTitle(storage: Storage): String {
+    val type = when (storage.type) {
+        StorageType.PHONE -> return storage.name
+        StorageType.SMB -> R.string.create_type_smb
+        StorageType.SFTP -> R.string.create_type_sftp
+        StorageType.WEBDAV -> R.string.create_type_webdav
+        StorageType.FTP -> if (storage.secure) R.string.create_type_ftps else R.string.create_type_ftp
+    }
+    return stringResource(R.string.create_storage_title, storage.name, stringResource(type))
+}
+
+/** La carte d'un bout du brouillon, null tant qu'aucun dossier n'est choisi (ou que son stockage a disparu). */
+@Composable
+internal fun endpointInfo(storages: List<Storage>, storageId: Long?, path: String?): EndpointInfo? {
+    val storage = storages.firstOrNull { it.id == storageId } ?: return null
+    return EndpointInfo(storage.type, storageTitle(storage), path ?: "/")
+}

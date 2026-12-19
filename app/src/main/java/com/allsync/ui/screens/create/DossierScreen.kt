@@ -1,33 +1,380 @@
 package com.allsync.ui.screens.create
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
-import com.allsync.data.fake.FakeIds
 import com.allsync.data.model.Endpoint
+import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.Side
+import com.allsync.data.model.Storage
 import com.allsync.nav.Navigator
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.BarButton
+import com.allsync.ui.components.BarCaption
+import com.allsync.ui.components.Breadcrumb
+import com.allsync.ui.components.FieldSize
+import com.allsync.ui.components.FilledField
+import com.allsync.ui.components.FloatingActionBar
+import com.allsync.ui.components.PageHeader
+import com.allsync.ui.components.StorageChip
+import com.allsync.ui.components.Symbol
+import com.allsync.ui.components.TextPillButton
+import com.allsync.ui.components.groupShape
+import com.allsync.ui.components.rise
+import com.allsync.ui.components.shapeSpec
+import com.allsync.ui.pages.LocalToolBack
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.ToolBack
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.rf
+import com.allsync.util.AppClock
+import com.allsync.util.formatBytes
+import com.allsync.util.formatCount
+import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.delay
+
+/** Place sous la liste : la barre flottante (64 dp), sa marge de 24 dp et 40 dp d'air. */
+private val DossierBottomSpace = 128.dp
+
+/** Délai avant de montrer l'indicateur de chargement (un dossier qui répond vite ne clignote pas). */
+private const val SPINNER_DELAY_MS = 300L
+
+/** Contenu chargé d'un dossier, avec ce qu'il montre (stockage, chemin) pour ne pas confondre deux réponses. */
+private data class Listing(val storageId: Long, val path: String, val entries: List<FolderEntry>)
 
 /**
- * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`, contenu par
- * `repository.listFolder`) : la descente dans les dossiers passe par `ToolBack` ; « Choisir » écrit le dossier dans
- * `vm.draft` puis revient à l'étape 1.
+ * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`) : puces des stockages, fil
+ * d'Ariane, contenu du dossier par `repository.listFolder` (les dossiers s'ouvrent, les fichiers restent grisés),
+ * « Nouveau dossier ici », et la barre « Dossier choisi » / « Choisir », qui écrit le dossier dans `vm.draft` puis
+ * revient à l'étape 1. La descente dans les dossiers passe par `ToolBack` : le retour remonte d'un dossier.
  */
 @Composable
 fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
-    PlaceholderScreen(
-        title = stringResource(R.string.screen_dossier),
-        details = "side = $side",
-        links = listOf(
-            PlaceholderLink(stringResource(R.string.action_back)) { nav.back() },
-            PlaceholderLink(stringResource(R.string.action_choose)) {
-                val chosen = if (side == Side.Source) Endpoint(FakeIds.PHONE, "/DCIM/Camera") else Endpoint(FakeIds.NAS, "/photos/Pixel")
-                vm.updateDraft { it.withEndpoint(side, chosen) }
-                nav.back()
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    val toolBack = LocalToolBack.current
+
+    // Départ : le dossier déjà choisi pour ce côté ; sinon le téléphone pour la source, le premier stockage distant
+    // pour la destination, à la racine.
+    val start = remember { draft.endpoint(side) }
+    var storageId by rememberSaveable {
+        mutableLongStateOf(
+            start?.storageId ?: (
+                if (side == Side.Source) storages.firstOrNull { it.isPhone } else storages.firstOrNull { !it.isPhone }
+                ?: storages.firstOrNull()
+            )?.id ?: -1L,
+        )
+    }
+    var path by rememberSaveable { mutableStateOf(start?.path ?: "/") }
+    val storage = storages.firstOrNull { it.id == storageId }
+    val segments = path.split('/').filter { it.isNotEmpty() }
+
+    // Dossiers créés ici (le dépôt ne sait pas encore en créer) : ajoutés à la liste du dossier parent.
+    val created = remember { mutableStateMapOf<Pair<Long, String>, List<String>>() }
+    var listing by remember { mutableStateOf<Listing?>(null) }
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(storageId, path) {
+        slow = false
+        val entries = vm.repository.listFolder(storageId, path)
+        listing = Listing(storageId, path, entries)
+    }
+    LaunchedEffect(storageId, path) {
+        delay(SPINNER_DELAY_MS)
+        slow = true
+    }
+    // Le dossier demandé tant qu'il n'a pas répondu : on garde l'ancien contenu (puis l'indicateur s'il tarde).
+    val ready = listing?.takeIf { it.storageId == storageId && it.path == path }
+    val shown = listing
+    val entries = shown?.let { l ->
+        (l.entries + created[l.storageId to l.path].orEmpty().map { FolderEntry(it, isDirectory = true, itemCount = 0) })
+            .sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }.orEmpty()
+
+    fun open(child: String) {
+        path = if (path == "/") "/$child" else "$path/$child"
+    }
+
+    ToolBack(enabled = path != "/") { path = parentOf(path) }
+
+    var naming by rememberSaveable { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(bottomSpace = DossierBottomSpace) {
+            val name = draft.name.trim()
+            PageHeader.DetailSub(
+                title = stringResource(R.string.screen_dossier),
+                onBack = { if (!toolBack.pop()) nav.back() },
+                subtitle = when {
+                    side == Side.Source && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_source, name)
+                    side == Side.Source -> stringResource(R.string.create_folder_subtitle_source_new)
+                    name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_destination, name)
+                    else -> stringResource(R.string.create_folder_subtitle_destination_new)
+                },
+            )
+
+            StorageChips(
+                storages = storages,
+                selectedId = storageId,
+                onSelect = { s ->
+                    if (s.id != storageId) {
+                        storageId = s.id
+                        path = "/"
+                    }
+                },
+                modifier = Modifier.padding(top = 12.dp),
+            )
+
+            if (storage != null) {
+                Breadcrumb(
+                    rootIcon = storage.type.shapeSpec().icon,
+                    rootLabel = stringResource(R.string.create_folder_root, storage.name),
+                    rootTint = AllSyncTheme.storage[storage.type].accent,
+                    path = segments,
+                    onNavigate = { depth -> path = "/" + segments.take(depth).joinToString("/") },
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+
+            Box(Modifier.padding(top = 12.dp)) {
+                when {
+                    ready == null && slow -> Loading()
+                    ready != null && entries.isEmpty() -> Empty()
+                    else -> key(listing?.storageId, listing?.path) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            entries.forEachIndexed { i, entry ->
+                                FolderRow(
+                                    entry = entry,
+                                    shape = groupShape(i, entries.size, outer = 20.dp, inner = 6.dp),
+                                    onOpen = if (entry.isDirectory && ready != null) ({ open(entry.name) }) else null,
+                                    modifier = Modifier.rise(i),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            TextPillButton(
+                stringResource(R.string.create_folder_new),
+                onClick = { naming = true },
+                modifier = Modifier.padding(top = 8.dp),
+                icon = Sym.CreateNewFolder,
+                enabled = storage != null,
+            )
+        }
+
+        FloatingActionBar(
+            Modifier.align(Alignment.BottomCenter),
+            contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+            spacing = 12.dp,
+        ) {
+            BarCaption(stringResource(R.string.create_folder_chosen), path, Modifier.weight(1f))
+            BarButton(
+                stringResource(R.string.action_choose),
+                onClick = {
+                    vm.updateDraft { it.withEndpoint(side, Endpoint(storageId, path)) }
+                    nav.back()
+                },
+                enabled = storage != null,
+            )
+        }
+    }
+
+    if (naming) {
+        NewFolderDialog(
+            existing = entries.map { it.name },
+            onDismiss = { naming = false },
+            onCreate = { folder ->
+                naming = false
+                val k = storageId to path
+                created[k] = created[k].orEmpty() + folder
+                open(folder)
             },
-        ),
+        )
+    }
+}
+
+private fun parentOf(path: String): String = path.trimEnd('/').substringBeforeLast('/', "").ifEmpty { "/" }
+
+/** Les stockages en puces défilantes (hauteur 40, rayon 20, écart 8) ; la puce choisie prend le container du type. */
+@Composable
+private fun StorageChips(storages: List<Storage>, selectedId: Long, onSelect: (Storage) -> Unit, modifier: Modifier = Modifier) {
+    val state = rememberLazyListState()
+    val label = stringResource(R.string.create_folder_storages)
+    LaunchedEffect(Unit) {
+        val i = storages.indexOfFirst { it.id == selectedId }
+        if (i > 0 && state.layoutInfo.visibleItemsInfo.none { it.index == i && it.offset + it.size <= state.layoutInfo.viewportEndOffset }) {
+            state.scrollToItem(i)
+        }
+    }
+    LazyRow(
+        modifier.fillMaxWidth().semantics { contentDescription = label },
+        state = state,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        itemsIndexed(storages, key = { _, s -> s.id }) { _, s ->
+            StorageChip(storageTitle(s), s.type, selected = s.id == selectedId, onClick = { onSelect(s) })
+        }
+    }
+}
+
+/**
+ * Une entrée du dossier (maquette : 60 dp, padding 12, écart 12, `surfaceContainerLow`, coins 20/6) : vignette 40 r12
+ * (`primaryContainer` + `folder` pour un dossier ; `surfaceContainerHigh` + `draft`, textes `onSurfaceVariant` et sans
+ * chevron pour un fichier, qu'on ne peut pas choisir), nom 15/20/600, détail 12/16.
+ */
+@Composable
+private fun FolderRow(entry: FolderEntry, shape: androidx.compose.ui.graphics.Shape, onOpen: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val dir = entry.isDirectory
+    val detail = if (dir) {
+        val items = pluralStringResource(R.plurals.create_folder_items, entry.itemCount ?: 0, formatCount(entry.itemCount ?: 0))
+        if (entry.modifiedAt?.toLocalDate() == AppClock.now().toLocalDate()) stringResource(R.string.create_folder_modified_today, items) else items
+    } else {
+        stringResource(R.string.create_folder_file, formatBytes(entry.sizeBytes ?: 0))
+    }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clip(shape)
+            .background(cs.surfaceContainerLow)
+            .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (dir) cs.primaryContainer else cs.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Symbol(
+                if (dir) Sym.Folder else Sym.Draft, size = 20.dp, description = null,
+                tint = if (dir) cs.onPrimaryContainer else cs.onSurfaceVariant,
+            )
+        }
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(
+                entry.name, style = rf(15, 20, 600), color = if (dir) cs.onSurface else cs.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(detail, style = rf(12, 16), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (dir) Symbol(Sym.ChevronRight, size = 20.dp, tint = cs.onSurfaceVariant, description = null)
+    }
+}
+
+/** Le dossier tarde à répondre : indicateur circulaire 24 dp `primary` (comme la recherche du premier lancement). */
+@Composable
+private fun Loading() {
+    val label = stringResource(R.string.create_folder_loading)
+    Box(
+        Modifier.fillMaxWidth().height(120.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { CircularProgressIndicator(Modifier.size(24.dp), color = cs.primary, strokeWidth = 3.dp) }
+}
+
+@Composable
+private fun Empty() {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(R.string.create_folder_empty), style = rf(14, 20), color = cs.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** « Nouveau dossier ici » : dialogue M3 (comme ceux d'ART) avec un champ ; « Créer » tant que le nom est valable. */
+@Composable
+private fun NewFolderDialog(existing: List<String>, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        awaitFrame()
+        runCatching { focus.requestFocus() }
+    }
+    val trimmed = name.trim()
+    val error = when {
+        '/' in trimmed || '\\' in trimmed -> stringResource(R.string.create_folder_new_invalid)
+        existing.any { it.equals(trimmed, ignoreCase = true) } -> stringResource(R.string.create_folder_new_exists)
+        else -> null
+    }
+    val valid = trimmed.isNotEmpty() && trimmed != "." && trimmed != ".." && error == null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.create_folder_new_title)) },
+        text = {
+            Column {
+                FilledField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.focusRequester(focus),
+                    label = stringResource(R.string.create_folder_new_label),
+                    size = FieldSize.Compact,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (valid) onCreate(trimmed) }),
+                )
+                if (error != null) {
+                    Text(error, Modifier.padding(top = 6.dp), style = rf(13, 18), color = cs.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onCreate(trimmed) }, enabled = valid) { Text(stringResource(R.string.create_folder_new_create)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

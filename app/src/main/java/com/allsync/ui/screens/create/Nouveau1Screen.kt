@@ -1,31 +1,94 @@
 package com.allsync.ui.screens.create
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
-import com.allsync.data.model.Side
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.DashedAddTile
+import com.allsync.ui.components.EndpointPair
+import com.allsync.ui.components.FieldSize
+import com.allsync.ui.components.FilledField
+import com.allsync.ui.components.PairLayout
+import com.allsync.ui.components.PillButton
+import com.allsync.ui.components.PillStyle
+import com.allsync.ui.components.pairDirection
+import com.allsync.ui.components.rise
+import com.allsync.ui.theme.Sym
 
 /**
- * Nouveau job, étape 1 (maquette `Nouveau1.dc.html`) : nom, source, destination. Parcourir → Dossier ; Ajouter un
- * stockage → Ajouter un stockage ; Suivant → étape 2 ; X / Annuler → ferme l'assistant. [editJobId] non nul :
- * modification du job (Annuler / Enregistrer).
+ * Nouveau job, étape 1 (maquette `Nouveau1.dc.html`) : nom, source, destination. Parcourir → Dossier ; Inverser ;
+ * Ajouter un stockage → Ajouter un stockage ; Suivant → étape 2 (une fois le nom, la source et la destination
+ * donnés) ; X / Annuler → ferme l'assistant (après « Abandonner ce job ? » si quelque chose a changé). [editJobId]
+ * non nul : modification du job (Annuler / Enregistrer).
  */
 @Composable
 fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
-    PlaceholderScreen(
-        title = stringResource(R.string.screen_nouveau_1),
-        details = editJobId?.let { "editJobId = $it" },
-        links = buildList {
-            add(PlaceholderLink(stringResource(R.string.action_cancel)) { if (editJobId == null) nav.closeWizard() else nav.back() })
-            add(PlaceholderLink(stringResource(R.string.screen_dossier)) { nav.open(Screen.Dossier(Side.Source)) })
-            add(PlaceholderLink(stringResource(R.string.screen_ajout_stockage)) { nav.open(Screen.AjoutStockage()) })
-            if (editJobId == null) add(PlaceholderLink(stringResource(R.string.action_next)) { nav.open(Screen.Nouveau2()) })
-            else add(PlaceholderLink(stringResource(R.string.action_save)) { vm.saveDraft() })
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    val editing = editJobId != null
+    val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = true)
+    val focus = LocalFocusManager.current
+
+    WizardPage(
+        step = 1,
+        editing = editing,
+        onClose = close,
+        actions = {
+            PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
+            if (editing) {
+                PillButton(
+                    stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
+                    icon = Sym.Check, enabled = draft.isComplete,
+                )
+            } else {
+                PillButton(
+                    stringResource(R.string.action_next), { nav.open(Screen.Nouveau2()) }, Modifier.weight(2f),
+                    icon = Sym.ArrowForward, iconAfter = true, enabled = draft.isComplete,
+                )
+            }
         },
-    )
+    ) {
+        FilledField(
+            value = draft.name,
+            onValueChange = { name -> vm.updateDraft { it.copy(name = name) } },
+            modifier = Modifier.padding(top = 20.dp).rise(0),
+            label = stringResource(R.string.create_name_label),
+            size = FieldSize.Large,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        )
+        EndpointPair(
+            source = endpointInfo(storages, draft.source?.storageId, draft.source?.path),
+            dest = endpointInfo(storages, draft.destination?.storageId, draft.destination?.path),
+            direction = draft.mode.pairDirection(),
+            layout = PairLayout.Vertical,
+            modifier = Modifier.padding(top = 20.dp).rise(1),
+            onSwap = { vm.updateDraft { it.swapped() } },
+            onBrowse = { side ->
+                focus.clearFocus()
+                nav.open(Screen.Dossier(side))
+            },
+        )
+        DashedAddTile(
+            title = stringResource(R.string.create_add_storage),
+            subtitle = stringResource(R.string.create_add_storage_detail),
+            onClick = {
+                focus.clearFocus()
+                nav.open(Screen.AjoutStockage())
+            },
+            modifier = Modifier.padding(top = 16.dp).rise(2),
+        )
+    }
 }

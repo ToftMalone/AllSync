@@ -1,4 +1,102 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Créer un job : Nouveau job 1 à 3, Dossier. -->
 <resources>
+    <!-- Assistant -->
+    <string name="create_edit_title">Modifier le job</string>
+    <string name="create_abandon_title">Abandonner ce job\u202F?</string>
+    <string name="create_abandon_text">Ce que tu as saisi sera perdu.</string>
+    <string name="create_abandon_edit_title">Abandonner les modifications\u202F?</string>
+    <string name="create_abandon_edit_text">Le job restera tel qu’il était.</string>
+    <string name="create_abandon_confirm">Abandonner</string>
+    <string name="create_abandon_dismiss">Continuer</string>
+
+    <!-- Types de stockage, accolés au nom (« NAS · SMB ») -->
+    <string name="create_type_smb">SMB</string>
+    <string name="create_type_sftp">SFTP</string>
+    <string name="create_type_webdav">WebDAV</string>
+    <string name="create_type_ftp">FTP</string>
+    <string name="create_type_ftps">FTPS</string>
+    <string name="create_storage_title">%1$s · %2$s</string>
+
+    <!-- Nouveau job 1 -->
+    <string name="create_name_label">Nom du job</string>
+    <string name="create_add_storage">Ajouter un stockage</string>
+    <string name="create_add_storage_detail">NAS, serveur SFTP, WebDAV, FTP…</string>
+
+    <!-- Nouveau job 2 -->
+    <string name="create_mode">Mode</string>
+    <string name="create_mode_group">Mode de synchronisation</string>
+    <string name="create_mode_mirror">Miroir</string>
+    <string name="create_mode_mirror_detail">La destination devient une copie exacte</string>
+    <string name="create_mode_two_way">Bidirectionnel</string>
+    <string name="create_mode_two_way_detail">Les changements vont dans les deux sens</string>
+    <string name="create_mode_backup">Sauvegarde</string>
+    <string name="create_mode_backup_detail">Copie seulement, rien n’est jamais supprimé</string>
+    <string name="create_mode_mirror_warning">Ce qui n’est pas dans la source sera supprimé de la destination.</string>
+    <string name="create_when">Quand synchroniser</string>
+    <string name="create_schedule">Planifier</string>
+    <string name="create_schedule_off">Désactivé</string>
+    <string name="create_interval_15">Toutes les 15\u00A0min</string>
+    <string name="create_interval_60">Toutes les heures</string>
+    <string name="create_interval_360">Toutes les 6\u00A0heures</string>
+    <string name="create_interval_1440">Tous les jours</string>
+    <string name="create_wifi_only">Wi-Fi uniquement</string>
+    <string name="create_wifi_only_detail">Jamais en données mobiles</string>
+    <string name="create_charging_only">En charge uniquement</string>
+    <string name="create_charging_only_detail">Pour ménager la batterie</string>
+    <string name="create_new_photo">À chaque nouvelle photo</string>
+    <string name="create_new_file">À chaque nouveau fichier</string>
+    <string name="create_new_file_detail">Surveille le dossier source</string>
+
+    <!-- Nouveau job 3 -->
+    <string name="create_include">Fichiers à inclure</string>
+    <string name="create_exclude">À exclure</string>
+    <string name="create_pattern_hint">*.jpg</string>
+    <string name="create_pattern_field">Nouveau motif</string>
+    <string name="create_options">Options</string>
+    <string name="create_conflicts">En cas de conflit</string>
+    <string name="create_conflict_ask">Me demander</string>
+    <string name="create_conflict_newest">Le plus récent gagne</string>
+    <string name="create_conflict_side_wins">%1$s gagne</string>
+    <string name="create_conflict_source_wins">La source gagne</string>
+    <string name="create_conflict_destination_wins">La destination gagne</string>
+    <string name="create_conflict_keep_both">Garder les deux</string>
+    <string name="create_versions">Garder les anciennes versions</string>
+    <string name="create_versions_none">Aucune ancienne version</string>
+    <plurals name="create_versions_count">
+        <item quantity="one">%1$d\u00A0version dans .allsync/</item>
+        <item quantity="many">%1$d\u00A0versions dans .allsync/</item>
+        <item quantity="other">%1$d\u00A0versions dans .allsync/</item>
+    </plurals>
+    <string name="create_versions_where">Dans le dossier .allsync/ de la destination</string>
+    <string name="create_hash">Comparer par empreinte</string>
+    <string name="create_hash_detail">SHA-256, plus lent mais exact</string>
+    <string name="create_notify">Notifier à la fin</string>
+    <string name="create_notify_never">Jamais</string>
+    <string name="create_notify_error">Seulement en cas d’erreur</string>
+    <string name="create_notify_always">À chaque synchro</string>
+
+    <!-- Dossier -->
+    <string name="create_folder_subtitle_source">Source du job %1$s</string>
+    <string name="create_folder_subtitle_destination">Destination du job %1$s</string>
+    <string name="create_folder_subtitle_source_new">Source du nouveau job</string>
+    <string name="create_folder_subtitle_destination_new">Destination du nouveau job</string>
+    <string name="create_folder_storages">Stockage</string>
+    <string name="create_folder_root">Racine de %1$s</string>
+    <plurals name="create_folder_items">
+        <item quantity="one">%1$s\u00A0élément</item>
+        <item quantity="many">%1$s\u00A0éléments</item>
+        <item quantity="other">%1$s\u00A0éléments</item>
+    </plurals>
+    <string name="create_folder_modified_today">%1$s · modifié aujourd’hui</string>
+    <string name="create_folder_file">Fichier · %1$s</string>
+    <string name="create_folder_empty">Ce dossier est vide.</string>
+    <string name="create_folder_loading">Chargement du dossier</string>
+    <string name="create_folder_new">Nouveau dossier ici</string>
+    <string name="create_folder_chosen">Dossier choisi</string>
+    <string name="create_folder_new_title">Nouveau dossier</string>
+    <string name="create_folder_new_label">Nom du dossier</string>
+    <string name="create_folder_new_create">Créer</string>
+    <string name="create_folder_new_exists">Un dossier porte déjà ce nom.</string>
+    <string name="create_folder_new_invalid">Le nom ne peut pas contenir «\u00A0/\u00A0».</string>
 </resources>
