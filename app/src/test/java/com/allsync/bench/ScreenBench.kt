@@ -67,21 +67,21 @@ class BenchApplication : AllSyncApplication() {
  * Banc de captures pour la revue visuelle : chaque écran, rendu avec les données fictives dans le thème de l'app,
  * écrit en PNG dans `app/build/screens/<Nom>.png` (noms des maquettes `docs/design/A/<Nom>.dc.html`).
  *
- * Conditions des maquettes : 390 × 844 dp à 1 px = 1 dp (mdpi), thème clair, couleurs dynamiques coupées, animations
- * supprimées (formes immobiles, entrées terminées), barre d'état de 48 dp. Les écrans à dock ou barre flottante sont
- * rendus dans la coquille (`MainShell`).
+ * Conditions des maquettes : téléphone en français (règles de pluriel : « 0 conflit »), 390 × 844 dp à 1 px = 1 dp
+ * (mdpi), thème clair, couleurs dynamiques coupées, animations supprimées (formes immobiles, entrées terminées), barre
+ * d'état de 48 dp. Les écrans à dock ou barre flottante sont rendus dans la coquille (`MainShell`).
  *
  * Lancement (ignoré sans `-Pscreens`) :
  * `./gradlew :app:testDebugUnitTest --tests com.allsync.bench.ScreenBench -Pscreens`
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w390dp-h844dp-notnight-mdpi", application = BenchApplication::class)
+@Config(sdk = [36], qualifiers = "fr-rFR-w390dp-h844dp-notnight-mdpi", application = BenchApplication::class)
 class ScreenBench {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private val settings = AppSettings(theme = ThemeMode.Light, dynamicColor = false, onboardingDone = true)
+    private var settings = AppSettings(theme = ThemeMode.Light, dynamicColor = false, onboardingDone = true)
     private lateinit var vm: MainViewModel
 
     @Before
@@ -137,7 +137,8 @@ class ScreenBench {
     }
 
     @Test fun nouveau2() = shell("Nouveau2") {
-        vm.startDraft(photosDraft())
+        // La maquette de l'étape 2 montre « En charge uniquement » coupé (le Détail du job, lui, l'affiche activé).
+        vm.startDraft(photosDraft().let { it.copy(triggers = it.triggers.copy(chargingOnly = false)) })
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
     }
@@ -157,10 +158,14 @@ class ScreenBench {
 
     @Test fun ajoutStockage() = shell("AjoutStockage") {
         selectTab(Tab.Storages)
-        open(Screen.AjoutStockage(preset = StorageType.SMB))
+        open(Screen.AjoutStockage(preset = StorageType.SMB, host = "192.168.1.20"))
     }
 
-    @Test fun reglages() = shell("Reglages") { open(Screen.Reglages) }
+    @Test fun reglages() {
+        // La maquette montre « Thème : Système » ; le qualificatif `notnight` le rend clair comme les autres écrans.
+        settings = settings.copy(theme = ThemeMode.System)
+        shell("Reglages") { open(Screen.Reglages) }
+    }
 
     // ---- Outils --------------------------------------------------------------------------------------------------
 
