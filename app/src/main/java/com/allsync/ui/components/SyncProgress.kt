@@ -122,7 +122,9 @@ private fun detailLine(run: SyncRun, remaining: Duration?): String {
     val parts = buildList {
         add(pluralStringResource(R.plurals.contenu_progress_files, run.totalFiles, formatCount(run.doneFiles), formatCount(run.totalFiles)))
         if (!run.paused) {
-            if (run.bytesPerSecond > 0) add(stringResource(R.string.contenu_progress_rate, formatBytes(run.bytesPerSecond)))
+            if (run.bytesPerSecond > 0) {
+                add(stringResource(R.string.contenu_progress_rate, formatBytes(run.bytesPerSecond, oneDecimalBelow = 100.0)))
+            }
             if (remaining != null) add(stringResource(R.string.contenu_progress_remaining, durationText(remaining)))
         }
     }

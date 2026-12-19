@@ -10,6 +10,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
@@ -32,7 +35,16 @@ fun RollingText(text: String, modifier: Modifier = Modifier, style: TextStyle = 
     val last = remember { arrayOf(text) }
     val up = remember(text) { (number(text) ?: 0.0) >= (number(last[0]) ?: 0.0) }
     last[0] = text
-    Row(modifier.clearAndSetSemantics { contentDescription = text }) {
+    // Comme une ligne CSS : la ligne fait exactement l'interligne du style (« 128 » en 28/32 tient dans 32 dp, centré),
+    // alors que Compose garde la hauteur de la police quand l'interligne est plus petit (36 dp pour Google Sans Flex).
+    val lineHeight = style.lineHeight
+    val lineBox = if (lineHeight.isSp) {
+        val dp = with(LocalDensity.current) { lineHeight.toDp() }
+        Modifier.height(dp).wrapContentHeight(unbounded = true)
+    } else {
+        Modifier
+    }
+    Row(modifier.then(lineBox).clearAndSetSemantics { contentDescription = text }) {
         val n = text.length
         for (i in 0 until n) {
             key(n - i) {

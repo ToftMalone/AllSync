@@ -17,10 +17,10 @@ fun formatCount(n: Long): String = NumberFormat.getIntegerInstance(Fr).format(n)
 fun formatCount(n: Int): String = formatCount(n.toLong())
 
 /**
- * Taille en unités décimales françaises, une décimale sous 10 : « 0 o », « 248 Ko », « 4,2 Mo », « 312 Mo »,
- * « 3,4 Go », « 2,1 To ».
+ * Taille en unités décimales françaises, une décimale sous [oneDecimalBelow] (10 par défaut) : « 0 o », « 248 Ko »,
+ * « 4,2 Mo », « 312 Mo », « 3,4 Go », « 2,1 To ». Les débits en gardent une jusqu'à 100 (« 12,4 Mo/s »).
  */
-fun formatBytes(bytes: Long): String {
+fun formatBytes(bytes: Long, oneDecimalBelow: Double = 10.0): String {
     val units = listOf("o", "Ko", "Mo", "Go", "To")
     var value = bytes.toDouble().coerceAtLeast(0.0)
     var unit = 0
@@ -29,7 +29,7 @@ fun formatBytes(bytes: Long): String {
         unit++
     }
     val nf = NumberFormat.getNumberInstance(Fr).apply {
-        maximumFractionDigits = if (unit > 0 && value < 10) 1 else 0
+        maximumFractionDigits = if (unit > 0 && value < oneDecimalBelow) 1 else 0
         minimumFractionDigits = 0
     }
     return nf.format(value).replace('\u00A0', NNBSP) + NBSP + units[unit]

@@ -38,8 +38,9 @@ enum class StatTileSize(
 
     internal val valueStyle: TextStyle
         get() = when (this) {
-            Large -> gs(28, 32, 500, tnum = true)
-            Medium -> gs(26, 30, 500, tnum = true)
+            // Chiffres proportionnels comme les maquettes (« 128 » plus serré qu'en chiffres tabulaires).
+            Large -> gs(28, 32, 500)
+            Medium -> gs(26, 30, 500)
         }
 }
 
