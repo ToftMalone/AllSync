@@ -1,4 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Composants partagés (ui/components). -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- composants-chrome : dock, barres, en-têtes, boutons, puces, champs, message court -->
+    <string name="chrome_step_counter">%1$d\u00A0/\u00A0%2$d</string>
+    <string name="chrome_step_of" tools:ignore="PluralsCandidate">Étape %1$d sur %2$d</string>
+    <string name="chrome_breadcrumb">Chemin</string>
+    <string name="chrome_remove_item">Retirer %1$s</string>
+    <string name="chrome_snackbar_ok">OK</string>
+
+    <!-- composants-contenu : badges, cartes de job, source/destination, listes, tuiles, conflits, avancement -->
+    <string name="contenu_job_running">En cours · %1$d %%</string>
+    <string name="contenu_percent">%1$d %%</string>
+    <string name="contenu_separator">" · "</string>
+    <plurals name="contenu_conflicts">
+        <item quantity="one">%1$d\u00A0conflit</item>
+        <item quantity="many">%1$d\u00A0conflits</item>
+        <item quantity="other">%1$d\u00A0conflits</item>
+    </plurals>
+    <string name="contenu_endpoint_source">Source</string>
+    <string name="contenu_endpoint_destination">Destination</string>
+    <string name="contenu_endpoint_none">Aucun dossier choisi</string>
+    <string name="contenu_endpoint_browse">Parcourir</string>
+    <string name="contenu_endpoint_swap">Inverser source et destination</string>
+    <string name="contenu_endpoint_one_way">Vers la destination</string>
+    <string name="contenu_endpoint_two_way">Bidirectionnel</string>
+    <string name="contenu_conflict_modified_both">Modifié des deux côtés depuis la dernière synchro</string>
+    <string name="contenu_conflict_renamed">Renommé sur %1$s</string>
+    <string name="contenu_conflict_deleted">Supprimé d’un côté, modifié de l’autre</string>
+    <string name="contenu_conflict_unresolved">À trancher</string>
+    <string name="contenu_conflict_keep_both">Les deux</string>
+    <string name="contenu_conflict_missing">Supprimé</string>
+    <string name="contenu_conflict_newer">%1$s · plus récent</string>
+    <string name="contenu_conflict_choice_group">Version à garder</string>
+    <string name="contenu_progress_running">Synchronisation en cours</string>
+    <string name="contenu_progress_paused">Synchronisation en pause</string>
+    <plurals name="contenu_progress_files">
+        <item quantity="one">%1$s\u00A0/ %2$s\u00A0fichier</item>
+        <item quantity="many">%1$s\u00A0/ %2$s\u00A0fichiers</item>
+        <item quantity="other">%1$s\u00A0/ %2$s\u00A0fichiers</item>
+    </plurals>
+    <string name="contenu_progress_rate">%1$s/s</string>
+    <string name="contenu_progress_remaining">reste ~%1$s</string>
+    <string name="contenu_duration_minutes">%1$d min</string>
+    <string name="contenu_duration_hours_minutes">%1$d h %2$d min</string>
+    <plurals name="contenu_sent">
+        <item quantity="one">%1$s\u00A0envoyé</item>
+        <item quantity="many">%1$s\u00A0envoyés</item>
+        <item quantity="other">%1$s\u00A0envoyés</item>
+    </plurals>
+    <plurals name="contenu_received">
+        <item quantity="one">%1$s\u00A0reçu</item>
+        <item quantity="many">%1$s\u00A0reçus</item>
+        <item quantity="other">%1$s\u00A0reçus</item>
+    </plurals>
 </resources>
