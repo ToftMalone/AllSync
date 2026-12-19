@@ -1,0 +1,156 @@
+// Adapté de All Radio Tools (https://github.com/ToftMalone/All-Radio-Tools), GPL-3.0, modifié pour AllSync, 2026-12
+package com.allsync.ui.pages
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.allsync.MainViewModel
+import com.allsync.nav.Screen
+import com.allsync.nav.Tab
+import com.allsync.ui.components.LocalCardEntrance
+import com.allsync.ui.screens.config.AjoutStockageScreen
+import com.allsync.ui.screens.config.HistoriqueScreen
+import com.allsync.ui.screens.config.ReglagesScreen
+import com.allsync.ui.screens.config.StockagesScreen
+import com.allsync.ui.screens.create.DossierScreen
+import com.allsync.ui.screens.create.Nouveau1Screen
+import com.allsync.ui.screens.create.Nouveau2Screen
+import com.allsync.ui.screens.create.Nouveau3Screen
+import com.allsync.ui.screens.sync.AccueilScreen
+import com.allsync.ui.screens.sync.AnalyseScreen
+import com.allsync.ui.screens.sync.EnCoursScreen
+import com.allsync.ui.screens.sync.JobScreen
+import com.allsync.ui.screens.sync.TermineScreen
+import com.allsync.ui.theme.Motion
+
+/**
+ * Pas de retour qu'une page fait elle-même avant de se fermer : un dossier ouvert dans Dossier, un conflit déplié…
+ * Le dernier enregistré passe en premier, pour le geste retour du système comme pour le bouton Retour de l'écran.
+ */
+class ToolBackStack {
+    val entries = mutableStateListOf<() -> Unit>()
+
+    /** Exécute le dernier pas ; faux quand la page n'en a aucun et doit revenir elle-même en arrière. */
+    fun pop(): Boolean {
+        val last = entries.lastOrNull() ?: return false
+        last()
+        return true
+    }
+}
+
+val LocalToolBack = staticCompositionLocalOf { ToolBackStack() }
+
+/** Tant que [enabled], le retour exécute [onBack] au lieu de quitter la page. */
+@Composable
+fun ToolBack(enabled: Boolean, onBack: () -> Unit) {
+    val stack = LocalToolBack.current
+    val current by rememberUpdatedState(onBack)
+    if (enabled) {
+        DisposableEffect(stack) {
+            val entry: () -> Unit = { current() }
+            stack.entries += entry
+            onDispose { stack.entries.remove(entry) }
+        }
+    }
+}
+
+/** Place gardée sous le contenu d'une page : 128 dp sous le dock ou une barre flottante, 24 dp sinon. */
+val LocalDockSpace = staticCompositionLocalOf { 128.dp }
+
+/**
+ * Corps d'écran défilant : marges de 16 dp, sous la barre d'état, et la place du dock (ou de la barre flottante) en
+ * bas. Les cartes posées dedans entrent avec `fadeUp` (LocalCardEntrance).
+ */
+@Composable
+fun PageColumn(
+    modifier: Modifier = Modifier,
+    bottomSpace: Dp = LocalDockSpace.current,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val nav = WindowInsets.navigationBars.asPaddingValues()
+    val status = WindowInsets.statusBars.asPaddingValues()
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(
+                PaddingValues(
+                    start = 16.dp, end = 16.dp,
+                    top = status.calculateTopPadding(),
+                    bottom = bottomSpace + nav.calculateBottomPadding(),
+                ),
+            ),
+        verticalArrangement = verticalArrangement,
+    ) {
+        CompositionLocalProvider(LocalCardEntrance provides true) { content() }
+    }
+}
+
+/** Fondu enchaîné d'ART (fade-through) : entrée 400 ms après 90 ms, légère montée ; sortie en 90 ms. */
+fun fadeThrough(): ContentTransform =
+    (fadeIn(tween(400, 90, Motion.Emphasized)) + slideInVertically(tween(400, 90, Motion.Emphasized)) { it / 60 })
+        .togetherWith(fadeOut(tween(90)))
+
+/** Les racines des onglets, en fondu enchaîné de l'un à l'autre, avec la place du dock en bas. */
+@Composable
+fun TabHost(vm: MainViewModel, tab: Tab, modifier: Modifier = Modifier) {
+    AnimatedContent(tab, modifier, transitionSpec = { fadeThrough() }, label = "tabs") { t ->
+        CompositionLocalProvider(LocalDockSpace provides 128.dp) { ScreenContent(vm, t.root) }
+    }
+}
+
+/** Les pages de la feuille, en fondu enchaîné de l'une à l'autre. */
+@Composable
+fun PageHostContent(vm: MainViewModel, screen: Screen, modifier: Modifier = Modifier) {
+    AnimatedContent(screen, modifier.fillMaxSize(), transitionSpec = { fadeThrough() }, label = "pages") { s ->
+        CompositionLocalProvider(LocalDockSpace provides 24.dp) { ScreenContent(vm, s) }
+    }
+}
+
+/** L'écran à dessiner pour [screen] (hors parcours d'accueil, qui a son propre hôte). */
+@Composable
+fun ScreenContent(vm: MainViewModel, screen: Screen) {
+    val nav = vm.nav
+    when (screen) {
+        Screen.Accueil -> AccueilScreen(vm, nav)
+        Screen.Historique -> HistoriqueScreen(vm, nav)
+        Screen.Stockages -> StockagesScreen(vm, nav)
+        is Screen.Job -> JobScreen(screen.jobId, vm, nav)
+        is Screen.Analyse -> AnalyseScreen(screen.jobId, vm, nav)
+        is Screen.EnCours -> EnCoursScreen(screen.jobId, vm, nav)
+        is Screen.Termine -> TermineScreen(screen.runId, vm, nav)
+        is Screen.Nouveau1 -> Nouveau1Screen(screen.editJobId, vm, nav)
+        is Screen.Nouveau2 -> Nouveau2Screen(screen.editJobId, vm, nav)
+        is Screen.Nouveau3 -> Nouveau3Screen(screen.editJobId, vm, nav)
+        is Screen.Dossier -> DossierScreen(screen.side, vm, nav)
+        is Screen.AjoutStockage -> AjoutStockageScreen(screen, vm, onClose = { nav.back() })
+        Screen.Reglages -> ReglagesScreen(vm, nav)
+        // Le parcours d'accueil a son propre hôte (ui/screens/onboarding/Onboarding.kt).
+        Screen.Bienvenue, Screen.Permissions, Screen.PremierStockage, is Screen.Pret -> Unit
+    }
+}

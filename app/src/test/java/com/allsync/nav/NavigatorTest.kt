@@ -1,0 +1,74 @@
+package com.allsync.nav
+
+import com.allsync.data.model.Side
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavigatorTest {
+    private val nav = Navigator()
+    private val stack get() = nav.state.value.stack
+
+    @Test
+    fun `ouvrir puis revenir`() {
+        nav.open(Screen.Job(1), origin = "card")
+        nav.open(Screen.Analyse(1))
+        assertEquals(listOf(Screen.Job(1), Screen.Analyse(1)), stack)
+        assertEquals("card", nav.state.value.origin)
+        assertTrue(nav.back())
+        assertEquals(Screen.Job(1), nav.current)
+        assertTrue(nav.back())
+        assertEquals(Screen.Accueil, nav.current)
+        assertFalse(nav.back())
+    }
+
+    @Test
+    fun `un ecran deja ouvert ramene a lui`() {
+        nav.open(Screen.Job(1))
+        nav.open(Screen.Analyse(1))
+        nav.open(Screen.EnCours(1))
+        nav.open(Screen.Job(1))
+        assertEquals(listOf(Screen.Job(1)), stack)
+    }
+
+    @Test
+    fun `une racine d onglet change d onglet et ferme les pages`() {
+        nav.open(Screen.EnCours(2))
+        nav.open(Screen.Historique)
+        assertEquals(Tab.History, nav.state.value.tab)
+        assertTrue(stack.isEmpty())
+        assertTrue(nav.back())
+        assertEquals(Tab.Jobs, nav.state.value.tab)
+    }
+
+    @Test
+    fun `l assistant se ferme d un coup et laisse le detail du job cree`() {
+        nav.open(Screen.Job(1))
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.Dossier(Side.Source))
+        nav.back()
+        nav.open(Screen.Nouveau2())
+        nav.open(Screen.Nouveau3())
+        nav.finishWizard(7)
+        assertEquals(listOf(Screen.Job(1), Screen.Job(7)), stack)
+    }
+
+    @Test
+    fun `fermer l assistant revient ou il a ete ouvert`() {
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.Nouveau2())
+        nav.closeWizard()
+        assertTrue(stack.isEmpty())
+    }
+
+    @Test
+    fun `une synchro terminee remplace la synchro en cours`() {
+        nav.open(Screen.Job(2))
+        nav.open(Screen.EnCours(2))
+        nav.onSyncFinished(jobId = 2, runId = 42)
+        assertEquals(listOf(Screen.Job(2), Screen.Termine(42)), stack)
+        nav.back()
+        assertEquals(Screen.Job(2), nav.current)
+    }
+}

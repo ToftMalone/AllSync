@@ -1,0 +1,113 @@
+package com.allsync.nav
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * Où en est la navigation : l'onglet du dock et la pile des pages ouvertes par-dessus.
+ *
+ * @property origin clé de la carte ou de la ligne d'où la première page de la pile a été ouverte (transformation de
+ *   conteneur, voir `Modifier.navOrigin`), gardée après la fermeture pour que la page se referme dans sa carte.
+ */
+data class NavState(
+    val tab: Tab = Tab.Jobs,
+    val stack: List<Screen> = emptyList(),
+    val origin: Any? = null,
+) {
+    /** L'écran affiché : le haut de la pile, sinon la racine de l'onglet. */
+    val current: Screen get() = stack.lastOrNull() ?: tab.root
+
+    /** Une page est ouverte par-dessus les onglets (le dock est alors caché). */
+    val pageOpen: Boolean get() = stack.isNotEmpty()
+}
+
+/**
+ * La navigation de l'app, sans bibliothèque (comme All Radio Tools) : une pile de [Screen] par-dessus l'onglet
+ * courant. Toutes les actions passent par ici ; l'état vit dans le ViewModel (la mort du processus ramène à
+ * l'Accueil).
+ */
+class Navigator(initial: NavState = NavState()) {
+    private val _state = MutableStateFlow(initial)
+    val state: StateFlow<NavState> = _state.asStateFlow()
+
+    val current: Screen get() = _state.value.current
+
+    /**
+     * Ouvre [screen] par-dessus la page courante. Une racine d'onglet change d'onglet ; un écran déjà dans la pile y
+     * ramène en retirant ce qui a été ouvert après lui. [origin] : clé de la carte touchée (transformation de
+     * conteneur), seulement utile pour la première page de la pile.
+     */
+    fun open(screen: Screen, origin: Any? = null) {
+        Tab.entries.firstOrNull { it.root == screen }?.let { selectTab(it); return }
+        _state.update { s ->
+            val i = s.stack.indexOf(screen)
+            when {
+                i >= 0 -> s.copy(stack = s.stack.subList(0, i + 1))
+                s.stack.isEmpty() -> s.copy(stack = listOf(screen), origin = origin)
+                else -> s.copy(stack = (s.stack + screen).takeLast(MAX_DEPTH))
+            }
+        }
+    }
+
+    /** Remplace la page du haut par [screen] (on ne revient pas sur celle qu'elle remplace). */
+    fun replaceTop(screen: Screen) {
+        _state.update { s -> if (s.stack.isEmpty()) s.copy(stack = listOf(screen)) else s.copy(stack = s.stack.dropLast(1) + screen) }
+    }
+
+    /**
+     * Retour : retire la page du haut ; sur une racine d'onglet autre que Jobs, revient à l'Accueil. Faux quand il
+     * n'y a plus rien à faire (le système quitte alors l'app).
+     */
+    fun back(): Boolean {
+        val s = _state.value
+        return when {
+            s.stack.isNotEmpty() -> { _state.value = s.copy(stack = s.stack.dropLast(1)); true }
+            s.tab != Tab.Jobs -> { _state.value = s.copy(tab = Tab.Jobs); true }
+            else -> false
+        }
+    }
+
+    /** Ferme toutes les pages ouvertes et reste sur l'onglet courant. */
+    fun closePages() = _state.update { it.copy(stack = emptyList()) }
+
+    /** Bouton Accueil : onglet Jobs, sans page ouverte. */
+    fun home() = _state.update { it.copy(tab = Tab.Jobs, stack = emptyList()) }
+
+    /** Onglet du dock ; ferme les pages ouvertes. */
+    fun selectTab(tab: Tab) = _state.update { it.copy(tab = tab, stack = emptyList()) }
+
+    /** Ferme l'assistant « Nouveau job » (X, Annuler) : retire ses étapes et le choix de dossier du haut de la pile. */
+    fun closeWizard() = _state.update { s -> s.copy(stack = s.stack.dropLastWhile { it.isWizard }) }
+
+    /**
+     * Fin de l'assistant (« Créer le job ») : retire ses étapes et ouvre le Détail du job créé à leur place, pour que
+     * le retour ne repasse pas par l'assistant.
+     */
+    fun finishWizard(jobId: Long) {
+        closeWizard()
+        open(Screen.Job(jobId))
+    }
+
+    /**
+     * Une synchro s'est terminée : chaque « Synchro en cours » de [jobId] dans la pile devient « Synchro terminée »
+     * ([runId]) à la même place ; on ne revient pas sur une synchro finie.
+     */
+    fun onSyncFinished(jobId: Long, runId: Long) {
+        _state.update { s ->
+            if (s.stack.none { it == Screen.EnCours(jobId) }) s
+            else s.copy(stack = s.stack.map { if (it == Screen.EnCours(jobId)) Screen.Termine(runId) else it }.distinct())
+        }
+    }
+
+    /** Repart de zéro (fin de l'accueil). */
+    fun reset(state: NavState = NavState()) {
+        _state.value = state
+    }
+
+    private companion object {
+        /** Profondeur maximale de la pile (ART : 30 pages dans sa piste). */
+        const val MAX_DEPTH = 30
+    }
+}

@@ -133,3 +133,6 @@ fun Modifier.fadeUp(delayMs: Int = 0): Modifier {
         alpha = p.value
     }
 }
+
+/** Posé par le corps défilant d'une page (PageColumn) : ses cartes entrent avec [fadeUp] quand elles apparaissent. */
+val LocalCardEntrance = androidx.compose.runtime.staticCompositionLocalOf { false }
