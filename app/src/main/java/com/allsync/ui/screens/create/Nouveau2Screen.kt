@@ -24,7 +24,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 add(PlaceholderLink(stringResource(R.string.action_cancel)) { nav.closeWizard() })
                 add(PlaceholderLink(stringResource(R.string.action_next)) { nav.open(Screen.Nouveau3()) })
             } else {
-                add(PlaceholderLink(stringResource(R.string.action_save)) { nav.back() })
+                add(PlaceholderLink(stringResource(R.string.action_save)) { vm.saveDraft() })
             }
         },
     )

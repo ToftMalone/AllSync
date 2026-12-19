@@ -37,7 +37,6 @@ import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.nav.NavState
-import com.allsync.nav.Screen
 import com.allsync.nav.SheetEntrance
 import com.allsync.nav.Tab
 import com.allsync.nav.sheetEntrance
@@ -156,7 +155,7 @@ fun MainShell(vm: MainViewModel) {
                 showFab = nav.tab == Tab.Jobs,
                 onTab = vm.nav::selectTab,
                 onHome = vm.nav::home,
-                onNewJob = { vm.nav.open(Screen.Nouveau1()) },
+                onNewJob = { vm.newJob() },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

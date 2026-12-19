@@ -18,7 +18,10 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
         title = stringResource(R.string.screen_pret),
         details = storageId?.let { "storageId = $it" },
         links = listOf(
-            PlaceholderLink(stringResource(R.string.new_job)) { flow.finish(Screen.Nouveau1()) },
+            PlaceholderLink(stringResource(R.string.new_job)) {
+                vm.startDraft()
+                flow.finish(Screen.Nouveau1())
+            },
             PlaceholderLink(stringResource(R.string.screen_accueil)) { flow.finish() },
         ),
     )

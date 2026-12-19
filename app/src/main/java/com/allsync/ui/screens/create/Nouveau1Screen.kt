@@ -25,7 +25,7 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             add(PlaceholderLink(stringResource(R.string.screen_dossier)) { nav.open(Screen.Dossier(Side.Source)) })
             add(PlaceholderLink(stringResource(R.string.screen_ajout_stockage)) { nav.open(Screen.AjoutStockage()) })
             if (editJobId == null) add(PlaceholderLink(stringResource(R.string.action_next)) { nav.open(Screen.Nouveau2()) })
-            else add(PlaceholderLink(stringResource(R.string.action_save)) { nav.back() })
+            else add(PlaceholderLink(stringResource(R.string.action_save)) { vm.saveDraft() })
         },
     )
 }

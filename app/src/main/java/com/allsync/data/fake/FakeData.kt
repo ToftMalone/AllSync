@@ -1,0 +1,268 @@
+package com.allsync.data.fake
+
+import com.allsync.data.model.ActivityDirection
+import com.allsync.data.model.ActivityItem
+import com.allsync.data.model.Analysis
+import com.allsync.data.model.Conflict
+import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.Endpoint
+import com.allsync.data.model.FileVersion
+import com.allsync.data.model.Filters
+import com.allsync.data.model.FolderEntry
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.JobStatus
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageAuth
+import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncInterval
+import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncRun
+import com.allsync.data.model.Triggers
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+/** Ids des données fictives, pour s'y référer depuis les écrans provisoires et les tests. */
+object FakeIds {
+    const val PHONE = 1L
+    const val NAS = 2L
+    const val SERVEUR = 3L
+    const val NEXTCLOUD = 4L
+    const val FTP = 5L
+
+    const val JOB_PHOTOS = 1L
+    const val JOB_DOCUMENTS = 2L
+    const val JOB_MUSIQUE = 3L
+    const val JOB_SAUVEGARDES = 4L
+
+    const val RUN_DOCUMENTS = 101L
+    const val RUN_PHOTOS = 102L
+    const val RUN_SAUVEGARDES = 103L
+    const val RUN_MUSIQUE_HIER = 104L
+    const val RUN_PHOTOS_ECHEC = 105L
+
+    /** Synchro de Documents en cours au lancement de l'app (62 %). */
+    const val RUN_DOCUMENTS_EN_COURS = 200L
+}
+
+/**
+ * Les valeurs des 17 maquettes (SPEC §7), la clé USB et la carte SD remplacées comme le dit la SPEC 10.A (Q2) : un
+ * stockage FTP et le job « Sauvegardes · Documents → FTP · Chaque nuit ». Les heures « 21:24 », « 18:40 »… sont
+ * celles des maquettes, aujourd'hui et hier.
+ */
+internal object FakeData {
+    private const val GO = 1_000_000_000L
+    private const val MO = 1_000_000L
+    private const val KO = 1_000L
+
+    fun storages(now: LocalDateTime) = listOf(
+        Storage(
+            FakeIds.PHONE, StorageType.PHONE, "Téléphone",
+            freeBytes = 41 * GO, totalBytes = 256 * GO, status = StorageStatus.Online, lastSeenAt = now,
+        ),
+        Storage(
+            FakeIds.NAS, StorageType.SMB, "NAS", host = "192.168.1.20", username = "pixel",
+            freeBytes = 2_100 * GO, totalBytes = 5_000 * GO, status = StorageStatus.Online, lastSeenAt = now,
+        ),
+        Storage(
+            FakeIds.SERVEUR, StorageType.SFTP, "Serveur", host = "raspberrypi.local", username = "pi",
+            auth = StorageAuth.SshKey, status = StorageStatus.Online, lastSeenAt = now,
+        ),
+        Storage(
+            FakeIds.NEXTCLOUD, StorageType.WEBDAV, "Nextcloud", host = "cloud.maison.lan", secure = true,
+            share = "/remote.php/dav/files/pixel", username = "pixel", status = StorageStatus.Online, lastSeenAt = now,
+        ),
+        Storage(
+            FakeIds.FTP, StorageType.FTP, "Serveur FTP", host = "192.168.1.30", secure = true, username = "sauvegarde",
+            status = StorageStatus.Offline, lastSeenAt = now.minusDays(3),
+        ),
+    )
+
+    fun jobs(now: LocalDateTime): List<Job> {
+        val today = now.toLocalDate()
+        return listOf(
+            Job(
+                FakeIds.JOB_PHOTOS, "Photos",
+                source = Endpoint(FakeIds.PHONE, "/DCIM/Camera"),
+                destination = Endpoint(FakeIds.NAS, "/photos/Pixel"),
+                mode = SyncMode.Sauvegarde,
+                triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly, wifiOnly = true, chargingOnly = true),
+                filters = Filters(include = listOf("*.jpg", "*.heic", "*.mp4"), exclude = listOf(".thumbnails/", ".trashed-*")),
+                status = JobStatus.Ok,
+                lastRunAt = now.minusMinutes(8),
+                lastRunId = FakeIds.RUN_PHOTOS,
+                nextRunAt = now.plusMinutes(12),
+            ),
+            Job(
+                FakeIds.JOB_DOCUMENTS, "Documents",
+                source = Endpoint(FakeIds.PHONE, "/Documents"),
+                destination = Endpoint(FakeIds.NEXTCLOUD, "/Documents"),
+                mode = SyncMode.Bidirectionnel,
+                triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly, wifiOnly = true),
+                status = JobStatus.Running,
+                lastRunAt = today.atTime(21, 24),
+                lastRunId = FakeIds.RUN_DOCUMENTS,
+                nextRunAt = today.atTime(22, 24),
+            ),
+            Job(
+                FakeIds.JOB_MUSIQUE, "Musique",
+                source = Endpoint(FakeIds.SERVEUR, "/musique"),
+                destination = Endpoint(FakeIds.PHONE, "/Music"),
+                mode = SyncMode.Miroir,
+                triggers = Triggers(scheduled = true, interval = SyncInterval.Daily, wifiOnly = true),
+                status = JobStatus.Ok,
+                lastRunAt = today.minusDays(1).atTime(23, 10),
+                lastRunId = FakeIds.RUN_MUSIQUE_HIER,
+                nextRunAt = today.atTime(23, 10),
+            ),
+            Job(
+                FakeIds.JOB_SAUVEGARDES, "Sauvegardes",
+                source = Endpoint(FakeIds.PHONE, "/Documents"),
+                destination = Endpoint(FakeIds.FTP, "/sauvegardes/Pixel"),
+                mode = SyncMode.Sauvegarde,
+                triggers = Triggers(scheduled = true, interval = SyncInterval.Daily, wifiOnly = true, chargingOnly = true),
+                status = JobStatus.Conflicts,
+                lastRunAt = today.atTime(18, 40),
+                lastRunId = FakeIds.RUN_SAUVEGARDES,
+                pendingConflicts = 2,
+                nextRunAt = today.plusDays(1).atTime(LocalTime.of(3, 0)),
+            ),
+        )
+    }
+
+    fun history(now: LocalDateTime): List<HistoryEntry> {
+        val today = now.toLocalDate()
+        val yesterday = today.minusDays(1)
+        return listOf(
+            HistoryEntry(
+                FakeIds.RUN_DOCUMENTS, FakeIds.JOB_DOCUMENTS, today.atTime(21, 24), Duration.ofSeconds(108),
+                RunOutcome.Success, sent = 152, sentBytes = 312 * MO, received = 144, receivedBytes = 96 * MO,
+                unchanged = 952, nextRunAt = today.atTime(22, 24),
+            ),
+            HistoryEntry(
+                FakeIds.RUN_PHOTOS, FakeIds.JOB_PHOTOS, today.atTime(21, 12), Duration.ofSeconds(72),
+                RunOutcome.Success, automatic = true, sent = 38, sentBytes = 214 * MO, unchanged = 4_010,
+                nextRunAt = today.atTime(22, 12),
+            ),
+            HistoryEntry(
+                FakeIds.RUN_SAUVEGARDES, FakeIds.JOB_SAUVEGARDES, today.atTime(18, 40), Duration.ofSeconds(41),
+                RunOutcome.Conflicts, automatic = true, conflicts = 2, unchanged = 1_246,
+            ),
+            HistoryEntry(
+                FakeIds.RUN_MUSIQUE_HIER, FakeIds.JOB_MUSIQUE, yesterday.atTime(23, 10), Duration.ofSeconds(34),
+                RunOutcome.Success, automatic = true, received = 12, receivedBytes = 96 * MO, unchanged = 1_228,
+            ),
+            HistoryEntry(
+                FakeIds.RUN_PHOTOS_ECHEC, FakeIds.JOB_PHOTOS, yesterday.atTime(8, 12), Duration.ofSeconds(5),
+                RunOutcome.Failed, automatic = true, failure = RunFailure.StorageUnreachable(FakeIds.NAS),
+                retryAt = yesterday.atTime(9, 12),
+            ),
+        )
+    }
+
+    /** « 126 synchros en décembre ». */
+    const val RUNS_THIS_MONTH = 126
+
+    /** Documents à 62 % (184 / 296), 12,4 Mo/s, comme la maquette Synchro en cours. */
+    fun documentsRun(now: LocalDateTime) = SyncRun(
+        runId = FakeIds.RUN_DOCUMENTS_EN_COURS,
+        jobId = FakeIds.JOB_DOCUMENTS,
+        startedAt = now.minusSeconds(70),
+        totalFiles = 296,
+        doneFiles = 184,
+        sentFiles = 96,
+        receivedFiles = 88,
+        conflicts = 0,
+        bytesPerSecond = 12_400_000,
+        sourceFiles = 1_248,
+        sourceBytes = 3_400 * MO,
+        destinationBytes = 3_300 * MO,
+        activity = listOf(
+            ActivityItem(3, "Facture_2026-12.pdf", ActivityDirection.Sent, 248 * KO),
+            ActivityItem(2, "Notes réunion.md", ActivityDirection.Received, 12 * KO),
+            ActivityItem(1, "Plan_reseau.drawio", ActivityDirection.Unchanged, 0),
+        ),
+    )
+
+    /** Ce que la fin de la synchro de Documents doit donner : 152 envoyés · 312 Mo, 144 reçus · 96 Mo, 952 inchangés. */
+    val documentsPlan = RunPlan(sentShare = 152f / 296f, sentFileBytes = 312 * MO / 152, receivedFileBytes = 96 * MO / 144, unchanged = 952)
+
+    /** Analyse de la maquette (job Photos) : 128 à copier, 2 conflits, 5 ignorés, 4 010 identiques, 6 s. */
+    fun analysis(jobId: Long, now: LocalDateTime): Analysis {
+        val yesterday = now.toLocalDate().minusDays(1)
+        val fiveDaysAgo = now.toLocalDate().minusDays(5)
+        return Analysis(
+            jobId = jobId,
+            comparedFiles = 4_145,
+            duration = Duration.ofSeconds(6),
+            toCopy = 128,
+            conflicts = listOf(
+                Conflict(
+                    1, "PXL_20261218_1402.jpg", ConflictReason.ModifiedBothSides,
+                    source = FileVersion(yesterday.atTime(14, 2), 4_200 * KO),
+                    destination = FileVersion(yesterday.atTime(13, 40), 4_100 * KO),
+                    choice = ConflictChoice.Source,
+                ),
+                Conflict(
+                    2, "PXL_20261214_vid.mp4", ConflictReason.RenamedOnDestination,
+                    source = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
+                    destination = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
+                ),
+            ),
+            ignored = 5,
+            identical = 4_010,
+        )
+    }
+
+    /** Arborescences fictives du sélecteur de dossier, par (stockage, chemin). */
+    fun folders(now: LocalDateTime): Map<Pair<Long, String>, List<FolderEntry>> {
+        fun dir(name: String, items: Int, modified: LocalDateTime? = null) = FolderEntry(name, true, itemCount = items, modifiedAt = modified)
+        return mapOf(
+            (FakeIds.PHONE to "/") to listOf(dir("DCIM", 2), dir("Documents", 1_248), dir("Download", 37), dir("Music", 860), dir("Pictures", 3)),
+            (FakeIds.PHONE to "/DCIM") to listOf(dir("Camera", 9_771, now), dir("Screenshots", 412)),
+            (FakeIds.NAS to "/") to listOf(dir("musique", 1_240), dir("photos", 1), dir("sauvegardes", 2)),
+            (FakeIds.NAS to "/photos") to listOf(dir("Pixel", 5)),
+            (FakeIds.NAS to "/photos/Pixel") to listOf(
+                dir("2024", 2_318),
+                dir("2025", 3_041),
+                dir("2026", 4_012, now),
+                dir("Captures", 412),
+                FolderEntry(".nomedia", isDirectory = false, sizeBytes = 0),
+            ),
+            (FakeIds.SERVEUR to "/") to listOf(dir("musique", 1_240), dir("projets", 18)),
+            (FakeIds.NEXTCLOUD to "/") to listOf(dir("Documents", 1_250), dir("Photos", 0)),
+            (FakeIds.FTP to "/") to listOf(dir("sauvegardes", 1)),
+            (FakeIds.FTP to "/sauvegardes") to listOf(dir("Pixel", 1_248)),
+        )
+    }
+
+    /** Ce que trouve la recherche sur le réseau local (Premier stockage). */
+    val devices = listOf(
+        DiscoveredDevice("NAS-MAISON", StorageType.SMB, "192.168.1.20"),
+        DiscoveredDevice("raspberrypi.local", StorageType.SFTP, "192.168.1.42"),
+    )
+
+    /** Fichiers qui défilent dans « Activité » pendant une synchro simulée. */
+    val activityNames = listOf(
+        "Rapport_trimestre.pdf", "IMG_20261219_2104.jpg", "Courses.md", "Budget_2026.ods", "VID_20261219_1830.mp4",
+        "Contrat_location.pdf", "Recette_crepes.md", "Capture_2026-12-19.png", "Playlist_hiver.mp3", "Devis_cuisine.pdf",
+    )
+}
+
+/**
+ * Comment se répartit une synchro simulée.
+ *
+ * @property sentShare part des fichiers envoyés (du téléphone vers le stockage distant), le reste est reçu.
+ */
+internal data class RunPlan(
+    val sentShare: Float,
+    val sentFileBytes: Long,
+    val receivedFileBytes: Long,
+    val unchanged: Int,
+)
