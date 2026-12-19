@@ -87,11 +87,19 @@ fun JobCard(
                     name, Modifier.padding(top = 12.dp), style = rf(18, 24, 600),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    description, Modifier.padding(top = 4.dp), style = rf(13, 18),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
+                // Deux lignes comme la maquette : chacune s'abrège seule, pour qu'un nom long en ligne 1 (« Téléphone →
+                // Serveur FTP ») ne fasse pas disparaître la ligne 2.
+                val lines = description.split('\n')
+                Column(Modifier.padding(top = 4.dp)) {
+                    lines.forEach { line ->
+                        Text(
+                            line, style = rf(13, 18),
+                            maxLines = if (lines.size == 1) 2 else 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                // « margin-top: auto » de la maquette : 4 dp au moins, pour 196 dp avec deux lignes de description.
+                Spacer(Modifier.weight(1f).heightIn(min = 4.dp))
                 StatusChip(status, roles)
             }
         }

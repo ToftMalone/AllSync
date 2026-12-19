@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -99,13 +101,21 @@ fun EndpointPair(
 
 @Composable
 private fun HorizontalPair(source: EndpointInfo, dest: EndpointInfo, direction: PairDirection, modifier: Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        // Comme les maquettes (flex: 1 sur des cartes de padding différent) : la place libre est partagée à parts
+        // égales après les paddings, donc la destination (34 + 12) est 14 dp plus large que la source (16 + 16).
+        val sourceWidth = (maxWidth - 4.dp - 14.dp) / 2
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val card = Modifier.weight(1f).fillMaxHeight().heightIn(min = 148.dp)
-            HorizontalCard(Side.Source, source, RoundedCornerShape(28.dp, 6.dp, 6.dp, 28.dp), PaddingValues(16.dp), card)
+            // 148 dp (Détail du job), 168 avec la ligne de détail (Synchro en cours).
+            val minHeight = if (source.detail != null || dest.detail != null) 168.dp else 148.dp
+            val card = Modifier.fillMaxHeight().heightIn(min = minHeight)
+            HorizontalCard(
+                Side.Source, source, RoundedCornerShape(28.dp, 6.dp, 6.dp, 28.dp), PaddingValues(16.dp),
+                card.width(sourceWidth),
+            )
             HorizontalCard(
                 Side.Destination, dest, RoundedCornerShape(6.dp, 28.dp, 28.dp, 6.dp),
-                PaddingValues(start = 34.dp, top = 16.dp, end = 12.dp, bottom = 16.dp), card,
+                PaddingValues(start = 34.dp, top = 16.dp, end = 12.dp, bottom = 16.dp), card.weight(1f),
             )
         }
         val (icon, label) = when (direction) {
