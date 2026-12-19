@@ -247,7 +247,7 @@ private fun RunningHero(
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.sync_hero_title, job.name), style = gs(22, 28, 500), color = fg,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.padding(top = 4.dp)) {
                 RollingText(stringResource(R.string.contenu_percent, run.percent), style = rf(13, 18, tnum = true), color = fg)
