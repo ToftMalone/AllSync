@@ -1,4 +1,202 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Synchroniser : Accueil, Détail du job, Analyse, Synchro en cours, Synchro terminée. -->
 <resources>
+    <!-- Textes communs au parcours -->
+    <string name="sync_mode_miroir">Miroir</string>
+    <string name="sync_mode_bidirectionnel">Bidirectionnel</string>
+    <string name="sync_mode_sauvegarde">Sauvegarde</string>
+    <string name="sync_proto_smb">SMB</string>
+    <string name="sync_proto_sftp">SFTP</string>
+    <string name="sync_proto_webdav">WebDAV</string>
+    <string name="sync_proto_ftp">FTP</string>
+    <string name="sync_proto_ftps">FTPS</string>
+    <string name="sync_arrow_one_way">→</string>
+    <string name="sync_arrow_two_way">⇄</string>
+    <string name="sync_title_with_proto">%1$s · %2$s</string>
+    <string name="sync_two_parts">%1$s · %2$s</string>
+    <string name="sync_and">" et "</string>
+    <string name="sync_list_sep">", "</string>
+    <string name="sync_duration_seconds">%1$d\u00A0s</string>
+    <string name="sync_duration_min_sec">%1$d\u00A0min %2$d\u00A0s</string>
+    <string name="sync_duration_hour_min">%1$d\u00A0h %2$d\u00A0min</string>
+    <plurals name="sync_files_size">
+        <item quantity="one">%1$s\u00A0fichier · %2$s</item>
+        <item quantity="many">%1$s\u00A0fichiers · %2$s</item>
+        <item quantity="other">%1$s\u00A0fichiers · %2$s</item>
+    </plurals>
+    <string name="sync_interval_15">Toutes les 15\u00A0minutes</string>
+    <string name="sync_interval_hourly">Toutes les heures</string>
+    <string name="sync_interval_6h">Toutes les 6\u00A0heures</string>
+    <string name="sync_interval_daily">Tous les jours</string>
+    <string name="sync_trigger_manual">Manuellement</string>
+    <string name="sync_trigger_new_file">À chaque nouveau fichier</string>
+    <string name="sync_cond_wifi">Wi-Fi uniquement</string>
+    <string name="sync_cond_charging">en charge</string>
+    <string name="sync_cond_new_file">à chaque nouveau fichier</string>
+    <string name="sync_cond_none">Sans condition</string>
+
+    <!-- Accueil -->
+    <string name="sync_greeting_morning">Bonjour\u202F!</string>
+    <string name="sync_greeting_evening">Bonsoir\u202F!</string>
+    <plurals name="sync_home_up_to_date">
+        <item quantity="one">%1$d job à jour</item>
+        <item quantity="many">%1$d jobs à jour</item>
+        <item quantity="other">%1$d jobs à jour</item>
+    </plurals>
+    <string name="sync_home_running">%1$d en cours</string>
+    <string name="sync_home_subtitle">%1$s %2$s</string>
+    <string name="sync_hero_title">%1$s se synchronise</string>
+    <string name="sync_hero_next">" · ensuite\u202F: %1$s %2$s"</string>
+    <plurals name="sync_hero_others">
+        <item quantity="one">" · et %1$d autre"</item>
+        <item quantity="many">" · et %1$d autres"</item>
+        <item quantity="other">" · et %1$d autres"</item>
+    </plurals>
+    <string name="sync_in_minutes">dans %1$d\u00A0min</string>
+    <string name="sync_at_time">à %1$s</string>
+    <string name="sync_my_jobs">Mes jobs</string>
+    <string name="sync_start_all">Tout lancer</string>
+    <string name="sync_no_jobs">Aucun job pour l’instant. Touche + pour en créer un.</string>
+    <string name="sync_card_line">%1$s %2$s %3$s</string>
+    <string name="sync_status_just_now">à l’instant</string>
+    <string name="sync_status_minutes">il y a %1$d\u00A0min</string>
+    <string name="sync_status_today">aujourd’hui, %1$s</string>
+    <string name="sync_status_yesterday">hier, %1$s</string>
+    <string name="sync_status_date">%1$s, %2$s</string>
+    <string name="sync_status_failed">Échec</string>
+    <string name="sync_status_idle">Jamais lancé</string>
+
+    <!-- Détail du job -->
+    <string name="sync_job_edit">Modifier le job</string>
+    <string name="sync_job_settings">Réglages du job</string>
+    <string name="sync_mode_desc_sauvegarde">Copie vers %1$s, rien n’est supprimé</string>
+    <string name="sync_mode_desc_miroir">%1$s devient une copie exacte</string>
+    <string name="sync_mode_desc_bidirectionnel">Les changements vont dans les deux sens</string>
+    <string name="sync_filters">Filtres</string>
+    <string name="sync_filters_all">Tous les fichiers</string>
+    <string name="sync_filters_without">sans %1$s</string>
+    <string name="sync_kind_photos">photos</string>
+    <string name="sync_kind_videos">vidéos</string>
+    <string name="sync_kind_music">musique</string>
+    <string name="sync_kind_documents">documents</string>
+    <string name="sync_last_sync">Dernière synchro</string>
+    <string name="sync_day_today">Aujourd’hui, %1$s</string>
+    <string name="sync_day_yesterday">Hier, %1$s</string>
+    <string name="sync_day_date">%1$s, %2$s</string>
+    <string name="sync_outcome_success">%1$s · réussie</string>
+    <string name="sync_outcome_conflicts">%1$s · avec conflits</string>
+    <string name="sync_outcome_failed">%1$s · en échec</string>
+    <string name="sync_analyze">Analyser</string>
+    <string name="sync_menu_duplicate">Dupliquer</string>
+    <string name="sync_menu_disable">Désactiver</string>
+    <string name="sync_menu_delete">Supprimer</string>
+    <string name="sync_copy_name">%1$s (copie)</string>
+    <string name="sync_duplicated">«\u00A0%1$s\u00A0» créé</string>
+    <string name="sync_delete_title">Supprimer «\u00A0%1$s\u00A0»\u202F?</string>
+    <string name="sync_delete_text">Le job est retiré d’AllSync. Les fichiers déjà synchronisés restent en place.</string>
+
+    <!-- Analyse -->
+    <string name="sync_analysis_title">Analyse · %1$s</string>
+    <plurals name="sync_analysis_compared">
+        <item quantity="one">%1$s fichier comparé en %2$s</item>
+        <item quantity="many">%1$s fichiers comparés en %2$s</item>
+        <item quantity="other">%1$s fichiers comparés en %2$s</item>
+    </plurals>
+    <string name="sync_analysis_loading">Comparaison en cours…</string>
+    <string name="sync_tile_to_copy">à copier vers %1$s</string>
+    <plurals name="sync_tile_conflicts">
+        <item quantity="one">conflit à trancher</item>
+        <item quantity="many">conflits à trancher</item>
+        <item quantity="other">conflits à trancher</item>
+    </plurals>
+    <plurals name="sync_tile_ignored">
+        <item quantity="one">ignoré par les filtres</item>
+        <item quantity="many">ignorés par les filtres</item>
+        <item quantity="other">ignorés par les filtres</item>
+    </plurals>
+    <plurals name="sync_tile_identical">
+        <item quantity="one">déjà identique</item>
+        <item quantity="many">déjà identiques</item>
+        <item quantity="other">déjà identiques</item>
+    </plurals>
+    <string name="sync_filter_group">Filtrer</string>
+    <string name="sync_filter_all">Tout</string>
+    <string name="sync_filter_to_copy">À copier</string>
+    <string name="sync_filter_conflicts">Conflits</string>
+    <string name="sync_filter_ignored">Ignorés</string>
+    <plurals name="sync_row_to_copy">
+        <item quantity="one">%1$s fichier à copier</item>
+        <item quantity="many">%1$s fichiers à copier</item>
+        <item quantity="other">%1$s fichiers à copier</item>
+    </plurals>
+    <string name="sync_row_to_copy_sub">Vers %1$s</string>
+    <plurals name="sync_row_ignored">
+        <item quantity="one">%1$s fichier ignoré</item>
+        <item quantity="many">%1$s fichiers ignorés</item>
+        <item quantity="other">%1$s fichiers ignorés</item>
+    </plurals>
+    <string name="sync_row_ignored_sub">Exclus par les filtres du job</string>
+    <string name="sync_no_conflict">Aucun conflit</string>
+    <string name="sync_rule_all_conflicts">Règle pour tous les conflits</string>
+    <plurals name="sync_sync_files">
+        <item quantity="one">Synchroniser %1$s fichier</item>
+        <item quantity="many">Synchroniser %1$s fichiers</item>
+        <item quantity="other">Synchroniser %1$s fichiers</item>
+    </plurals>
+
+    <!-- Synchro en cours -->
+    <string name="sync_activity">Activité</string>
+    <string name="sync_pause">Mettre en pause</string>
+    <string name="sync_resume">Reprendre</string>
+    <string name="sync_stop">Arrêter la synchro</string>
+    <string name="sync_stop_title">Arrêter la synchro\u202F?</string>
+    <string name="sync_stop_text">Les fichiers déjà copiés restent en place.</string>
+    <string name="sync_stop_keep">Continuer</string>
+    <string name="sync_stop_confirm">Arrêter</string>
+    <string name="sync_no_run">Aucune synchro en cours pour ce job.</string>
+    <string name="sync_activity_sent">Envoi vers %1$s · %2$s</string>
+    <string name="sync_activity_received">Reçu depuis %1$s · %2$s</string>
+    <string name="sync_activity_unchanged">Identique · ignoré</string>
+    <string name="sync_activity_conflict">Conflit · à trancher</string>
+    <string name="sync_activity_ok">OK</string>
+
+    <!-- Synchro terminée -->
+    <string name="sync_done_title">Synchro terminée</string>
+    <string name="sync_done_subtitle">%1$s · en %2$s</string>
+    <string name="sync_done_today">Aujourd’hui à %1$s</string>
+    <string name="sync_done_yesterday">Hier à %1$s</string>
+    <string name="sync_done_date">Le %1$s à %2$s</string>
+    <plurals name="sync_done_sent">
+        <item quantity="one">envoyé · %2$s</item>
+        <item quantity="many">envoyés · %2$s</item>
+        <item quantity="other">envoyés · %2$s</item>
+    </plurals>
+    <plurals name="sync_done_received">
+        <item quantity="one">reçu · %2$s</item>
+        <item quantity="many">reçus · %2$s</item>
+        <item quantity="other">reçus · %2$s</item>
+    </plurals>
+    <plurals name="sync_done_conflicts">
+        <item quantity="one">conflit, %2$s</item>
+        <item quantity="many">conflits, %2$s</item>
+        <item quantity="other">conflits, %2$s</item>
+    </plurals>
+    <string name="sync_done_no_error">aucune erreur</string>
+    <plurals name="sync_done_errors">
+        <item quantity="one">%1$d\u00A0erreur</item>
+        <item quantity="many">%1$d\u00A0erreurs</item>
+        <item quantity="other">%1$d\u00A0erreurs</item>
+    </plurals>
+    <plurals name="sync_done_unchanged">
+        <item quantity="one">fichier inchangé</item>
+        <item quantity="many">fichiers inchangés</item>
+        <item quantity="other">fichiers inchangés</item>
+    </plurals>
+    <string name="sync_next_today">Prochaine synchro vers %1$s</string>
+    <string name="sync_next_tomorrow">Prochaine synchro demain vers %1$s</string>
+    <string name="sync_next_date">Prochaine synchro le %1$s vers %2$s</string>
+    <string name="sync_next_conditions">%1$s, %2$s</string>
+    <string name="sync_next_wifi">si le Wi-Fi est connecté</string>
+    <string name="sync_next_charging">si le téléphone est en charge</string>
+    <string name="sync_see_log">Voir le journal</string>
 </resources>

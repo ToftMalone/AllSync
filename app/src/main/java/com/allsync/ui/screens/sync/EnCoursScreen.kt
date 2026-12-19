@@ -1,33 +1,202 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.model.ActivityDirection
+import com.allsync.data.model.ActivityItem
+import com.allsync.data.model.Storage
+import com.allsync.data.model.SyncRun
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.BarButton
+import com.allsync.ui.components.EndpointInfo
+import com.allsync.ui.components.EndpointPair
+import com.allsync.ui.components.FloatingActionBar
+import com.allsync.ui.components.IconActionButton
+import com.allsync.ui.components.PageHeader
+import com.allsync.ui.components.PairLayout
+import com.allsync.ui.components.Symbol
+import com.allsync.ui.components.SyncProgressCard
+import com.allsync.ui.components.pairDirection
+import com.allsync.ui.components.rise
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.rf
+import com.allsync.util.AppClock
+import com.allsync.util.formatBytes
+import com.allsync.util.formatCount
+import java.time.Duration
 
 /**
- * Synchro en cours du job [jobId] (maquette `EnCours.dc.html`, données dans `repository.runs[jobId]`) : `home` →
- * Accueil ; `schedule` → Historique ; Mettre en pause / Reprendre. À la fin de la synchro, la navigation remplace cet
- * écran par Synchro terminée.
+ * Synchro en cours du job [jobId] (maquette `EnCours.dc.html`) : source ⇄ destination, carte d'avancement dont le
+ * pourcentage roule, activité fichier par fichier (les nouvelles lignes montent), `home` → Accueil, Mettre en pause /
+ * Reprendre, `schedule` → Historique, ⋮ → Arrêter la synchro (après confirmation, retour à la page d'avant). À la fin,
+ * la navigation remplace cet écran par Synchro terminée (MainViewModel).
  */
 @Composable
 fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
-    val runs by vm.repository.runs.collectAsStateWithLifecycle()
-    val run = runs[jobId]
-    PlaceholderScreen(
-        title = stringResource(R.string.screen_en_cours),
-        details = run?.let { "${it.percent} % · ${it.doneFiles} / ${it.totalFiles}" + if (it.paused) " · pause" else "" },
-        links = listOf(
-            PlaceholderLink(stringResource(R.string.action_back)) { nav.back() },
-            PlaceholderLink(stringResource(R.string.a11y_home)) { nav.home() },
-            PlaceholderLink("⏯") { if (run?.paused == true) vm.repository.resumeSync(jobId) else vm.repository.pauseSync(jobId) },
-            PlaceholderLink(stringResource(R.string.screen_historique)) { nav.open(Screen.Historique) },
-        ),
-    )
+    val repo = vm.repository
+    val jobs by repo.jobs.collectAsStateWithLifecycle()
+    val runs by repo.runs.collectAsStateWithLifecycle()
+    val storageList by repo.storages.collectAsStateWithLifecycle()
+    val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
+    val source = storageList.firstOrNull { it.id == job.source.storageId } ?: return
+    val dest = storageList.firstOrNull { it.id == job.destination.storageId } ?: return
+    val live = runs[jobId]
+    // Synchro finie ou arrêtée pendant la sortie de l'écran : on garde le dernier état affiché.
+    val run = rememberLast(live)
+    val haptics = AllSyncTheme.haptics
+    var menu by remember { mutableStateOf(false) }
+    var confirmStop by remember { mutableStateOf(false) }
+    val remote = if (source.isPhone) dest else source
+
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(bottomSpace = BarPageBottom) {
+            PageHeader.Detail(job.name, onBack = { nav.back() }) {
+                if (live != null) {
+                    Box {
+                        IconActionButton(Sym.MoreVert, onClick = { menu = true })
+                        OverflowMenu(
+                            menu, { menu = false },
+                            listOf(MenuEntry(Sym.Stop, stringResource(R.string.sync_stop)) { confirmStop = true }),
+                        )
+                    }
+                }
+            }
+
+            EndpointPair(
+                source = EndpointInfo(source.type, source.name, job.source.path, run?.let { sourceDetail(it) }),
+                dest = EndpointInfo(dest.type, dest.name, job.destination.path, run?.let { destDetail(dest, it) }),
+                direction = job.mode.pairDirection(),
+                layout = PairLayout.Horizontal,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+
+            if (run == null) {
+                Text(
+                    stringResource(R.string.sync_no_run), Modifier.padding(top = 20.dp),
+                    style = rf(14, 20), color = cs.onSurfaceVariant,
+                )
+            } else {
+                SyncProgressCard(run, Modifier.padding(top = 12.dp), remaining = remember(run) { estimateRemaining(run) })
+                if (run.activity.isNotEmpty()) {
+                    SectionTitle(stringResource(R.string.sync_activity), Modifier.padding(top = 20.dp))
+                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        run.activity.forEachIndexed { i, item ->
+                            key(item.id) { ActivityRow(item, remote, Modifier.rise(i)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
+            IconActionButton(Sym.Home, onClick = { haptics.tick(); nav.home() })
+            val paused = run?.paused == true
+            BarButton(
+                stringResource(if (paused) R.string.sync_resume else R.string.sync_pause),
+                icon = if (paused) Sym.PlayArrow else Sym.Pause,
+                large = true,
+                enabled = live != null,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.confirm()
+                    if (paused) repo.resumeSync(jobId) else repo.pauseSync(jobId)
+                },
+            )
+            IconActionButton(
+                Sym.Schedule, onClick = { haptics.tick(); nav.open(Screen.Historique) },
+                label = stringResource(R.string.screen_historique),
+            )
+        }
+    }
+
+    if (confirmStop) {
+        ConfirmDialog(
+            title = stringResource(R.string.sync_stop_title),
+            text = stringResource(R.string.sync_stop_text),
+            confirm = stringResource(R.string.sync_stop_confirm),
+            dismiss = stringResource(R.string.sync_stop_keep),
+            onConfirm = {
+                repo.stopSync(jobId)
+                nav.back()
+            },
+            onDismiss = { confirmStop = false },
+        )
+    }
+}
+
+/** « 1 248 fichiers · 3,4 Go ». */
+@Composable
+private fun sourceDetail(run: SyncRun): String =
+    pluralStringResource(R.plurals.sync_files_size, run.sourceFiles, formatCount(run.sourceFiles), formatBytes(run.sourceBytes))
+
+/** « WebDAV · 3,3 Go » (ou la taille seule côté téléphone). */
+@Composable
+private fun destDetail(dest: Storage, run: SyncRun): String {
+    val size = formatBytes(run.destinationBytes)
+    return protocolName(dest)?.let { stringResource(R.string.sync_two_parts, it, size) } ?: size
+}
+
+/** Temps restant au rythme moyen depuis le début (inconnu avant le premier fichier). */
+private fun estimateRemaining(run: SyncRun): Duration? {
+    if (run.doneFiles <= 0 || run.paused) return null
+    val elapsed = Duration.between(run.startedAt, AppClock.now()).seconds.coerceAtLeast(1)
+    return Duration.ofSeconds(elapsed * (run.totalFiles - run.doneFiles) / run.doneFiles)
+}
+
+/**
+ * Une ligne d'activité : 60 dp, rayon 16, `surfaceContainerLow` ; vignette 40 r12 (`primaryContainer`, coche verte
+ * pour un fichier identique) ; « Envoi vers Nextcloud · 248 Ko » ; flèche `primary` (envoi), flèche couleur du stockage
+ * (réception) ou « OK » vert.
+ */
+@Composable
+private fun ActivityRow(item: ActivityItem, remote: Storage, modifier: Modifier) {
+    val good = AllSyncTheme.storage.smb
+    val remoteRoles = AllSyncTheme.storage[remote.type]
+    val unchanged = item.direction == ActivityDirection.Unchanged
+    val conflict = item.direction == ActivityDirection.Conflict
+    val (thumbBg, thumbFg) = when {
+        unchanged -> good.container to good.onContainer
+        conflict -> cs.errorContainer to cs.onErrorContainer
+        else -> cs.primaryContainer to cs.onPrimaryContainer
+    }
+    val subtitle = when (item.direction) {
+        ActivityDirection.Sent -> stringResource(R.string.sync_activity_sent, remote.name, formatBytes(item.sizeBytes))
+        ActivityDirection.Received -> stringResource(R.string.sync_activity_received, remote.name, formatBytes(item.sizeBytes))
+        ActivityDirection.Unchanged -> stringResource(R.string.sync_activity_unchanged)
+        ActivityDirection.Conflict -> stringResource(R.string.sync_activity_conflict)
+    }
+    ListRowFrame(
+        icon = if (unchanged) Sym.Check else fileIcon(item.kind),
+        thumbBg = thumbBg, thumbFg = thumbFg,
+        title = item.fileName, subtitle = subtitle, modifier = modifier,
+    ) {
+        when (item.direction) {
+            ActivityDirection.Sent -> Symbol(Sym.ArrowForward, tint = cs.primary, description = null)
+            ActivityDirection.Received -> Symbol(Sym.ArrowBack, tint = remoteRoles.accent, description = null)
+            ActivityDirection.Unchanged -> Text(stringResource(R.string.sync_activity_ok), style = rf(12, 16, 600), color = good.accent)
+            ActivityDirection.Conflict -> Symbol(Sym.Warning, tint = cs.error, description = null)
+        }
+    }
 }

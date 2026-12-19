@@ -1,26 +1,190 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.RunOutcome
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.BottomActions
+import com.allsync.ui.components.IconShape
+import com.allsync.ui.components.PageHeader
+import com.allsync.ui.components.PillButton
+import com.allsync.ui.components.PillStyle
+import com.allsync.ui.components.ShapedIcon
+import com.allsync.ui.components.StatGrid
+import com.allsync.ui.components.StatTileData
+import com.allsync.ui.components.StatTileSize
+import com.allsync.ui.components.pop
+import com.allsync.ui.components.toShape
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.gs
+import com.allsync.ui.theme.rf
+import com.allsync.util.formatBytes
+import com.allsync.util.formatCount
+import java.time.LocalDateTime
 
 /**
- * Synchro terminée, exécution [runId] (maquette `Termine.dc.html`) : Fermer / Terminé → Accueil ; Voir le journal →
- * Historique.
+ * Synchro terminée, exécution [runId] (maquette `Termine.dc.html`) : étoile verte qui arrive en « pop » et tourne,
+ * compteurs 2 × 2, carte « Prochaine synchro » (masquée sans planification). Fermer / Terminé referment les pages
+ * (retour à l'onglet d'où elles ont été ouvertes) ; Voir le journal → Historique.
  */
 @Composable
 fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
-    PlaceholderScreen(
-        title = stringResource(R.string.screen_termine),
-        details = "runId = $runId",
-        links = listOf(
-            PlaceholderLink(stringResource(R.string.action_close)) { nav.home() },
-            PlaceholderLink(stringResource(R.string.screen_historique)) { nav.open(Screen.Historique) },
+    val repo = vm.repository
+    val history by repo.history.collectAsStateWithLifecycle()
+    val jobs by repo.jobs.collectAsStateWithLifecycle()
+    val entry = rememberLast(history.firstOrNull { it.runId == runId }) ?: return
+    val job = rememberLast(jobs.firstOrNull { it.id == entry.jobId })
+    val now = rememberNow()
+    // SPEC §4.4 : Fermer et Terminé ramènent à l’Accueil, d’où qu’on vienne.
+    val close = { nav.home() }
+
+    Box(Modifier.fillMaxSize()) {
+        // Place des deux boutons du bas : 56 + 24 + 24.
+        PageColumn(bottomSpace = 104.dp) {
+            PageHeader.Close(job?.name.orEmpty(), onClose = close)
+
+            Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val good = AllSyncTheme.storage.smb
+                ShapedIcon(
+                    icon = Sym.Check,
+                    shape = IconShape.Burst.toShape(120.dp),
+                    size = 120.dp,
+                    color = good.accent,
+                    iconColor = good.onAccent,
+                    iconSize = 52.dp,
+                    spinMs = 30_000,
+                    modifier = Modifier.pop(),
+                )
+                Text(
+                    stringResource(R.string.sync_done_title), Modifier.padding(top = 16.dp).semantics { heading() },
+                    style = gs(28, 34, 500), color = cs.onSurface, textAlign = TextAlign.Center,
+                )
+                Text(
+                    stringResource(R.string.sync_done_subtitle, doneDay(entry.at, now), durationText(entry.duration)),
+                    Modifier.padding(top = 4.dp), style = rf(14, 20), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+            }
+
+            StatGrid(doneTiles(entry), Modifier.padding(top = 24.dp), size = StatTileSize.Medium)
+
+            val next = entry.nextRunAt
+            if (next != null && job != null && job.triggers.scheduled) {
+                NextSyncCard(job, next, now, Modifier.padding(top = 12.dp))
+            }
+        }
+
+        BottomActions(Modifier.align(Alignment.BottomCenter)) {
+            PillButton(
+                stringResource(R.string.sync_see_log), onClick = { nav.open(Screen.Historique) },
+                style = PillStyle.Tonal, modifier = Modifier.weight(1f),
+            )
+            PillButton(stringResource(R.string.action_done), onClick = close, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/** « Aujourd’hui à 21:24 », « Hier à 23:10 », « Le 12 déc. à 08:12 ». */
+@Composable
+private fun doneDay(at: LocalDateTime, now: LocalDateTime): String {
+    val time = at.format(TimeFormat)
+    return when (at.toLocalDate()) {
+        now.toLocalDate() -> stringResource(R.string.sync_done_today, time)
+        now.toLocalDate().minusDays(1) -> stringResource(R.string.sync_done_yesterday, time)
+        else -> stringResource(R.string.sync_done_date, at.format(DayFormat), time)
+    }
+}
+
+@Composable
+private fun doneTiles(e: HistoryEntry): List<StatTileData> {
+    val phone = AllSyncTheme.storage.phone
+    val webdav = AllSyncTheme.storage.webdav
+    val good = AllSyncTheme.storage.smb
+    val troubles = e.conflicts > 0 || e.errors > 0 || e.outcome != RunOutcome.Success
+    val errorsText = if (e.errors == 0) stringResource(R.string.sync_done_no_error)
+    else pluralStringResource(R.plurals.sync_done_errors, e.errors, e.errors)
+    return listOf(
+        StatTileData(
+            formatCount(e.sent), pluralStringResource(R.plurals.sync_done_sent, e.sent, e.sent, formatBytes(e.sentBytes)),
+            phone.container, phone.onContainer,
+        ),
+        StatTileData(
+            formatCount(e.received),
+            pluralStringResource(R.plurals.sync_done_received, e.received, e.received, formatBytes(e.receivedBytes)),
+            webdav.container, webdav.onContainer,
+        ),
+        StatTileData(
+            formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts, e.conflicts, e.conflicts, errorsText),
+            if (troubles) cs.errorContainer else good.container,
+            if (troubles) cs.onErrorContainer else good.onContainer,
+        ),
+        StatTileData(
+            formatCount(e.unchanged), pluralStringResource(R.plurals.sync_done_unchanged, e.unchanged),
+            cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
         ),
     )
+}
+
+/**
+ * « Prochaine synchro vers 22:24 » / « Toutes les heures, si le Wi-Fi est connecté » : `surfaceContainerLow`, rayon
+ * 24, padding 16, écart 14, pastille 40 `primaryContainer` avec `schedule` 20. Non cliquable.
+ */
+@Composable
+private fun NextSyncCard(job: Job, at: LocalDateTime, now: LocalDateTime, modifier: Modifier) {
+    val time = at.format(TimeFormat)
+    val title = when (at.toLocalDate()) {
+        now.toLocalDate() -> stringResource(R.string.sync_next_today, time)
+        now.toLocalDate().plusDays(1) -> stringResource(R.string.sync_next_tomorrow, time)
+        else -> stringResource(R.string.sync_next_date, at.format(DayFormat), time)
+    }
+    val conditions = buildList {
+        if (job.triggers.wifiOnly) add(stringResource(R.string.sync_next_wifi))
+        if (job.triggers.chargingOnly) add(stringResource(R.string.sync_next_charging))
+    }
+    val interval = intervalText(job.triggers.interval)
+    val subtitle = if (conditions.isEmpty()) interval
+    else stringResource(R.string.sync_next_conditions, interval, conditions.joinToString(stringResource(R.string.sync_and)))
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(cs.surfaceContainerLow)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        RoundIcon(Sym.Schedule, cs.primaryContainer, cs.onPrimaryContainer, size = 40, iconSize = 20)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = rf(12, 16), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

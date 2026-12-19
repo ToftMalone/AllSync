@@ -1,0 +1,244 @@
+package com.allsync.ui.screens.sync
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.allsync.R
+import com.allsync.data.model.FileKind
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncInterval
+import com.allsync.data.model.SyncMode
+import com.allsync.data.model.Triggers
+import com.allsync.ui.components.Symbol
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.rf
+import com.allsync.util.AppClock
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.delay
+
+// Textes et petites briques communs aux écrans du parcours « Synchroniser ».
+
+internal val TimeFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.FRENCH)
+internal val DayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH)
+
+/** L'heure courante, rafraîchie toutes les 30 s (« il y a 8 min », « dans 12 min »). */
+@Composable
+internal fun rememberNow(): LocalDateTime {
+    val now by produceState(AppClock.now()) {
+        while (true) {
+            delay(30_000)
+            value = AppClock.now()
+        }
+    }
+    return now
+}
+
+/**
+ * La dernière valeur non nulle de [value] : un écran qui se ferme (fondu enchaîné) garde ce qu'il montrait quand son
+ * job ou sa synchro disparaît des données (job supprimé, synchro finie).
+ */
+@Composable
+internal fun <T : Any> rememberLast(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return last[0] as T?
+}
+
+@Composable
+internal fun modeName(mode: SyncMode): String = stringResource(
+    when (mode) {
+        SyncMode.Miroir -> R.string.sync_mode_miroir
+        SyncMode.Bidirectionnel -> R.string.sync_mode_bidirectionnel
+        SyncMode.Sauvegarde -> R.string.sync_mode_sauvegarde
+    },
+)
+
+/** Icône d'un mode, la même que dans Nouveau job 2. */
+internal fun modeIcon(mode: SyncMode): String = when (mode) {
+    SyncMode.Miroir -> Sym.ArrowForward
+    SyncMode.Bidirectionnel -> Sym.SyncAlt
+    SyncMode.Sauvegarde -> Sym.Download
+}
+
+/** Protocole d'un stockage distant (« SMB », « WebDAV », « FTPS »), null pour le téléphone. */
+@Composable
+internal fun protocolName(storage: Storage): String? = when (storage.type) {
+    StorageType.PHONE -> null
+    StorageType.SMB -> stringResource(R.string.sync_proto_smb)
+    StorageType.SFTP -> stringResource(R.string.sync_proto_sftp)
+    StorageType.WEBDAV -> stringResource(R.string.sync_proto_webdav)
+    StorageType.FTP -> stringResource(if (storage.secure) R.string.sync_proto_ftps else R.string.sync_proto_ftp)
+}
+
+@Composable
+internal fun intervalText(interval: SyncInterval): String = stringResource(
+    when (interval) {
+        SyncInterval.Every15Minutes -> R.string.sync_interval_15
+        SyncInterval.Hourly -> R.string.sync_interval_hourly
+        SyncInterval.Every6Hours -> R.string.sync_interval_6h
+        SyncInterval.Daily -> R.string.sync_interval_daily
+    },
+)
+
+/** « 6 s », « 1 min 12 s », « 1 h 5 min ». */
+@Composable
+internal fun durationText(d: Duration): String {
+    val s = d.seconds.coerceAtLeast(0)
+    return when {
+        s < 60 -> stringResource(R.string.sync_duration_seconds, s.toInt())
+        s < 3600 -> stringResource(R.string.sync_duration_min_sec, (s / 60).toInt(), (s % 60).toInt())
+        else -> stringResource(R.string.sync_duration_hour_min, (s / 3600).toInt(), ((s % 3600) / 60).toInt())
+    }
+}
+
+/** Première lettre en capitale (« en charge » → « En charge »). */
+internal fun String.capitalized(): String = replaceFirstChar { it.titlecase(Locale.FRENCH) }
+
+/** Quand le job se lance : titre (« Toutes les heures ») et conditions (« Wi-Fi uniquement · en charge »). */
+@Composable
+internal fun triggerTexts(t: Triggers): Pair<String, String> {
+    val title = when {
+        t.scheduled -> intervalText(t.interval)
+        t.onNewFile -> stringResource(R.string.sync_trigger_new_file)
+        else -> stringResource(R.string.sync_trigger_manual)
+    }
+    val parts = buildList {
+        if (t.wifiOnly) add(stringResource(R.string.sync_cond_wifi))
+        if (t.chargingOnly) add(stringResource(R.string.sync_cond_charging))
+        if (t.onNewFile && t.scheduled) add(stringResource(R.string.sync_cond_new_file))
+    }
+    val sub = if (parts.isEmpty()) stringResource(R.string.sync_cond_none) else parts.joinToString(" · ").capitalized()
+    return title to sub
+}
+
+/** Icône de vignette d'un fichier (même correspondance que la carte de conflit). */
+internal fun fileIcon(kind: FileKind): String = when (kind) {
+    FileKind.Image -> Sym.Image
+    FileKind.Video -> Sym.Videocam
+    FileKind.Audio -> Sym.MusicNote
+    FileKind.Document -> Sym.Description
+    FileKind.Other -> Sym.Draft
+}
+
+/** Titre de section 16/24/600 (« Mes jobs », « Réglages du job », « Activité »). */
+@Composable
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.semantics { heading() }, style = rf(16, 24, 600), color = cs.onSurface)
+}
+
+/** Pastille ronde d'icône (carte « Dernière synchro » 48 / icône 24, « Prochaine synchro » 40 / 20). */
+@Composable
+internal fun RoundIcon(icon: String, bg: Color, fg: Color, size: Int, iconSize: Int) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
+        Symbol(icon, size = iconSize.dp, tint = fg, description = null)
+    }
+}
+
+/** Ligne de liste nue du parcours : vignette 40 r12, titre 14/20/600, sous-titre 12/16, élément de fin. */
+@Composable
+internal fun ListRowFrame(
+    icon: String,
+    thumbBg: Color,
+    thumbFg: Color,
+    title: String,
+    subtitle: String?,
+    modifier: Modifier = Modifier,
+    height: Int = 60,
+    radius: Int = 16,
+    trailing: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(height.dp)
+            .clip(RoundedCornerShape(radius.dp))
+            .background(cs.surfaceContainerLow)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(thumbBg), contentAlignment = Alignment.Center) {
+            Symbol(icon, size = 20.dp, tint = thumbFg, description = null)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(subtitle, style = rf(12, 16), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        trailing()
+    }
+}
+
+/** Une entrée du menu ⋮ (style ART : texte 15/20, icône 20 `onSurfaceVariant`). */
+internal data class MenuEntry(val icon: String, val text: String, val enabled: Boolean = true, val onClick: () -> Unit)
+
+/** Le menu ⋮ d'un en-tête, ancré sur son bouton. */
+@Composable
+internal fun OverflowMenu(expanded: Boolean, onDismiss: () -> Unit, entries: List<MenuEntry>) {
+    DropdownMenu(expanded, onDismiss, containerColor = cs.surfaceContainer) {
+        entries.forEach { e ->
+            DropdownMenuItem(
+                text = { Text(e.text, style = rf(15, 20)) },
+                onClick = { onDismiss(); e.onClick() },
+                enabled = e.enabled,
+                leadingIcon = {
+                    Symbol(
+                        e.icon, size = 20.dp, description = null,
+                        tint = if (e.enabled) cs.onSurfaceVariant else cs.onSurface.copy(alpha = 0.38f),
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** Dialogue de confirmation (style ART : deux boutons texte). */
+@Composable
+internal fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismiss: String = stringResource(R.string.action_cancel),
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text, style = rf(14, 20)) },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dismiss) } },
+    )
+}

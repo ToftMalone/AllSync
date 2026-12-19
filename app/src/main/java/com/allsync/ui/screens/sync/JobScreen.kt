@@ -1,41 +1,290 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.model.FileKind
+import com.allsync.data.model.Filters
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.JobStatus
+import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.Storage
+import com.allsync.data.model.SyncMode
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
-import com.allsync.ui.screens.PlaceholderLink
-import com.allsync.ui.screens.PlaceholderScreen
+import com.allsync.ui.components.BarButton
+import com.allsync.ui.components.EndpointInfo
+import com.allsync.ui.components.EndpointPair
+import com.allsync.ui.components.FloatingActionBar
+import com.allsync.ui.components.GroupedList
+import com.allsync.ui.components.GroupedRow
+import com.allsync.ui.components.GroupedRowIcon
+import com.allsync.ui.components.IconActionButton
+import com.allsync.ui.components.PageHeader
+import com.allsync.ui.components.PairLayout
+import com.allsync.ui.components.RowChevron
+import com.allsync.ui.components.Symbol
+import com.allsync.ui.components.LocalToaster
+import com.allsync.ui.components.pairDirection
+import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.Sym
+import com.allsync.ui.theme.cs
+import com.allsync.ui.theme.rf
+import com.allsync.util.formatBytes
+import com.allsync.util.formatCount
+import java.time.LocalDateTime
+
+/** Place sous le contenu d'une page à barre flottante : 64 + 24 + marge (comme sous le dock). */
+internal val BarPageBottom = 128.dp
 
 /**
- * Détail du job [jobId] (maquette `Job.dc.html`) : lignes de réglages → Nouveau job 2/3 en modification
- * (`vm.editJob`) ; Dernière synchro → Synchro terminée ; Analyser → Analyse ; Synchroniser → Synchro en cours.
+ * Détail du job [jobId] (maquette `Job.dc.html`) : crayon → Nouveau job 1 en modification ; ⋮ → Dupliquer, Désactiver
+ * (inactif), Supprimer ; lignes de réglages → Nouveau job 2 (mode, planification) ou 3 (filtres) en modification ;
+ * Dernière synchro → Synchro terminée (réussie) ou Analyse (conflits) ; Analyser → Analyse ; Synchroniser → Synchro en
+ * cours.
  */
 @Composable
 fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
-    val jobs by vm.repository.jobs.collectAsStateWithLifecycle()
-    val job = jobs.firstOrNull { it.id == jobId }
-    PlaceholderScreen(
-        title = job?.name ?: stringResource(R.string.screen_job),
-        details = "jobId = $jobId",
-        links = buildList {
-            add(PlaceholderLink(stringResource(R.string.action_back)) { nav.back() })
-            add(PlaceholderLink(stringResource(R.string.a11y_home)) { nav.home() })
-            add(PlaceholderLink(stringResource(R.string.screen_nouveau_2)) { vm.editJob(jobId, step = 2) })
-            add(PlaceholderLink(stringResource(R.string.screen_nouveau_3)) { vm.editJob(jobId, step = 3) })
-            job?.lastRunId?.let { runId -> add(PlaceholderLink(stringResource(R.string.screen_termine)) { nav.open(Screen.Termine(runId)) }) }
-            add(PlaceholderLink(stringResource(R.string.screen_analyse)) {
-                vm.repository.analyze(jobId)
-                nav.open(Screen.Analyse(jobId))
-            })
-            add(PlaceholderLink(stringResource(R.string.action_sync)) {
-                vm.repository.startSync(jobId)
-                nav.open(Screen.EnCours(jobId))
-            })
-        },
-    )
+    val repo = vm.repository
+    val jobs by repo.jobs.collectAsStateWithLifecycle()
+    val storageList by repo.storages.collectAsStateWithLifecycle()
+    val history by repo.history.collectAsStateWithLifecycle()
+    val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
+    val storages = remember(storageList) { storageList.associateBy { it.id } }
+    val source = storages[job.source.storageId] ?: return
+    val dest = storages[job.destination.storageId] ?: return
+    val lastRun = job.lastRunId?.let { id -> history.firstOrNull { it.runId == id } }
+    val haptics = AllSyncTheme.haptics
+    val toaster = LocalToaster.current
+    var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val copyName = stringResource(R.string.sync_copy_name, job.name)
+    val duplicatedText = stringResource(R.string.sync_duplicated, copyName)
+
+    Box(Modifier.fillMaxSize()) {
+        PageColumn(bottomSpace = BarPageBottom) {
+            PageHeader.Detail(job.name, onBack = { nav.back() }) {
+                IconActionButton(Sym.Edit, onClick = { vm.editJob(jobId, step = 1) }, label = stringResource(R.string.sync_job_edit))
+                Box {
+                    IconActionButton(Sym.MoreVert, onClick = { menu = true })
+                    OverflowMenu(
+                        menu, { menu = false },
+                        listOf(
+                            MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate)) {
+                                repo.saveJob(
+                                    job.copy(
+                                        id = 0, name = copyName, status = JobStatus.Idle, lastRunAt = null,
+                                        lastRunId = null, pendingConflicts = 0, nextRunAt = null,
+                                    ),
+                                )
+                                toaster.show(duplicatedText)
+                            },
+                            // Le modèle n'a pas encore d'état « désactivé » : entrée visible mais inactive.
+                            MenuEntry(Sym.Block, stringResource(R.string.sync_menu_disable), enabled = false) {},
+                            MenuEntry(Sym.Delete, stringResource(R.string.sync_menu_delete)) { confirmDelete = true },
+                        ),
+                    )
+                }
+            }
+
+            EndpointPair(
+                source = EndpointInfo(source.type, endpointTitle(source), job.source.path),
+                dest = EndpointInfo(dest.type, endpointTitle(dest), job.destination.path),
+                direction = job.mode.pairDirection(),
+                layout = PairLayout.Horizontal,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+
+            SectionTitle(stringResource(R.string.sync_job_settings), Modifier.padding(top = 20.dp))
+            GroupedList(Modifier.padding(top = 8.dp)) {
+                GroupedRow(
+                    0, 3, modeName(job.mode),
+                    subtitle = modeDescription(job.mode, dest),
+                    leading = { GroupedRowIcon(modeIcon(job.mode)) },
+                    trailing = { RowChevron() },
+                    onClick = { vm.editJob(jobId, step = 2) },
+                )
+                val (whenTitle, whenSub) = triggerTexts(job.triggers)
+                GroupedRow(
+                    1, 3, whenTitle,
+                    subtitle = whenSub,
+                    leading = { GroupedRowIcon(Sym.Schedule) },
+                    trailing = { RowChevron() },
+                    onClick = { vm.editJob(jobId, step = 2) },
+                )
+                GroupedRow(
+                    2, 3, stringResource(R.string.sync_filters),
+                    subtitle = filtersSummary(job.filters),
+                    leading = { GroupedRowIcon(Sym.FilterAlt) },
+                    trailing = { RowChevron() },
+                    onClick = { vm.editJob(jobId, step = 3) },
+                )
+            }
+
+            // Jamais lancé : pas de section (état non dessiné).
+            if (lastRun != null) {
+                SectionTitle(stringResource(R.string.sync_last_sync), Modifier.padding(top = 20.dp))
+                LastSyncCard(
+                    lastRun, rememberNow(), Modifier.padding(top = 8.dp),
+                    onClick = when (lastRun.outcome) {
+                        RunOutcome.Success -> ({ nav.open(Screen.Termine(lastRun.runId)) })
+                        RunOutcome.Conflicts -> ({ nav.open(Screen.Analyse(jobId)) })
+                        RunOutcome.Failed -> null
+                    },
+                )
+            }
+        }
+
+        FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
+            IconActionButton(Sym.Home, onClick = { haptics.tick(); nav.home() })
+            BarButton(
+                stringResource(R.string.sync_analyze), icon = Sym.Search, tonal = true, modifier = Modifier.weight(1f),
+                onClick = {
+                    repo.analyze(jobId)
+                    nav.open(Screen.Analyse(jobId))
+                },
+            )
+            BarButton(
+                stringResource(R.string.action_sync), icon = Sym.Sync, modifier = Modifier.weight(1.3f),
+                onClick = {
+                    haptics.confirm()
+                    repo.startSync(jobId)
+                    nav.open(Screen.EnCours(jobId))
+                },
+            )
+        }
+
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = stringResource(R.string.sync_delete_title, job.name),
+            text = stringResource(R.string.sync_delete_text),
+            confirm = stringResource(R.string.sync_menu_delete),
+            onConfirm = {
+                nav.back()
+                repo.deleteJob(jobId)
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
 }
+
+/** « Téléphone », « NAS · SMB ». */
+@Composable
+private fun endpointTitle(storage: Storage): String =
+    protocolName(storage)?.let { stringResource(R.string.sync_title_with_proto, storage.name, it) } ?: storage.name
+
+@Composable
+private fun modeDescription(mode: SyncMode, dest: Storage): String = when (mode) {
+    SyncMode.Sauvegarde -> stringResource(R.string.sync_mode_desc_sauvegarde, dest.name)
+    SyncMode.Miroir -> stringResource(R.string.sync_mode_desc_miroir, dest.name)
+    SyncMode.Bidirectionnel -> stringResource(R.string.sync_mode_desc_bidirectionnel)
+}
+
+/**
+ * « Photos et vidéos · sans .thumbnails, .trashed-* » : les extensions incluses deviennent des genres quand elles en
+ * sont toutes, sinon les motifs tels quels ; « Tous les fichiers » sans motif d'inclusion.
+ */
+@Composable
+private fun filtersSummary(filters: Filters): String {
+    val kinds = filters.include.map { p ->
+        if (p.startsWith("*.") && '/' !in p) FileKind.of(p.removePrefix("*")) else null
+    }
+    val kindNames = mapOf(
+        FileKind.Image to stringResource(R.string.sync_kind_photos),
+        FileKind.Video to stringResource(R.string.sync_kind_videos),
+        FileKind.Audio to stringResource(R.string.sync_kind_music),
+        FileKind.Document to stringResource(R.string.sync_kind_documents),
+    )
+    val and = stringResource(R.string.sync_and)
+    val sep = stringResource(R.string.sync_list_sep)
+    val include = when {
+        filters.include.isEmpty() -> stringResource(R.string.sync_filters_all)
+        kinds.all { it != null && it != FileKind.Other } -> {
+            val names = kinds.filterNotNull().distinct().map { kindNames.getValue(it) }
+            (if (names.size == 1) names[0] else names.dropLast(1).joinToString(sep) + and + names.last()).capitalized()
+        }
+        else -> filters.include.joinToString(sep)
+    }
+    if (filters.exclude.isEmpty()) return include
+    val without = stringResource(R.string.sync_filters_without, filters.exclude.joinToString(sep) { it.trimEnd('/') })
+    return stringResource(R.string.sync_two_parts, include, without)
+}
+
+/**
+ * La carte « Dernière synchro » : `surfaceContainerLow`, rayon 28, padding 16, écart 14 ; pastille 48 (coche verte,
+ * conflits ou échec), « Aujourd’hui, 21:12 · réussie », « 38 fichiers · 214 Mo · 1 min 12 s », chevron si elle ouvre
+ * une page.
+ */
+@Composable
+private fun LastSyncCard(entry: HistoryEntry, now: LocalDateTime, modifier: Modifier, onClick: (() -> Unit)?) {
+    val good = AllSyncTheme.storage.smb
+    val (icon, bg, fg) = when (entry.outcome) {
+        RunOutcome.Success -> Triple(Sym.Check, good.accent, good.onAccent)
+        RunOutcome.Conflicts -> Triple(Sym.Warning, cs.errorContainer, cs.onErrorContainer)
+        RunOutcome.Failed -> Triple(Sym.Error, cs.error, cs.onError)
+    }
+    val time = entry.at.format(TimeFormat)
+    val day = when (entry.at.toLocalDate()) {
+        now.toLocalDate() -> stringResource(R.string.sync_day_today, time)
+        now.toLocalDate().minusDays(1) -> stringResource(R.string.sync_day_yesterday, time)
+        else -> stringResource(R.string.sync_day_date, entry.at.format(DayFormat), time)
+    }
+    val title = stringResource(
+        when (entry.outcome) {
+            RunOutcome.Success -> R.string.sync_outcome_success
+            RunOutcome.Conflicts -> R.string.sync_outcome_conflicts
+            RunOutcome.Failed -> R.string.sync_outcome_failed
+        },
+        day,
+    )
+    val detail = listOf(
+        pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes)),
+        durationText(entry.duration),
+    ).joinToString(" · ")
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(cs.surfaceContainerLow)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        RoundIcon(icon, bg, fg, size = 48, iconSize = 24)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = rf(13, 18), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (onClick != null) Symbol(Sym.ChevronRight, size = 20.dp, tint = cs.onSurfaceVariant, description = null)
+    }
+}
+
