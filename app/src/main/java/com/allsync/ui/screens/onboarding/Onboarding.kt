@@ -3,6 +3,7 @@ package com.allsync.ui.screens.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -12,10 +13,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.allsync.MainViewModel
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
+import com.allsync.ui.components.LocalToaster
+import com.allsync.ui.components.Snackbar
 import com.allsync.ui.pages.fadeThrough
 import com.allsync.ui.screens.config.AjoutStockageScreen
 import kotlinx.coroutines.launch
@@ -77,25 +82,29 @@ fun Onboarding(vm: MainViewModel) {
         if (adding != null) adding = null else flow.back()
     }
 
-    AnimatedContent(adding, Modifier.fillMaxSize(), transitionSpec = { fadeThrough() }, label = "onboardingAdd") { add ->
-        if (add != null) {
-            AjoutStockageScreen(add, vm, onClose = { savedId ->
-                adding = null
-                if (savedId != null) {
-                    addedStorageId = savedId
-                    go(PRET)
-                }
-            })
-        } else {
-            HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = false, beyondViewportPageCount = 0) { page ->
-                when (page) {
-                    0 -> BienvenueScreen(vm, flow)
-                    1 -> PermissionsScreen(vm, flow)
-                    2 -> PremierStockageScreen(vm, flow)
-                    else -> PretScreen(addedStorageId, vm, flow)
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(adding, Modifier.fillMaxSize(), transitionSpec = { fadeThrough() }, label = "onboardingAdd") { add ->
+            if (add != null) {
+                AjoutStockageScreen(add, vm, onClose = { savedId ->
+                    if (savedId != null) {
+                        addedStorageId = savedId
+                        // Le pager est caché sous l'ajout : il saute à Prêt sans défiler, le fondu enchaîné fait le reste.
+                        pager.requestScrollToPage(PRET)
+                    }
+                    adding = null
+                })
+            } else {
+                HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = false, beyondViewportPageCount = 0) { page ->
+                    when (page) {
+                        0 -> BienvenueScreen(vm, flow)
+                        1 -> PermissionsScreen(vm, flow)
+                        2 -> PremierStockageScreen(vm, flow)
+                        else -> PretScreen(addedStorageId, vm, flow)
+                    }
                 }
             }
         }
+        Snackbar(LocalToaster.current, Modifier.align(Alignment.BottomCenter), bottom = 100.dp)
     }
 }
 
