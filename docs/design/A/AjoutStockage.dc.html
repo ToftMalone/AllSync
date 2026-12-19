@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>AllSync — Ajouter un stockage</title>
+<script src="../_runtime/react.js"></script>
+<script src="../_runtime/react-dom.js"></script>
+<script src="../_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.g{font-family:'Google Sans Flex','Roboto Flex',sans-serif}
+button,input{font:inherit;border:0;cursor:pointer}
+a{color:#8C4A5A;text-decoration:none}a:hover{color:#3A0718}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #FFF8F7; color: #22191B; font-family: 'Roboto Flex', system-ui, sans-serif; padding: 48px 16px 0">
+<header style="display: flex; align-items: center; gap: 8px; height: 56px">
+<a href="Stockages.dc.html" aria-label="Retour" style="width: 48px; height: 48px; border-radius: 24px; background: #F1E4E5; color: #22191B; display: flex; align-items: center; justify-content: center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></a>
+<h1 class="g" style="margin: 0 0 0 4px; flex: 1; font-size: 22px; line-height: 28px; font-weight: 500">Ajouter un stockage</h1>
+</header>
+
+<div role="radiogroup" aria-label="Type de stockage" style="margin-top: 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<button role="radio" aria-checked="true" style="height: 64px; border-radius: 20px; background: #B2F1BA; color: #00210C; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; outline: 2px solid #2F6A3E; outline-offset: -2px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><rect x="3" y="4" width="18" height="7" rx="2"></rect><rect x="3" y="13" width="18" height="7" rx="2"></rect></svg>SMB</button>
+<button role="radio" aria-checked="false" style="height: 64px; border-radius: 20px; background: #F6EAEB; color: #22191B; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; color: #5E4DB2"><path d="M4 17l6-5-6-5M12 19h8"></path></svg>SFTP</button>
+<button role="radio" aria-checked="false" style="height: 64px; border-radius: 20px; background: #F6EAEB; color: #22191B; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; color: #7F5700"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"></path></svg>WebDAV</button>
+<button role="radio" aria-checked="false" style="height: 64px; border-radius: 20px; background: #F6EAEB; color: #22191B; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; color: #A0412D"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg>FTP / FTPS</button>
+<button role="radio" aria-checked="false" style="height: 64px; border-radius: 20px; background: #F6EAEB; color: #22191B; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; color: #006A6A"><path d="M8 3h8v6l2 2v10H6V11l2-2z"></path></svg>Clé USB</button>
+<button role="radio" aria-checked="false" style="height: 64px; border-radius: 20px; background: #F6EAEB; color: #22191B; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; color: #3A5BA9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Carte SD</button>
+</div>
+
+<div style="margin-top: 20px; display: flex; flex-direction: column; gap: 12px">
+<div><label for="nom" style="display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: #524345">Nom</label><input id="nom" value="NAS" style="margin-top: 4px; width: 100%; box-sizing: border-box; height: 52px; padding: 0 16px; border-radius: 16px; background: #F1E4E5; color: #22191B; font-size: 16px; cursor: text"></div>
+<div style="display: flex; gap: 8px">
+<div style="flex: 1; min-width: 0"><label for="hote" style="display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: #524345">Adresse</label><input id="hote" value="192.168.1.20" style="margin-top: 4px; width: 100%; box-sizing: border-box; height: 52px; padding: 0 16px; border-radius: 16px; background: #F1E4E5; color: #22191B; font-size: 16px; cursor: text"></div>
+<div style="width: 96px"><label for="port" style="display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: #524345">Port</label><input id="port" value="445" inputmode="numeric" style="margin-top: 4px; width: 100%; box-sizing: border-box; height: 52px; padding: 0 16px; border-radius: 16px; background: #F1E4E5; color: #22191B; font-size: 16px; cursor: text"></div>
+</div>
+<div><label for="user" style="display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: #524345">Utilisateur</label><input id="user" value="sync" autocomplete="username" style="margin-top: 4px; width: 100%; box-sizing: border-box; height: 52px; padding: 0 16px; border-radius: 16px; background: #F1E4E5; color: #22191B; font-size: 16px; cursor: text"></div>
+<div><label for="mdp" style="display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: #524345">Mot de passe</label><div style="margin-top: 4px; position: relative"><input id="mdp" type="password" placeholder="Chiffré sur l’appareil" autocomplete="current-password" style="width: 100%; box-sizing: border-box; height: 52px; padding: 0 56px 0 16px; border-radius: 16px; background: #F1E4E5; color: #22191B; font-size: 16px; cursor: text"><button aria-label="Afficher le mot de passe" style="position: absolute; right: 4px; top: 2px; width: 48px; height: 48px; border-radius: 24px; background: transparent; color: #524345; display: flex; align-items: center; justify-content: center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button></div></div>
+</div>
+
+<button style="margin-top: 12px; height: 48px; padding: 0 16px 0 12px; border-radius: 24px; background: transparent; color: #8C4A5A; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01"></path></svg>Chercher sur le réseau local</button>
+
+<div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; gap: 8px">
+<button style="flex: 1; height: 56px; border-radius: 28px; background: #FFD9E0; color: #3A0718; font-size: 15px; font-weight: 600">Tester</button>
+<a href="Stockages.dc.html" style="flex: 2; height: 56px; border-radius: 28px; background: #8C4A5A; color: #FFFFFF; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center">Enregistrer</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

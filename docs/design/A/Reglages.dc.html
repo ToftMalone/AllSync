@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>AllSync — Réglages</title>
+<script src="../_runtime/react.js"></script>
+<script src="../_runtime/react-dom.js"></script>
+<script src="../_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.g{font-family:'Google Sans Flex','Roboto Flex',sans-serif}
+button{font:inherit;border:0;cursor:pointer}
+a{color:#8C4A5A;text-decoration:none}a:hover{color:#3A0718}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #FFF8F7; color: #22191B; font-family: 'Roboto Flex', system-ui, sans-serif; padding: 48px 16px 0">
+<header style="display: flex; align-items: center; gap: 8px; height: 48px">
+<a href="Accueil.dc.html" aria-label="Retour" style="width: 48px; height: 48px; border-radius: 24px; background: #F1E4E5; color: #22191B; display: flex; align-items: center; justify-content: center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></a>
+<h1 class="g" style="margin: 0 0 0 4px; font-size: 24px; line-height: 32px; font-weight: 500">Réglages</h1>
+</header>
+
+<h2 style="margin: 16px 0 0 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">Apparence</h2>
+<ul style="list-style: none; margin: 8px 0 0; padding: 4px; border-radius: 28px; background: #F6EAEB; display: flex; flex-direction: column; gap: 2px">
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 24px 24px 8px 8px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><circle cx="12" cy="12" r="9"></circle><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"></path></svg>
+<span style="flex: 1; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600">Thème</span>
+<span style="font-size: 13px; color: #524345">Système</span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #524345; width: 20px; height: 20px"><path d="M9 5l7 7-7 7"></path></svg>
+</li>
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 8px 8px 24px 24px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5S14 15 15 15h2a4 4 0 0 0 4-4c0-4.5-4-8-9-8z"></path><circle cx="7.5" cy="11" r="1"></circle><circle cx="10" cy="7" r="1"></circle><circle cx="15" cy="7.5" r="1"></circle></svg>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Couleurs dynamiques</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">D’après le fond d’écran</span></span>
+<button role="switch" aria-checked="true" aria-label="Couleurs dynamiques" style="width: 52px; height: 32px; border-radius: 16px; background: #8C4A5A; padding: 0 4px; display: flex; align-items: center; justify-content: flex-end"><span style="width: 24px; height: 24px; border-radius: 12px; background: #FFFFFF"></span></button>
+</li>
+</ul>
+
+<h2 style="margin: 16px 0 0 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">Synchronisation</h2>
+<ul style="list-style: none; margin: 8px 0 0; padding: 4px; border-radius: 28px; background: #F6EAEB; display: flex; flex-direction: column; gap: 2px">
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 24px 24px 8px 8px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"></path><path d="M18 3v4h-4M6 21v-4h4"></path></svg>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">En arrière-plan</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">Les jobs planifiés tournent seuls</span></span>
+<button role="switch" aria-checked="true" aria-label="Synchroniser en arrière-plan" style="width: 52px; height: 32px; border-radius: 16px; background: #8C4A5A; padding: 0 4px; display: flex; align-items: center; justify-content: flex-end"><span style="width: 24px; height: 24px; border-radius: 12px; background: #FFFFFF"></span></button>
+</li>
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 8px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><rect x="6" y="4" width="12" height="17" rx="2"></rect><path d="M10 2h4M10 12l2-3v6l2-3"></path></svg>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Optimisation de batterie</span><span style="display: block; font-size: 12px; line-height: 16px; color: #2F6A3E">Désactivée pour AllSync</span></span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #524345; width: 20px; height: 20px"><path d="M9 5l7 7-7 7"></path></svg>
+</li>
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 8px 8px 24px 24px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><path d="M3 20h2v-4H3zM8 20h2v-7H8zM13 20h2V9h-2zM18 20h2V4h-2z"></path></svg>
+<span style="flex: 1; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600">Données mobiles</span>
+<span style="font-size: 13px; color: #524345">Jamais</span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #524345; width: 20px; height: 20px"><path d="M9 5l7 7-7 7"></path></svg>
+</li>
+</ul>
+
+<h2 style="margin: 16px 0 0 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">Notifications</h2>
+<ul style="list-style: none; margin: 8px 0 0; padding: 4px; border-radius: 28px; background: #F6EAEB">
+<li style="height: 56px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 24px; background: #FFFFFF; display: flex; align-items: center; gap: 14px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C4A5A"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Conflits et erreurs</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">Pas de notification si tout va bien</span></span>
+<button role="switch" aria-checked="true" aria-label="Notifier les conflits et erreurs" style="width: 52px; height: 32px; border-radius: 16px; background: #8C4A5A; padding: 0 4px; display: flex; align-items: center; justify-content: flex-end"><span style="width: 24px; height: 24px; border-radius: 12px; background: #FFFFFF"></span></button>
+</li>
+</ul>
+
+<h2 style="margin: 16px 0 0 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">À propos</h2>
+<div style="margin-top: 8px; border-radius: 28px; background: #FFD9E0; color: #3A0718; padding: 12px 12px 12px 16px; display: flex; align-items: center; gap: 14px">
+<span style="width: 40px; height: 40px; position: relative; display: flex; align-items: center; justify-content: center; flex: none"><span style="position: absolute; width: 36px; height: 36px; border-radius: 12px; background: #8C4A5A; transform: rotate(18deg)"></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="position: relative; color: #FFFFFF; width: 20px; height: 20px"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"></path><path d="M18 3v4h-4M6 21v-4h4"></path></svg></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">AllSync 0.1</span><span style="display: block; font-size: 12px; line-height: 16px">À jour · mises à jour via GitHub</span></span>
+<button style="height: 40px; padding: 0 14px; border-radius: 20px; background: #FFFFFF; color: #3A0718; font-size: 13px; font-weight: 600">Vérifier</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

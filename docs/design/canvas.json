@@ -1,0 +1,305 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "A · Accueil"
+    },
+    {
+      "file": "A-Job.dc.html",
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "A · Job en cours"
+    },
+    {
+      "file": "B-Accueil.dc.html",
+      "x": 0,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "B · Tableau de bord"
+    },
+    {
+      "file": "B-Analyse.dc.html",
+      "x": 470,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "B · Analyse"
+    },
+    {
+      "file": "C-Accueil.dc.html",
+      "x": 0,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "C · Accueil"
+    },
+    {
+      "file": "C-Nouveau.dc.html",
+      "x": 470,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "C · Nouveau job"
+    },
+    {
+      "file": "A/Accueil.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Accueil",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Job.dc.html",
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Détail du job",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Analyse.dc.html",
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Analyse",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/EnCours.dc.html",
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Synchro en cours",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Termine.dc.html",
+      "x": 1880,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Synchro terminée",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Nouveau1.dc.html",
+      "x": 0,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "Nouveau job · 1 Dossiers",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Dossier.dc.html",
+      "x": 470,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "Choisir un dossier",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Nouveau2.dc.html",
+      "x": 940,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "Nouveau job · 2 Mode",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Nouveau3.dc.html",
+      "x": 1410,
+      "y": 1224,
+      "w": 390,
+      "h": 844,
+      "title": "Nouveau job · 3 Options",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Historique.dc.html",
+      "x": 0,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "Historique",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Stockages.dc.html",
+      "x": 470,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "Stockages",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/AjoutStockage.dc.html",
+      "x": 940,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "Ajouter un stockage",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Reglages.dc.html",
+      "x": 1410,
+      "y": 2448,
+      "w": 390,
+      "h": 844,
+      "title": "Réglages",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Bienvenue.dc.html",
+      "x": 0,
+      "y": 3672,
+      "w": 390,
+      "h": 844,
+      "title": "Bienvenue",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Permissions.dc.html",
+      "x": 470,
+      "y": 3672,
+      "w": 390,
+      "h": 844,
+      "title": "Autorisations",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/PremierStockage.dc.html",
+      "x": 940,
+      "y": 3672,
+      "w": 390,
+      "h": 844,
+      "title": "Premier stockage",
+      "page": "a",
+      "is_interactive": true
+    },
+    {
+      "file": "A/Pret.dc.html",
+      "x": 1410,
+      "y": 3672,
+      "w": 390,
+      "h": 844,
+      "title": "Prêt",
+      "page": "a",
+      "is_interactive": true
+    }
+  ],
+  "annotations": [
+    {
+      "id": "tA",
+      "x": 0,
+      "y": -280,
+      "w": 240,
+      "maxW": 860,
+      "text": "A · Fidèle (rosé clair)",
+      "kind": "title1"
+    },
+    {
+      "id": "tB",
+      "x": 0,
+      "y": 944,
+      "w": 240,
+      "maxW": 860,
+      "text": "B · Sombre tableau de bord",
+      "kind": "title1"
+    },
+    {
+      "id": "tC",
+      "x": 0,
+      "y": 2168,
+      "w": 240,
+      "maxW": 860,
+      "text": "C · Expressive",
+      "kind": "title1"
+    },
+    {
+      "id": "a1",
+      "x": 0,
+      "y": -280,
+      "w": 240,
+      "maxW": 2270,
+      "text": "1 · Synchroniser",
+      "kind": "title1",
+      "page": "a"
+    },
+    {
+      "id": "a2",
+      "x": 0,
+      "y": 944,
+      "w": 240,
+      "maxW": 1800,
+      "text": "2 · Créer un job",
+      "kind": "title1",
+      "page": "a"
+    },
+    {
+      "id": "a3",
+      "x": 0,
+      "y": 2168,
+      "w": 240,
+      "maxW": 1800,
+      "text": "3 · Suivre et configurer",
+      "kind": "title1",
+      "page": "a"
+    },
+    {
+      "id": "a0",
+      "x": 0,
+      "y": 3392,
+      "w": 240,
+      "maxW": 1800,
+      "text": "0 · Premier lancement",
+      "kind": "title1",
+      "page": "a"
+    }
+  ],
+  "launch": {
+    "view": "canvas",
+    "page": "a"
+  },
+  "pages": [
+    {
+      "id": "explo",
+      "name": "Explorations"
+    },
+    {
+      "id": "a",
+      "name": "Direction A"
+    }
+  ]
+}

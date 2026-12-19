@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<meta name="viewport" content="width=device-width">
+<title>AllSync — brief pour Claude Code</title>
+<style>
+body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui,sans-serif;color:#1f1e1d;background:#fff;overflow-wrap:break-word}
+p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption{unicode-bidi:plaintext}
+h1,h2,h3,h4,h5,h6{line-height:1.3}
+img{max-width:100%;height:auto}
+.crop{display:inline-block;position:relative;overflow:hidden;max-width:100%}
+.crop img{position:absolute;max-width:none}
+figure{margin:1.5rem 0}
+figcaption{color:#5e5d59;font-size:.875rem}
+[data-align=center]{display:block;margin-inline:auto;text-align:center}
+[data-align=right]{display:block;margin-left:auto;text-align:right}
+table{border-collapse:collapse;margin:1rem 0}
+th,td{border:1px solid #d1cfc5;padding:.4rem .6rem;vertical-align:top}
+th{background:#f5f4ed;text-align:start}
+table[data-door-borders] :is(th,td){border-width:0}
+table[data-door-borders=horizontal] :is(th,td){border-block-width:1px}
+pre,code{font-family:ui-monospace,monospace;font-size:.875em;background:#f5f4ed}
+pre{padding:1rem;white-space:pre-wrap}
+pre code{font-size:inherit}
+blockquote{margin-inline:0;padding-inline-start:1rem;border-inline-start:3px solid #d1cfc5}
+blockquote[data-callout]{position:relative;padding:10px 16px 10px 44px;border:0;border-radius:12px;background:14px 13px/20px no-repeat;color:#1f1e1d;color-scheme:light;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+blockquote[data-callout=info]{background-color:#e5effb;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%231757ac' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7.376'/%3E%3Ccircle cx='10' cy='6.5' r='.375' fill='%231757ac'/%3E%3Cpath d='M10 9.63V13.38'/%3E%3C/svg%3E")}
+blockquote[data-callout=success]{background-color:#def2e0;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23006c10' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7.375'/%3E%3Cpath d='M6.75 10.375L9.25 13.125L13.25 7.375'/%3E%3C/svg%3E")}
+blockquote[data-callout=warning]{background-color:#fef6e3;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23794c02' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.958 11.5L12.727 6.24C11.824 4.77 11.373 4.04 10.794 3.79C10.287 3.57 9.713 3.57 9.206 3.79C8.627 4.04 8.176 4.77 7.273 6.24L4.042 11.5C3.063 13.09 2.574 13.89 2.63 14.55C2.679 15.12 2.972 15.64 3.434 15.98C3.964 16.38 4.899 16.38 6.769 16.38L13.231 16.38C15.101 16.38 16.036 16.38 16.566 15.98C17.028 15.64 17.321 15.12 17.37 14.55C17.426 13.89 16.937 13.09 15.958 11.5ZM10 7.62V10.38'/%3E%3Ccircle cx='10' cy='13' r='.375' fill='%23794c02'/%3E%3C/svg%3E")}
+.callout-lead{position:absolute;left:14px;opacity:0}
+blockquote[data-callout]>:first-child{margin-top:0}
+blockquote[data-callout]>:last-child{margin-bottom:0}
+li>p{margin:.25rem 0}
+li[data-checked]{list-style:none}
+li[data-checked]>:is(p,h1,h2,h3,h4,h5,h6):first-child{display:inline}
+mark{background:#fde5b4}
+mark[data-color=green]{background:#c7eac5}
+mark[data-color=blue]{background:#cfe2f9}
+mark[data-color=pink]{background:#f7d3e0}
+mark[data-color=purple]{background:#e0dcf8}
+mark[data-color=grey]{background:#e1e1de}
+mark[data-color=red]{background:#f9bebe}
+mark[data-color=orange]{background:#f7d9ca}
+mark[data-color=teal]{background:#bfeee5}
+[data-bg-deep]{color-scheme:dark;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+[data-bg-deep] a[href]{color:light-dark(#00e,#9dc8f7)}
+[data-bg-deep] code{background:#fff3;background:light-dark(#f5f4ed,#fff3)}
+a mark[data-bg-deep]{text-decoration:underline}
+[data-bg-deep] figcaption{color:inherit}
+[data-bg-deep] :is(pre,:is(mark,th,[data-bg]):not([data-bg-deep])){color-scheme:light;color:#1f1e1d}
+[data-text-color=red]{color:#a42528;color:light-dark(#a42528,#f17778)}
+[data-text-color=yellow]{color:#895902;color:light-dark(#895902,#e49c06)}
+[data-text-color=green]{color:#006c10;color:light-dark(#006c10,#53c556)}
+[data-text-color=teal]{color:#006674;color:light-dark(#006674,#00c2c9)}
+[data-text-color=purple]{color:#5437b8;color:light-dark(#5437b8,#a89af0)}
+[data-text-color=grey]{color:#5e5e5e;color:light-dark(#5e5e5e,#a4a4a4)}
+[data-text-color=orange]{color:#90370f;color:light-dark(#90370f,#f18a59)}
+[data-text-color=pink]{color:#902552;color:light-dark(#902552,#ee7fac)}
+@supports not (color:light-dark(#000,#fff)){[data-bg-deep] [data-text-color]{color:inherit}}
+[data-door-font=sans]{font-family:system-ui}
+[data-door-font=serif]{font-family:Georgia}
+[data-door-font=mono]{font-family:ui-monospace}
+[data-door-font=arial]{font-family:Arial}
+[data-door-font=courier]{font-family:Courier New}
+[data-door-font=georgia]{font-family:Georgia}
+[data-door-font=helvetica]{font-family:Helvetica}
+[data-door-font=times]{font-family:Times New Roman}
+[data-door-font=verdana]{font-family:Verdana}
+</style>
+</head>
+<body>
+<h1 id="allsync-brief-pour-claude-code">AllSync — brief pour Claude Code</h1>
+<p>19 déc. 2026 · @Thomas HUGO</p>
+<h2 id="objectif">Objectif</h2>
+<p>AllSync est une app Android de synchronisation de dossiers, dans l’esprit de GoodSync, écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Elle synchronise des dossiers du téléphone avec des stockages personnels : NAS en SMB, serveur SFTP, WebDAV (Nextcloud), FTP/FTPS, clé USB-OTG et carte SD.</p>
+<p>La référence visuelle et de mouvement est l’app All Radio Tools : <a href="https://github.com/ToftMalone/All-Radio-Tools">github.com/ToftMalone/All-Radio-Tools</a>. Clone-la et lis son code avant d’écrire la moindre ligne d’interface.</p>
+<p>La maquette validée est la « Direction A » (rosé clair) : 17 écrans dans le canvas <a href="https://claude.ai/artifact/2hvbshJGfGktJybPvY7CXr">AllSync — maquettes</a>. Thomas te fournira son export HTML et PNG dans <code>docs/design/</code> : c’est la source de vérité pour les couleurs, tailles, arrondis et textes. Toute l’interface est en français.</p>
+<h2 id="règles-de-travail">Règles de travail</h2>
+<p>Ces règles passent avant toute habitude par défaut. Recopie-les dans le <code>CLAUDE.md</code> du repo dès le premier commit.</p>
+<p><strong>Git et GitHub</strong></p>
+<ul><li><p>Pousse uniquement sur <code>main</code>. Jamais de Pull Request.</p></li><li><p>Ne crée pas de branche. Si une autre branche existe ou apparaît (locale ou distante), supprime-la après avoir vérifié que tout son travail est déjà sur <code>main</code>.</p></li><li><p>Des commits petits et lisibles, un par changement, avec un message clair en français.</p></li><li><p>Vérifie que le projet compile avant chaque push.</p></li></ul>
+<p><strong>Releases</strong></p>
+<ul><li><p>Ne publie jamais une release, un tag ou un APK sur GitHub sans l’accord explicite de Thomas pour cette release-là.</p></li><li><p>Prépare-la (numéro de version, notes de version, APK signé), puis demande : « Je publie la release vX.Y ? » et attends un oui clair.</p></li><li><p>Un accord pour une release ne vaut pas pour la suivante.</p></li></ul>
+<p><strong>Questions</strong></p>
+<ul><li><p>Au moindre doute, pose la question à Thomas avant de coder. Il préfère trop de questions qu’un choix fait à sa place.</p></li><li><p>Regroupe les questions d’une même étape dans un seul message, avec ta recommandation pour chacune.</p></li><li><p>Ne devine jamais un comportement que la maquette ou ce brief ne montrent pas : demande.</p></li></ul>
+<h2 id="stack-technique">Stack technique</h2>
+<p>Reprends la base d’All Radio Tools : minSdk 31 (Android 12), targetSdk 37, Compose avec Material 3 Expressive (<code>MaterialExpressiveTheme</code>). Les choix de bibliothèques ci-dessous sont des propositions : vérifie qu’elles sont maintenues, puis valide-les avec Thomas avant de les ajouter.</p>
+<table><thead><tr><th>Besoin</th><th>Proposition</th></tr></thead><tbody><tr><td>SMB (NAS)</td><td>smbj</td></tr><tr><td>SFTP</td><td>sshj</td></tr><tr><td>WebDAV (Nextcloud)</td><td>OkHttp + requêtes WebDAV, ou sardine</td></tr><tr><td>FTP / FTPS</td><td>Apache Commons Net</td></tr><tr><td>Clé USB, carte SD</td><td>Storage Access Framework (<code>DocumentFile</code>)</td></tr><tr><td>Jobs, historique, conflits</td><td>Room</td></tr><tr><td>Réglages</td><td>DataStore</td></tr><tr><td>Synchros planifiées</td><td>WorkManager, avec contraintes Wi-Fi et charge</td></tr><tr><td>Synchro en cours</td><td>Service au premier plan de type <code>dataSync</code>, avec notification de progression</td></tr><tr><td>Mots de passe et clés SSH</td><td>Chiffrés avec Android Keystore, jamais en clair</td></tr><tr><td>Navigation</td><td>Une pile d’écrans comme le <code>PageHost</code> d’All Radio Tools, avec retour prédictif</td></tr></tbody></table>
+<p><strong>Moteur de synchro</strong></p>
+<ol><li><p>Analyse : liste les deux côtés et compare chemin, taille et date (empreinte SHA-256 en option).</p></li><li><p>Compare avec l’état de la dernière synchro réussie, stocké dans Room, pour savoir qui a changé de quel côté.</p></li><li><p>Classe chaque fichier : à copier, à supprimer, identique, ignoré par les filtres, ou conflit.</p></li><li><p>Applique selon le mode : Miroir, Bidirectionnel ou Sauvegarde (Sauvegarde ne supprime jamais rien).</p></li><li><p>Écris l’historique et l’état final. Une synchro interrompue doit pouvoir reprendre sans tout recopier.</p></li></ol>
+<h2 id="thème-et-tokens">Thème et tokens</h2>
+<p>Les couleurs dynamiques (Material You) sont activées par défaut ; la palette rosée ci-dessous sert quand elles sont coupées ou indisponibles. Chaque type de stockage garde sa couleur propre, harmonisée avec la couleur principale comme le fait <code>NetworkColors</code> dans All Radio Tools.</p>
+<table><thead><tr><th>Rôle</th><th>Clair</th><th>Usage</th></tr></thead><tbody><tr><td>primary</td><td>#8C4A5A</td><td>Boutons principaux, onglet actif, progression</td></tr><tr><td>primaryContainer</td><td>#FFD9E0</td><td>Onglet ouvert du dock, carte du job en cours</td></tr><tr><td>background</td><td>#FFF8F7</td><td>Fond des écrans</td></tr><tr><td>surfaceContainerLow / Container / High</td><td>#FCF0F1 / #F6EAEB / #F1E4E5</td><td>Lignes de liste, groupes, dock</td></tr><tr><td>onSurfaceVariant</td><td>#524345</td><td>Textes secondaires</td></tr><tr><td>Téléphone</td><td>#3A5BA9 sur #DAE2FF</td><td>Stockage interne</td></tr><tr><td>NAS (SMB)</td><td>#2F6A3E sur #B2F1BA</td><td>Aussi la couleur « réussi »</td></tr><tr><td>Serveur (SFTP)</td><td>#5E4DB2 sur #E6DEFF</td><td></td></tr><tr><td>Cloud (WebDAV)</td><td>#7F5700 sur #FFDEA6</td><td></td></tr><tr><td>Clé USB</td><td>#006A6A sur #9CF1F0</td><td></td></tr><tr><td>Erreur, conflit</td><td>#BA1A1A sur #FFDAD6</td><td></td></tr></tbody></table>
+<p><strong>Typographie</strong> : Google Sans Flex pour les titres et les grands chiffres, Roboto Flex pour le reste, comme <code>Type.kt</code> d’All Radio Tools. Titre d’accueil 32 sp, titre d’écran 22–24 sp, corps 14–15 sp, légendes 12–13 sp.</p>
+<p><strong>Formes</strong> : reprends <code>AntShapes</code> (8, 12, 20, 24, 28, 32 dp). Cartes de job 28 dp, dock 32 dp, cartes source/destination collées avec 6 dp côté intérieur. Les icônes de job sont posées sur une forme Expressive : carré arrondi tourné, cercle, trèfle, « cookie » festonné.</p>
+<p><strong>Icônes</strong> : Material Symbols Rounded, comme All Radio Tools.</p>
+<p><strong>Dock flottant</strong> : toujours centré horizontalement en bas de l’écran (64 dp de haut, 24 dp du bas). Sur l’Accueil, le bouton « Nouveau job » se place juste à droite du dock et l’ensemble reste centré.</p>
+<h2 id="animations">Animations</h2>
+<p>Toutes les animations se basent sur celles d’All Radio Tools : <a href="https://github.com/ToftMalone/All-Radio-Tools">github.com/ToftMalone/All-Radio-Tools</a>. Reprends ses courbes, ressorts et durées plutôt que d’en inventer, et demande à Thomas avant toute animation qui n’y a pas d’équivalent.</p>
+<table><thead><tr><th>À reprendre</th><th>Où regarder dans All Radio Tools</th><th>Usage dans AllSync</th></tr></thead><tbody><tr><td>Objet <code>Motion</code> : ressort <code>spring(0.8, 380)</code> et courbe Emphasized (0.2, 0, 0, 1)</td><td><code>ui/theme/Theme.kt</code></td><td>Toutes les transitions par défaut</td></tr><tr><td>Formes qui tournent lentement (<code>rememberSpin</code>, <code>spinning</code>)</td><td><code>ui/home/Home.kt</code></td><td>Icônes des cartes de job et des stockages</td></tr><tr><td>Dock flottant et ouverture de l’onglet actif</td><td><code>ui/home/Dock.kt</code></td><td>Dock de l’Accueil, de l’Historique et des Stockages</td></tr><tr><td>Transitions entre pages (<code>AnimatedContent</code>) et retour prédictif</td><td><code>ui/pages/PageHost.kt</code>, <code>AntApp.kt</code></td><td>Navigation entre tous les écrans</td></tr><tr><td>Chiffres qui défilent</td><td><code>ui/components/RollingText.kt</code></td><td>Pourcentage et compteurs de la synchro en cours</td></tr><tr><td>Retours haptiques (<code>tick</code>, <code>segment</code>, <code>confirm</code>)</td><td><code>Haptics</code> dans <code>ui/theme/Theme.kt</code></td><td>Lancer, mettre en pause, trancher un conflit, interrupteurs</td></tr><tr><td>Accueil du premier lancement</td><td><code>ui/onboarding/Onboarding.kt</code></td><td>Les 4 écrans de premier lancement</td></tr></tbody></table>
+<p>Respecte le réglage système « Supprimer les animations » : les formes arrêtent de tourner et les transitions deviennent instantanées.</p>
+<h2 id="écrans-et-navigation">Écrans et navigation</h2>
+<p>17 écrans, en 4 parcours. Le nom de fichier correspond à l’artboard de la maquette (<code>A/&lt;Nom&gt;.dc.html</code>). Les données affichées dans la maquette sont des exemples.</p>
+<table><thead><tr><th>Parcours</th><th>Écran (fichier)</th><th>Contenu</th><th>Mène vers</th></tr></thead><tbody><tr><td>Premier lancement</td><td>Bienvenue</td><td>Logo en formes Expressive, slogan, « Commencer », importer une configuration</td><td>Autorisations</td></tr><tr><td>Premier lancement</td><td>Autorisations (<code>Permissions</code>)</td><td>Accès aux fichiers, notifications, arrière-plan, nom du Wi-Fi</td><td>Premier stockage</td></tr><tr><td>Premier lancement</td><td>Premier stockage (<code>PremierStockage</code>)</td><td>Appareils trouvés sur le Wi-Fi (mDNS/NetBIOS), 6 types de stockage, « Passer »</td><td>Ajouter un stockage, Prêt</td></tr><tr><td>Premier lancement</td><td>Prêt (<code>Pret</code>)</td><td>3 idées de premier job, job vide, aller à l’accueil</td><td>Nouveau job, Accueil</td></tr><tr><td>Synchroniser</td><td>Accueil</td><td>Carte du job en cours, grille 2×2 des jobs, dock + bouton Nouveau job</td><td>Détail du job, Synchro en cours, Nouveau job, Réglages</td></tr><tr><td>Synchroniser</td><td>Détail du job (<code>Job</code>)</td><td>Source et destination, mode, planification, filtres, dernière synchro, Analyser / Synchroniser</td><td>Analyse, Synchro en cours, Nouveau job 2 et 3</td></tr><tr><td>Synchroniser</td><td>Analyse</td><td>Compteurs, filtres, conflits avec choix Téléphone / NAS / Les deux</td><td>Synchro en cours</td></tr><tr><td>Synchroniser</td><td>Synchro en cours (<code>EnCours</code>)</td><td>Pourcentage, débit, temps restant, activité fichier par fichier, pause</td><td>Synchro terminée</td></tr><tr><td>Synchroniser</td><td>Synchro terminée (<code>Termine</code>)</td><td>Bilan chiffré, prochaine synchro</td><td>Historique, Accueil</td></tr><tr><td>Créer un job</td><td>Nouveau job 1 (<code>Nouveau1</code>)</td><td>Nom, source, destination, inverser</td><td>Choisir un dossier, Ajouter un stockage, étape 2</td></tr><tr><td>Créer un job</td><td>Choisir un dossier (<code>Dossier</code>)</td><td>Choix du stockage, fil d’Ariane, dossiers, nouveau dossier</td><td>Nouveau job 1</td></tr><tr><td>Créer un job</td><td>Nouveau job 2 (<code>Nouveau2</code>)</td><td>Mode, déclencheurs (planning, Wi-Fi, charge, nouvelle photo)</td><td>Étape 3</td></tr><tr><td>Créer un job</td><td>Nouveau job 3 (<code>Nouveau3</code>)</td><td>Filtres inclure / exclure, conflits, versions, empreinte, notifications</td><td>Détail du job</td></tr><tr><td>Suivre et configurer</td><td>Historique</td><td>Synchros par jour, filtres, export CSV, dock</td><td>Synchro terminée, Analyse</td></tr><tr><td>Suivre et configurer</td><td>Stockages</td><td>Connexions, espace libre, état, Ajouter, dock</td><td>Ajouter un stockage</td></tr><tr><td>Suivre et configurer</td><td>Ajouter un stockage (<code>AjoutStockage</code>)</td><td>Type, formulaire, tester, chercher sur le réseau</td><td>Stockages</td></tr><tr><td>Suivre et configurer</td><td>Réglages (<code>Reglages</code>)</td><td>Thème, couleurs dynamiques, arrière-plan, batterie, données mobiles, notifications, mises à jour</td><td>Accueil</td></tr></tbody></table>
+<p>Le dock (Accueil, Jobs, Historique, Stockages) n’apparaît que sur les trois écrans de premier niveau. Les autres écrans ont une barre d’actions flottante pleine largeur ou des boutons en bas.</p>
+<h2 id="composants-compose">Composants Compose</h2>
+<p>Ces composants reviennent sur plusieurs écrans : crée-les une fois dans <code>ui/components/</code> avant de monter les écrans.</p>
+<table><thead><tr><th>Composant</th><th>Où il sert</th><th>Détails</th></tr></thead><tbody><tr><td><code>FloatingDock</code></td><td>Accueil, Historique, Stockages</td><td>Pilule centrée, bouton Accueil rond + onglets ; l’onglet actif s’ouvre avec son libellé</td></tr><tr><td><code>FloatingActionBar</code></td><td>Détail, Analyse, Synchro en cours, Choisir un dossier</td><td>Même pilule, pleine largeur, avec une action principale</td></tr><tr><td><code>ShapedIcon</code></td><td>Cartes de job, stockages, premier lancement</td><td>Icône posée sur une forme Expressive (carré tourné, cercle, trèfle, cookie) qui tourne</td></tr><tr><td><code>JobCard</code></td><td>Accueil</td><td>Carte 28 dp aux couleurs du stockage de destination, puce d’état en bas</td></tr><tr><td><code>EndpointPair</code></td><td>Détail, Synchro en cours, Nouveau job 1</td><td>Deux cartes collées (source, destination) avec la pastille de sens au milieu</td></tr><tr><td><code>GroupedList</code></td><td>Réglages, Nouveau job, Détail</td><td>Lignes blanches dans un conteneur, coins 24 dp aux extrémités et 8 dp entre les lignes</td></tr><tr><td><code>StatTile</code></td><td>Analyse, Synchro terminée</td><td>Grand chiffre en Google Sans Flex + légende</td></tr><tr><td><code>ConflictCard</code></td><td>Analyse</td><td>Les deux versions côte à côte + boutons groupés Téléphone / NAS / Les deux</td></tr><tr><td><code>StepHeader</code></td><td>Nouveau job, premier lancement</td><td>Fermer ou retour, titre, barre ou points d’étape</td></tr><tr><td><code>SyncProgress</code></td><td>Accueil, Synchro en cours</td><td>Barre arrondie, pourcentage en <code>RollingText</code></td></tr></tbody></table>
+<h2 id="permissions-android">Permissions Android</h2>
+<p>Demande chaque autorisation depuis l’écran Autorisations du premier lancement, avec une phrase qui dit à quoi elle sert, et gère le refus sans bloquer l’app (sauf l’accès aux fichiers).</p>
+<table><thead><tr><th>Permission</th><th>Pourquoi</th><th>Statut</th></tr></thead><tbody><tr><td><code>MANAGE_EXTERNAL_STORAGE</code></td><td>Lire et écrire les dossiers des jobs</td><td>Obligatoire. Acceptée pour une app distribuée par GitHub, bloquante sur le Play Store : à confirmer avec Thomas</td></tr><tr><td><code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>, <code>ACCESS_WIFI_STATE</code></td><td>Joindre les stockages, savoir si on est en Wi-Fi</td><td>Automatique</td></tr><tr><td><code>CHANGE_WIFI_MULTICAST_STATE</code></td><td>Découvrir le NAS et les serveurs sur le réseau local</td><td>Automatique</td></tr><tr><td><code>POST_NOTIFICATIONS</code></td><td>Conflits, erreurs, progression</td><td>Recommandée</td></tr><tr><td><code>REQUEST_IGNORE_BATTERY_OPTIMIZATIONS</code></td><td>Synchros planifiées fiables en arrière-plan</td><td>Recommandée</td></tr><tr><td><code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_DATA_SYNC</code></td><td>Synchro en cours avec notification</td><td>Automatique. Vérifie la limite de durée des services <code>dataSync</code> sur les Android récents</td></tr><tr><td><code>RECEIVE_BOOT_COMPLETED</code></td><td>Reprogrammer les jobs après redémarrage</td><td>Automatique</td></tr><tr><td><code>ACCESS_FINE_LOCATION</code></td><td>Lire le nom du Wi-Fi pour « synchro seulement sur mon réseau »</td><td>Facultative, demandée seulement si l’option est activée</td></tr></tbody></table>
+<p>La clé USB et la carte SD passent par le Storage Access Framework : pas de permission en plus, l’utilisateur choisit le volume une fois.</p>
+<h2 id="questions-ouvertes">Questions ouvertes</h2>
+<p>Pose ces questions à Thomas au début, en un seul message, avec ta recommandation pour chacune.</p>
+<ul><li data-checked="false"><p><input type="checkbox" disabled> Nom du package Android (par exemple <code>com.allsync</code>) et nom du repo GitHub.</p></li><li data-checked="false"><p><input type="checkbox" disabled> Distribution : GitHub uniquement, comme All Radio Tools, ou aussi le Play Store ? Cela change le droit à <code>MANAGE_EXTERNAL_STORAGE</code>.</p></li><li data-checked="false"><p><input type="checkbox" disabled> Langues : français seul au départ, ou plusieurs langues comme All Radio Tools ?</p></li><li data-checked="false"><p><input type="checkbox" disabled> Thème sombre : le dériver automatiquement de la palette, ou attendre une maquette dédiée ?</p></li><li data-checked="false"><p><input type="checkbox" disabled> Ordre de développement : quels stockages en premier (SMB et SFTP sont proposés) ?</p></li><li data-checked="false"><p><input type="checkbox" disabled> Licence du projet.</p></li><li data-checked="false"><p><input type="checkbox" disabled> Mises à jour dans l’app via les releases GitHub, comme All Radio Tools ?</p></li></ul>
+<p><strong>Première étape proposée</strong> : le squelette du projet, le thème, les composants partagés et la navigation entre les 17 écrans avec des données fictives. Le moteur de synchro vient ensuite, stockage par stockage.</p>
+</body>
+</html>

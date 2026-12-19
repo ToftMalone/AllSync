@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>AllSync — Premier stockage</title>
+<script src="../_runtime/react.js"></script>
+<script src="../_runtime/react-dom.js"></script>
+<script src="../_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.g{font-family:'Google Sans Flex','Roboto Flex',sans-serif}
+button{font:inherit;border:0;cursor:pointer}
+a{color:#8C4A5A;text-decoration:none}a:hover{color:#3A0718}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: #FFF8F7; color: #22191B; font-family: 'Roboto Flex', system-ui, sans-serif; padding: 48px 16px 0">
+<header style="display: flex; align-items: center; gap: 8px; height: 48px">
+<a href="Permissions.dc.html" aria-label="Retour" style="width: 48px; height: 48px; border-radius: 24px; background: #F1E4E5; color: #22191B; display: flex; align-items: center; justify-content: center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></a>
+<div aria-hidden="true" style="flex: 1; display: flex; justify-content: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #D7C1C4"></span><span style="width: 8px; height: 8px; border-radius: 4px; background: #D7C1C4"></span><span style="width: 24px; height: 8px; border-radius: 4px; background: #8C4A5A"></span></div>
+<span style="width: 48px"></span>
+</header>
+
+<h1 class="g" style="margin: 20px 4px 0; font-size: 30px; line-height: 36px; font-weight: 500">Où synchroniser ?</h1>
+<p style="margin: 8px 4px 0; font-size: 15px; line-height: 22px; color: #524345">Ajoute ton premier stockage. Tu pourras en ajouter d’autres plus tard.</p>
+
+<div style="margin: 20px 4px 0; display: flex; align-items: center; gap: 8px">
+<h2 style="margin: 0; flex: 1; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">Trouvés sur ton Wi-Fi</h2>
+<svg class="i" viewBox="0 0 24 24" aria-label="Recherche en cours" role="img" style="width: 18px; height: 18px; color: #8C4A5A"><path d="M20 12a8 8 0 1 1-8-8"></path></svg>
+</div>
+<ul style="list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px">
+<li><a href="AjoutStockage.dc.html" style="height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 24px 24px 6px 6px; background: #B2F1BA; color: #00210C; display: flex; align-items: center; gap: 12px">
+<span style="width: 40px; height: 40px; border-radius: 13px; background: #2F6A3E; color: #FFFFFF; display: flex; align-items: center; justify-content: center; transform: rotate(14deg); flex: none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px; transform: rotate(-14deg)"><rect x="3" y="4" width="18" height="7" rx="2"></rect><rect x="3" y="13" width="18" height="7" rx="2"></rect></svg></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; line-height: 20px; font-weight: 600">NAS-MAISON</span><span style="display: block; font-size: 12px; line-height: 16px">SMB · 192.168.1.20</span></span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M12 5v14M5 12h14"></path></svg>
+</a></li>
+<li><a href="AjoutStockage.dc.html" style="height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 6px 6px 24px 24px; background: #E6DEFF; color: #1A0063; display: flex; align-items: center; gap: 12px">
+<span style="width: 40px; height: 40px; border-radius: 20px; background: #5E4DB2; color: #FFFFFF; display: flex; align-items: center; justify-content: center; flex: none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M4 17l6-5-6-5M12 19h8"></path></svg></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; line-height: 20px; font-weight: 600">raspberrypi.local</span><span style="display: block; font-size: 12px; line-height: 16px">SFTP · 192.168.1.42</span></span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M12 5v14M5 12h14"></path></svg>
+</a></li>
+</ul>
+
+<h2 style="margin: 20px 4px 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #8C4A5A">Ou choisis un type</h2>
+<div style="margin-top: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #2F6A3E"><rect x="3" y="4" width="18" height="7" rx="2"></rect><rect x="3" y="13" width="18" height="7" rx="2"></rect></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">NAS</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">SMB</span></span></a>
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #5E4DB2"><path d="M4 17l6-5-6-5M12 19h8"></path></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Serveur</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">SFTP</span></span></a>
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #7F5700"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"></path></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Cloud perso</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">WebDAV, Nextcloud</span></span></a>
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #A0412D"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">FTP</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">FTP, FTPS</span></span></a>
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #006A6A"><path d="M8 3h8v6l2 2v10H6V11l2-2z"></path></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Clé USB</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">USB-OTG</span></span></a>
+<a href="AjoutStockage.dc.html" style="height: 80px; box-sizing: border-box; padding: 0 14px; border-radius: 24px; background: #F6EAEB; color: #22191B; display: flex; align-items: center; gap: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: #3A5BA9"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 3v4M12 3v4M15 3v4"></path></svg><span><span style="display: block; font-size: 14px; line-height: 20px; font-weight: 600">Carte SD</span><span style="display: block; font-size: 12px; line-height: 16px; color: #524345">Dans le téléphone</span></span></a>
+</div>
+
+<div style="position: absolute; left: 16px; right: 16px; bottom: 24px">
+<a href="Pret.dc.html" style="height: 56px; box-sizing: border-box; border-radius: 28px; border: 1px solid #847375; color: #22191B; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center">Passer pour l’instant</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
