@@ -21,6 +21,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -52,7 +53,7 @@ fun Modifier.spinning(angle: State<Float>, base: Float = 0f) = graphicsLayer { r
 
 /** Anneau qui s'étend : échelle 0,6 → 2,2, opacité 0,7 → 0. Absent quand les animations sont supprimées. */
 @Composable
-fun PulseRing(color: Color, size: Dp, periodMs: Int = 1600, filled: Boolean = false, modifier: Modifier = Modifier) {
+fun PulseRing(color: Color, size: Dp, modifier: Modifier = Modifier, periodMs: Int = 1600, filled: Boolean = false) {
     if (LocalReduceMotion.current) return
     val t = rememberInfiniteTransition(label = "pulse")
     val p by t.animateFloat(0f, 1f, infiniteRepeatable(tween(periodMs, easing = Motion.Emphasized)), label = "pulse")
@@ -113,13 +114,19 @@ fun Modifier.pop(delayMs: Int = 0, key: Any? = Unit): Modifier {
         delay(delayMs.toLong())
         p.animateTo(1f, spring(0.55f, 420f))
     }
-    return graphicsLayer {
-        val v = p.value
-        val s = 0.4f + 0.6f * v
-        scaleX = s; scaleY = s
-        rotationZ = -40f * (1f - v)
-        alpha = v.coerceIn(0f, 1f)
-    }
+    return popLayer { p.value }
+}
+
+/**
+ * Le geste de [pop] pour une avancée [progress] tenue ailleurs (0 = caché, 1 = en place) : échelle 0,4 → 1, rotation
+ * −40° → 0, opacité. Lu à chaque image dans la couche graphique.
+ */
+fun Modifier.popLayer(progress: () -> Float): Modifier = graphicsLayer {
+    val v = progress()
+    val s = 0.4f + 0.6f * v
+    scaleX = s; scaleY = s
+    rotationZ = -40f * (1f - v)
+    alpha = v.coerceIn(0f, 1f)
 }
 
 /** Entrée du contenu d'une page : translation de 12 dp → 0 et opacité, 400 ms emphasized. */
@@ -135,4 +142,4 @@ fun Modifier.fadeUp(delayMs: Int = 0): Modifier {
 }
 
 /** Posé par le corps défilant d'une page (PageColumn) : ses cartes entrent avec [fadeUp] quand elles apparaissent. */
-val LocalCardEntrance = androidx.compose.runtime.staticCompositionLocalOf { false }
+val LocalCardEntrance = staticCompositionLocalOf { false }
