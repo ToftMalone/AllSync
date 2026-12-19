@@ -24,6 +24,26 @@ class NavigatorTest {
     }
 
     @Test
+    fun `l analyse ouverte seule revient au detail du job puis aux onglets`() {
+        nav.open(Screen.Analyse(3), origin = "card")
+        assertFalse(nav.state.value.backClosesPages)
+        assertTrue(nav.back())
+        assertEquals(listOf(Screen.Job(3)), stack)
+        assertEquals("card", nav.state.value.origin)
+        assertTrue(nav.state.value.backClosesPages)
+        assertTrue(nav.back())
+        assertTrue(stack.isEmpty())
+    }
+
+    @Test
+    fun `creer le job ne vide jamais la pile`() {
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.Nouveau2())
+        nav.finishWizard(9)
+        assertEquals(listOf(Screen.Job(9)), stack)
+    }
+
+    @Test
     fun `un ecran deja ouvert ramene a lui`() {
         nav.open(Screen.Job(1))
         nav.open(Screen.Analyse(1))

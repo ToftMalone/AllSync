@@ -36,6 +36,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Le job que préparent les écrans Nouveau job 1 à 3 et Dossier. */
     val draft: StateFlow<JobDraft> = _draft.asStateFlow()
 
+    /**
+     * Le brouillon tel qu'il était à l'ouverture de l'assistant (nouveau job ou modification), pour savoir si
+     * l'utilisateur a changé quelque chose avant de le fermer (« Abandonner ce job ? »).
+     */
+    var draftBaseline: JobDraft = JobDraft()
+        private set
+
     init {
         // Une synchro finie remplace son écran « Synchro en cours » par « Synchro terminée ».
         viewModelScope.launch {
@@ -63,6 +70,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Prépare un nouveau job à partir de [draft] (idée de premier job pré-remplie), sans ouvrir d'écran. */
     fun startDraft(draft: JobDraft = JobDraft()) {
         _draft.value = draft.copy(editJobId = null)
+        draftBaseline = _draft.value
     }
 
     /** Nouveau job (FAB) : repart de [draft] et ouvre l'étape 1. */
@@ -75,6 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun editJob(jobId: Long, step: Int) {
         val job = repository.job(jobId) ?: return
         _draft.value = JobDraft.from(job)
+        draftBaseline = _draft.value
         nav.open(
             when (step) {
                 1 -> Screen.Nouveau1(editJobId = jobId)

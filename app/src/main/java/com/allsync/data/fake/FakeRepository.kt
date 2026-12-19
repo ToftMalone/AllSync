@@ -15,7 +15,15 @@ import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncMode
 import com.allsync.data.model.SyncRun
+import com.allsync.util.AppClock
+import java.time.Duration
+import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,13 +36,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.LocalDateTime
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.roundToInt
-import kotlin.random.Random
-import kotlinx.coroutines.Job as CoroutineJob
 
 /**
  * Données fictives de l'étape 1 (valeurs des maquettes, voir [FakeData]) et simulateur de synchro (SPEC 10.A, Q15) :
@@ -47,7 +48,7 @@ import kotlinx.coroutines.Job as CoroutineJob
  */
 class FakeRepository(
     private val scope: CoroutineScope,
-    private val clock: () -> LocalDateTime = LocalDateTime::now,
+    private val clock: () -> LocalDateTime = AppClock::now,
     private val tickMillis: Long = 1_000L,
     startDocumentsRun: Boolean = true,
 ) : AllSyncRepository {

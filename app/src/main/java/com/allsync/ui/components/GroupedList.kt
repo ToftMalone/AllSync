@@ -138,7 +138,7 @@ fun GroupedSwitchRow(
         modifier
             .clip(groupShape(index, count))
             .background(cs.surfaceContainerLowest)
-            .toggleable(checked, enabled, Role.Switch) { haptics.tick(); onCheckedChange(it) },
+            .toggleable(checked, enabled, Role.Switch) { haptics.segment(); onCheckedChange(it) },
         height, cs.onSurface, PaddingValues(start = 16.dp, end = 12.dp),
     ) {
         GroupedRowIcon(icon)

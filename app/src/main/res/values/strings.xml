@@ -6,6 +6,8 @@
 -->
 <resources>
     <string name="app_name">AllSync</string>
+    <!-- Le nom affiché dans l’app (en-tête de l’Accueil, Bienvenue) : ne prend pas le suffixe « Debug » de app_name. -->
+    <string name="brand_name" translatable="false">AllSync</string>
 
     <!-- Accessibilité des icônes d'action -->
     <string name="a11y_back">Retour</string>

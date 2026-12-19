@@ -21,7 +21,20 @@ data class NavState(
 
     /** Une page est ouverte par-dessus les onglets (le dock est alors caché). */
     val pageOpen: Boolean get() = stack.isNotEmpty()
+
+    /** Le retour referme la feuille et ramène aux onglets (retour prédictif « vers l'Accueil »). */
+    val backClosesPages: Boolean get() = stack.size == 1 && stack[0].parentPage == null
 }
+
+/**
+ * La page où ramène le retour quand rien n'a été ouvert avant celle-ci (SPEC §4.1, `parentPage` d'ART) : l'Analyse
+ * ouverte depuis une carte de job ou l'Historique revient au Détail du job. Null : retour aux onglets.
+ */
+val Screen.parentPage: Screen?
+    get() = when (this) {
+        is Screen.Analyse -> Screen.Job(jobId)
+        else -> null
+    }
 
 /**
  * La navigation de l'app, sans bibliothèque (comme All Radio Tools) : une pile de [Screen] par-dessus l'onglet
@@ -57,12 +70,17 @@ class Navigator(initial: NavState = NavState()) {
     }
 
     /**
-     * Retour : retire la page du haut ; sur une racine d'onglet autre que Jobs, revient à l'Accueil. Faux quand il
-     * n'y a plus rien à faire (le système quitte alors l'app).
+     * Retour : retire la page du haut (seule dans la pile, elle laisse place à sa [parentPage] s'il y en a une) ; sur
+     * une racine d'onglet autre que Jobs, revient à l'Accueil. Faux quand il n'y a plus rien à faire (le système
+     * quitte alors l'app).
      */
     fun back(): Boolean {
         val s = _state.value
         return when {
+            s.stack.size == 1 && s.stack[0].parentPage != null -> {
+                _state.value = s.copy(stack = listOfNotNull(s.stack[0].parentPage))
+                true
+            }
             s.stack.isNotEmpty() -> { _state.value = s.copy(stack = s.stack.dropLast(1)); true }
             s.tab != Tab.Jobs -> { _state.value = s.copy(tab = Tab.Jobs); true }
             else -> false
@@ -86,8 +104,12 @@ class Navigator(initial: NavState = NavState()) {
      * le retour ne repasse pas par l'assistant.
      */
     fun finishWizard(jobId: Long) {
-        closeWizard()
-        open(Screen.Job(jobId))
+        // En une seule mise à jour : la pile ne passe jamais par vide (la feuille de page se refermerait).
+        _state.update { s ->
+            val rest = s.stack.dropLastWhile { it.isWizard }
+            val i = rest.indexOf(Screen.Job(jobId))
+            s.copy(stack = if (i >= 0) rest.subList(0, i + 1) else (rest + Screen.Job(jobId)).takeLast(MAX_DEPTH))
+        }
     }
 
     /**

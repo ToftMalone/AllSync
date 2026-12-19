@@ -41,6 +41,8 @@ import com.allsync.nav.SheetEntrance
 import com.allsync.nav.Tab
 import com.allsync.nav.sheetEntrance
 import com.allsync.ui.components.DockLayer
+import com.allsync.ui.components.LocalToaster
+import com.allsync.ui.components.Snackbar
 import com.allsync.ui.pages.LocalToolBack
 import com.allsync.ui.pages.PageHostContent
 import com.allsync.ui.pages.TabHost
@@ -107,7 +109,7 @@ fun MainShell(vm: MainViewModel) {
 
     val toolBack = remember { ToolBackStack() }
     val toolSteps = toolBack.entries.isNotEmpty()
-    val closesToTabs = pageOpen && !toolSteps && nav.stack.size == 1
+    val closesToTabs = !toolSteps && nav.backClosesPages
     PredictiveBackHandler(enabled = closesToTabs) { events ->
         var buzzed = false
         try {
@@ -158,6 +160,9 @@ fun MainShell(vm: MainViewModel) {
                 onNewJob = { vm.newJob() },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+
+            // Au-dessus du dock sur les onglets, au-dessus de la barre d'actions (ou des boutons du bas) sur une page.
+            Snackbar(LocalToaster.current, Modifier.align(Alignment.BottomCenter), bottom = if (pageOpen) 100.dp else 108.dp)
         }
     }
 }

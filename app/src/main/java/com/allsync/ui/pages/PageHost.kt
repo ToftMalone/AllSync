@@ -30,7 +30,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
+import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
 import com.allsync.nav.Tab
 import com.allsync.ui.components.LocalCardEntrance
@@ -48,6 +50,7 @@ import com.allsync.ui.screens.sync.EnCoursScreen
 import com.allsync.ui.screens.sync.JobScreen
 import com.allsync.ui.screens.sync.TermineScreen
 import com.allsync.ui.theme.Motion
+import com.allsync.ui.theme.ProvideStorageAccent
 
 /**
  * Pas de retour qu'une page fait elle-même avant de se fermer : un dossier ouvert dans Dossier, un conflit déplié…
@@ -128,8 +131,31 @@ fun TabHost(vm: MainViewModel, tab: Tab, modifier: Modifier = Modifier) {
 @Composable
 fun PageHostContent(vm: MainViewModel, screen: Screen, modifier: Modifier = Modifier) {
     AnimatedContent(screen, modifier.fillMaxSize(), transitionSpec = { fadeThrough() }, label = "pages") { s ->
-        CompositionLocalProvider(LocalDockSpace provides 24.dp) { ScreenContent(vm, s) }
+        CompositionLocalProvider(LocalDockSpace provides 24.dp) {
+            val type = pageAccentType(vm, s)
+            if (type != null) ProvideStorageAccent(type) { ScreenContent(vm, s) } else ScreenContent(vm, s)
+        }
     }
+}
+
+/**
+ * Le stockage dont une page prend l'accent (`AllSyncTheme.accent`) : celui de la carte de job d'où elle s'ouvre
+ * (stockage distant du job, SPEC 10.A Q4) pour le Détail, l'Analyse et les synchros ; aucun pour les autres pages.
+ */
+@Composable
+private fun pageAccentType(vm: MainViewModel, screen: Screen): StorageType? {
+    val jobs by vm.repository.jobs.collectAsStateWithLifecycle()
+    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    val jobId = when (screen) {
+        is Screen.Job -> screen.jobId
+        is Screen.Analyse -> screen.jobId
+        is Screen.EnCours -> screen.jobId
+        is Screen.Termine -> vm.repository.historyEntry(screen.runId)?.jobId
+        else -> null
+    } ?: return null
+    val byId = storages.associateBy { it.id }
+    val job = jobs.firstOrNull { it.id == jobId } ?: return null
+    return byId[job.accentEndpoint(byId).storageId]?.type
 }
 
 /** L'écran à dessiner pour [screen] (hors parcours d'accueil, qui a son propre hôte). */
