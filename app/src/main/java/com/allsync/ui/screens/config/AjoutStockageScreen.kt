@@ -161,7 +161,8 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
         }
 
         BottomActions(Modifier.align(Alignment.BottomCenter)) {
-            TestButton(form.test, onClick = ::runTest, modifier = Modifier.weight(1f))
+            // Maquette : 125 / 225 dp (et non 1/3 – 2/3 comme dans l'assistant).
+            TestButton(form.test, onClick = ::runTest, modifier = Modifier.weight(TEST_WEIGHT))
             PillButton(
                 stringResource(R.string.cfg_add_save),
                 onClick = {
@@ -217,6 +218,9 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 
 /** Place laissée sous le formulaire : les boutons du bas (56) et leurs 24 dp de marge, plus 24 dp d'air. */
 private val BOTTOM_SPACE = 104.dp
+
+/** Part de « Tester » face à « Enregistrer » (poids 2) : 125 dp sur 350 dans la maquette. */
+private const val TEST_WEIGHT = 1.11f
 
 /** Nom proposé pour chaque type tant qu'on n'en a pas tapé un (« NAS », « Serveur », « Cloud perso », « Serveur FTP »). */
 @Composable
