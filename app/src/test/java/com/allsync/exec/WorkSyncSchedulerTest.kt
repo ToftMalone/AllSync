@@ -1,0 +1,144 @@
+package com.allsync.exec
+
+import android.app.Application
+import androidx.work.Configuration
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.allsync.data.AppSettings
+import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.JobEntity
+import com.allsync.data.db.RunEntity
+import com.allsync.data.db.StorageEntity
+import com.allsync.data.db.toModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class WorkSyncSchedulerTest {
+    private lateinit var app: Application
+    private lateinit var db: AllSyncDatabase
+    private lateinit var wm: WorkManager
+    private val settings = MutableStateFlow(AppSettings())
+    private val now = 1_800_000_000_000L
+    private lateinit var scheduler: WorkSyncScheduler
+    private var phone = 0L
+    private var nas = 0L
+
+    @Before
+    fun setUp() = runBlocking {
+        app = RuntimeEnvironment.getApplication()
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            app, Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
+        )
+        wm = WorkManager.getInstance(app)
+        db = AllSyncDatabase.inMemory(app)
+        phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        scheduler = WorkSyncScheduler(app, db, settings) { now }
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private suspend fun insertJob(
+        enabled: Boolean = true,
+        scheduled: Boolean = true,
+        onNewFile: Boolean = false,
+        wifiOnly: Boolean = true,
+        source: Long = phone,
+    ): Long = db.jobs().insert(
+        JobEntity(
+            name = "Photos", sourceStorageId = source, sourcePath = "/DCIM", destinationStorageId = nas,
+            destinationPath = "/Photos", mode = "Sauvegarde", enabled = enabled, scheduled = scheduled,
+            intervalMinutes = 60, onNewFile = onNewFile, wifiOnly = wifiOnly,
+        ),
+    )
+
+    private fun infos(name: String): List<WorkInfo> = wm.getWorkInfosForUniqueWork(name).get()
+
+    @Test
+    fun scheduled_job_gets_a_periodic_work_with_its_constraints_and_next_run() = runBlocking {
+        val id = insertJob()
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val info = infos(WorkSyncScheduler.periodicName(id)).single()
+        assertEquals(WorkInfo.State.ENQUEUED, info.state)
+        assertEquals(NetworkType.UNMETERED, info.constraints.requiredNetworkType)
+        assertTrue(info.constraints.requiresBatteryNotLow())
+        assertEquals(nextRunAt(now, null, 60), db.jobs().get(id)!!.nextRunAt)
+    }
+
+    @Test
+    fun disabled_job_or_background_off_cancels_everything() = runBlocking {
+        val id = insertJob(onNewFile = true)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        assertEquals(WorkInfo.State.ENQUEUED, infos(WorkSyncScheduler.newFileName(id)).single().state)
+
+        db.jobs().setEnabled(id, false)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        assertTrue(infos(WorkSyncScheduler.periodicName(id)).all { it.state == WorkInfo.State.CANCELLED })
+        assertTrue(infos(WorkSyncScheduler.newFileName(id)).all { it.state == WorkInfo.State.CANCELLED })
+        assertNull(db.jobs().get(id)!!.nextRunAt)
+
+        db.jobs().setEnabled(id, true)
+        settings.value = AppSettings(backgroundSync = false)
+        scheduler.rescheduleAll()
+        assertTrue(infos(WorkSyncScheduler.periodicName(id)).all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun new_file_trigger_only_for_a_phone_source() = runBlocking {
+        val remote = insertJob(scheduled = false, onNewFile = true, source = nas)
+        scheduler.schedule(db.jobs().get(remote)!!.toModel())
+        assertTrue(infos(WorkSyncScheduler.newFileName(remote)).none { it.state == WorkInfo.State.ENQUEUED })
+
+        val local = insertJob(scheduled = false, onNewFile = true)
+        scheduler.schedule(db.jobs().get(local)!!.toModel())
+        val info = infos(WorkSyncScheduler.newFileName(local)).single()
+        assertTrue(info.constraints.hasContentUriTriggers())
+        assertTrue(infos(WorkSyncScheduler.periodicName(local)).none { it.state == WorkInfo.State.ENQUEUED })
+    }
+
+    @Test
+    fun cancel_removes_all_works_of_a_job() = runBlocking {
+        val id = insertJob(onNewFile = true)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        scheduler.cancel(id)
+        assertTrue(infos(WorkSyncScheduler.periodicName(id)).all { it.state == WorkInfo.State.CANCELLED })
+        assertTrue(infos(WorkSyncScheduler.newFileName(id)).all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun unfinished_runs_are_resumed_once_per_job_but_not_cancelled_ones() = runBlocking {
+        val a = insertJob(scheduled = false)
+        val b = insertJob(scheduled = false)
+        db.runs().insert(RunEntity(jobId = a, trigger = "Manual", state = "Running", startedAt = 1))
+        db.runs().insert(RunEntity(jobId = a, trigger = "Manual", state = "Interrupted", startedAt = 2))
+        db.runs().insert(RunEntity(jobId = b, trigger = "Manual", state = "Interrupted", startedAt = 3))
+        scheduler.resumeUnfinished { it == b }
+        assertNotNull(infos(WorkSyncScheduler.resumeName(a)).singleOrNull())
+        assertTrue(infos(WorkSyncScheduler.resumeName(b)).isEmpty())
+    }
+
+    @Test
+    fun rescheduling_registers_the_daily_maintenance() = runBlocking {
+        scheduler.rescheduleAll()
+        assertEquals(1, infos(WorkSyncScheduler.MAINTENANCE).size)
+    }
+}

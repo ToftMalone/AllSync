@@ -1,0 +1,143 @@
+package com.allsync.exec
+
+import android.Manifest
+import android.app.Application
+import androidx.work.Configuration
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.allsync.data.AppSettings
+import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.JobEntity
+import com.allsync.data.db.StorageEntity
+import com.allsync.data.model.RunTrigger
+import com.allsync.sync.RunControl
+import com.allsync.sync.RunState
+import com.allsync.sync.StopReason
+import com.allsync.sync.SyncEngine
+import com.allsync.sync.SyncListener
+import com.allsync.sync.SyncOutcome
+import com.allsync.sync.SyncPhase
+import com.allsync.sync.SyncPlan
+import com.allsync.sync.SyncProgress
+import com.allsync.sync.SyncRequest
+import java.util.Collections
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** La file d'un exécutant : l'une après l'autre, « Arrêter » ne touche que la synchro visée. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class SyncExecutionTest {
+    private lateinit var app: Application
+    private lateinit var db: AllSyncDatabase
+    private lateinit var scope: CoroutineScope
+    private val registry = RunRegistry()
+    private val started = Collections.synchronizedList(mutableListOf<Long>())
+    private val release = HashMap<Long, CompletableDeferred<Unit>>()
+    private val stopReasons = Collections.synchronizedMap(HashMap<Long, StopReason?>())
+
+    /** Moteur factice : chaque synchro attend qu'on la libère. */
+    private val engine = object : SyncEngine {
+        override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan = error("inutile")
+
+        override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
+            started += request.jobId
+            listener.onProgress(SyncProgress(request.jobId, request.jobId, 0, SyncPhase.Transferring, totalFiles = 2, doneFiles = 1))
+            try {
+                release.getValue(request.jobId).await()
+            } catch (e: CancellationException) {
+                stopReasons[request.jobId] = control.stopReason
+                throw e
+            }
+            return SyncOutcome(request.jobId, request.jobId, RunState.Success)
+        }
+    }
+
+    private lateinit var launcher: AndroidSyncLauncher
+    private var a = 0L
+    private var b = 0L
+    private var c = 0L
+
+    @Before
+    fun setUp() = runBlocking {
+        app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        db = AllSyncDatabase.inMemory(app)
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        fun job(n: String) = JobEntity(
+            name = n, sourceStorageId = phone, sourcePath = "/$n", destinationStorageId = phone,
+            destinationPath = "/copie-$n", mode = "Sauvegarde",
+        )
+        a = db.jobs().insert(job("a"))
+        b = db.jobs().insert(job("b"))
+        c = db.jobs().insert(job("c"))
+        listOf(a, b, c).forEach { release[it] = CompletableDeferred() }
+        val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()))
+        launcher = AndroidSyncLauncher(app, scope, db, registry) { scheduler }
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        db.close()
+    }
+
+    private suspend fun waitUntil(check: () -> Boolean) = withTimeout(5_000) {
+        while (!check()) delay(10)
+    }
+
+    @Test
+    fun runs_one_after_the_other_and_stop_only_hits_its_target() = runBlocking {
+        val runner = SyncRunner(engine, registry, SyncNotifier.None)
+        val exec = SyncExecution(app, db, runner, registry, launcher, notificationId = 42)
+        val done = scope.async {
+            exec.runAll(listOf(a, b, c).map { QueuedRun(it, RunTrigger.Manual) }, drainLauncherQueue = false)
+        }
+        waitUntil { started.size == 1 }
+        assertEquals(listOf(a), started.toList())
+        // « Arrêter » c avant qu'elle commence : elle sera sautée.
+        launcher.stop(c)
+        // « Arrêter » a pendant qu'elle tourne : arrêt utilisateur, b part ensuite.
+        launcher.stop(a)
+        waitUntil { started.size == 2 }
+        assertEquals(StopReason.User, stopReasons[a])
+        assertEquals(listOf(a, b), started.toList())
+        release.getValue(b).complete(Unit)
+        val outcomes = withTimeout(5_000) { done.await() }
+        assertEquals(listOf(b), outcomes.map { it.jobId })
+        assertEquals(listOf(a, b), started.toList())
+        assertEquals(emptyMap<Long, Any>(), registry.runs.value)
+    }
+
+    @Test
+    fun a_job_already_running_elsewhere_is_not_started_twice() = runBlocking {
+        val control = registry.tryStart(a)!!
+        val runner = SyncRunner(engine, registry, SyncNotifier.None)
+        val exec = SyncExecution(app, db, runner, registry, launcher, notificationId = 42)
+        val outcomes = exec.runAll(listOf(QueuedRun(a, RunTrigger.Manual)), drainLauncherQueue = false)
+        assertEquals(0, outcomes.size)
+        assertEquals(0, started.size)
+        registry.finish(a, null)
+        control.resume()
+    }
+}

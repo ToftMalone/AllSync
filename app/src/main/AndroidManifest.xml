@@ -51,5 +51,40 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Lot D (docs/spec/etape2.md §6) : exécutants des synchros. -->
+        <!-- « Synchroniser » sur Android 14+ : job de transfert lancé par l'utilisateur (UIDT). -->
+        <service
+            android:name=".exec.SyncTransferJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            tools:targetApi="34" />
+        <!-- Repli : service au premier plan dataSync (Android 12-13, job sans réseau, UIDT refusé). -->
+        <service
+            android:name=".exec.SyncForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Les synchros automatiques longues passent au premier plan par WorkManager : même type. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+        <!-- Pause / Reprendre / Arrêter depuis la notification de progression. -->
+        <receiver
+            android:name=".exec.NotificationActionReceiver"
+            android:exported="false" />
+        <!-- Reprogrammation après un redémarrage ou une mise à jour de l'app. -->
+        <receiver
+            android:name=".exec.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Résultat de l'installation d'une mise à jour (PackageInstaller). -->
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
     </application>
 </manifest>

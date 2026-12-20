@@ -10,13 +10,19 @@ import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.JsonConfigTransfer
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.discovery.DeviceDiscovery
-import com.allsync.exec.InProcessSyncLauncher
+import com.allsync.exec.AndroidSyncLauncher
+import com.allsync.exec.ExecBootstrap
+import com.allsync.exec.WorkSyncScheduler
+import com.allsync.discovery.LanDiscovery
+import com.allsync.notify.AndroidSyncNotifier
+import com.allsync.secrets.TinkSecretStore
+import com.allsync.update.GitHubAppUpdater
+import com.allsync.BuildConfig
 import com.allsync.exec.RunRegistry
 import com.allsync.exec.SyncLauncher
 import com.allsync.exec.SyncNotifier
 import com.allsync.exec.SyncRunner
 import com.allsync.exec.SyncScheduler
-import com.allsync.secrets.InMemorySecretStore
 import com.allsync.secrets.SecretStore
 import com.allsync.storage.DefaultStorageClientFactory
 import com.allsync.storage.StorageClientFactory
@@ -68,8 +74,8 @@ open class DefaultAppContainer(
     override val settings by lazy { SettingsRepository(context) }
     override val database by lazy { AllSyncDatabase.create(context) }
 
-    // Lot D : TinkSecretStore(context).
-    override val secrets: SecretStore by lazy { InMemorySecretStore() }
+    // Lot D : coffre Tink + Android Keystore (docs/spec/etape2.md §8).
+    override val secrets: SecretStore by lazy { TinkSecretStore.create(context) }
 
     override val systemStatus: SystemStatus by lazy { AndroidSystemStatus(context) }
 
@@ -84,22 +90,29 @@ open class DefaultAppContainer(
     override val engine: SyncEngine by lazy { DefaultSyncEngine(database, storageClients) }
     override val registry by lazy { RunRegistry() }
 
-    // Lot D : notifications de fin.
-    override val notifier: SyncNotifier by lazy { SyncNotifier.None }
+    // Lot D : notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs).
+    override val notifier: SyncNotifier by lazy { AndroidSyncNotifier(context, database, settings.settings) }
 
     override val runner by lazy { SyncRunner(engine, registry, notifier) }
 
-    // Lot D : AndroidSyncLauncher (job UIDT / service dataSync).
-    override val launcher: SyncLauncher by lazy { InProcessSyncLauncher(appScope, runner, registry) }
+    // Lot D : job UIDT (Android 14+) / service dataSync / WorkManager en dernier recours.
+    override val launcher: SyncLauncher by lazy {
+        AndroidSyncLauncher(context, appScope, database, registry) { workScheduler }
+    }
 
-    // Lot D : WorkSyncScheduler (WorkManager).
-    override val scheduler: SyncScheduler by lazy { SyncScheduler.None }
+    // Lot D : WorkManager (périodique, « nouveau fichier », reprises, maintenance) ; démarre l'arrière-plan.
+    private val workScheduler by lazy {
+        WorkSyncScheduler(context, database, settings.settings).also {
+            ExecBootstrap.start(context, appScope, settings.settings, it, registry)
+        }
+    }
+    override val scheduler: SyncScheduler get() = workScheduler
 
-    // Lot D : LanDiscovery (mDNS + sous-réseau + NetBIOS).
-    override val discovery: DeviceDiscovery by lazy { DeviceDiscovery.None }
+    // Lot D : mDNS + sous-réseau + NetBIOS.
+    override val discovery: DeviceDiscovery by lazy { LanDiscovery(context) }
 
-    // Lot D : GitHubAppUpdater.
-    override val updater: AppUpdater by lazy { AppUpdater.None }
+    // Lot D : releases GitHub de ToftMalone/AllSync.
+    override val updater: AppUpdater by lazy { GitHubAppUpdater(context, BuildConfig.VERSION_NAME) }
 
     override val configTransfer: ConfigTransfer by lazy { JsonConfigTransfer(database, settings) }
 
