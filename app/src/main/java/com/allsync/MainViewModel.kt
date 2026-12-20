@@ -18,12 +18,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.net.Uri
 
 /** Un export de configuration dépasse rarement quelques dizaines de Kio : au-delà de 4 Mio, ce n'en est pas un. */
@@ -154,19 +156,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Notifications ------------------------------------------------------------------------------------------
 
     /** Notification « synchro en cours » : Détail du job, puis Synchro en cours (ou le Détail seul si elle est finie). */
-    fun openRun(jobId: Long) {
-        if (repository.job(jobId) == null) return
+    fun openRun(jobId: Long) = whenJobLoaded(jobId) {
         nav.reset(NavState(tab = Tab.Jobs))
         nav.open(Screen.Job(jobId))
         if (repository.runs.value.containsKey(jobId)) nav.open(Screen.EnCours(jobId))
     }
 
     /** Notification de fin : Détail du job, puis Synchro terminée de l'exécution [runId]. */
-    fun openResult(jobId: Long, runId: Long) {
-        if (repository.job(jobId) == null) return
+    fun openResult(jobId: Long, runId: Long) = whenJobLoaded(jobId) {
         nav.reset(NavState(tab = Tab.Jobs))
         nav.open(Screen.Job(jobId))
         if (runId > 0) nav.open(Screen.Termine(runId))
+    }
+
+    private companion object {
+        const val JOB_LOAD_TIMEOUT_MS = 5_000L
+    }
+
+    /**
+     * Après un démarrage à froid (notification touchée, processus tué), la liste des jobs n'est pas encore lue : on
+     * l'attend (quelques secondes au plus) plutôt que d'ouvrir le tableau de bord. Rien si le job n'existe plus.
+     */
+    private fun whenJobLoaded(jobId: Long, open: () -> Unit) {
+        if (repository.job(jobId) != null) return open()
+        viewModelScope.launch {
+            val found = withTimeoutOrNull(JOB_LOAD_TIMEOUT_MS) { repository.jobs.first { list -> list.any { it.id == jobId } } }
+            if (found != null) open()
+        }
     }
 
     // ---- Brouillon de job ----------------------------------------------------------------------------------------

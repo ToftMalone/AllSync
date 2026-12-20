@@ -1,9 +1,11 @@
 package com.allsync
 
 import android.os.Looper
+import com.allsync.data.db.JobEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.SyncMode
+import com.allsync.nav.Screen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -41,6 +43,27 @@ class MainViewModelTest {
         }
         repeat(20) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
         assertEquals(1, db.jobs().all().size)
+        db.close()
+    }
+
+    @Test
+    fun a_notification_tapped_after_a_cold_start_opens_its_job() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val jobId = db.jobs().insert(
+            JobEntity(name = "Photos", sourceStorageId = phone, sourcePath = "/DCIM", destinationStorageId = phone, destinationPath = "/Copie", mode = "Sauvegarde"),
+        )
+        val vm = MainViewModel(app)
+        vm.openResult(jobId, runId = 7) // la liste des jobs n'est pas encore lue
+        withTimeout(5_000) {
+            while (vm.nav.current != Screen.Termine(7)) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+        assertEquals(listOf(Screen.Job(jobId), Screen.Termine(7)), vm.nav.state.value.stack)
         db.close()
     }
 }
