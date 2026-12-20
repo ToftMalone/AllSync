@@ -36,8 +36,13 @@ import kotlin.coroutines.cancellation.CancellationException
  * - Clé d'hôte épinglée ([Storage.pinnedFingerprint], `SHA256:base64`) ; au premier contact, [testConnection] lance
  *   [StorageError.FingerprintUnknown] avec l'empreinte vue. Jamais de `StrictHostKeyChecking=no`.
  * - Mot de passe (+ keyboard-interactive) ou clé privée avec phrase secrète facultative.
- * - Un canal SFTP principal (protégé par un verrou) pour les opérations courtes et l'envoi ; chaque [openRead] ouvre son
- *   propre canal, fermé avec le flux, pour que le moteur puisse lire et interroger le même stockage en même temps.
+ * - Un canal SFTP principal (protégé par un verrou) pour les opérations courtes et l'envoi ; chaque [openRead] lit sur
+ *   son propre canal, pour que le moteur puisse lire et interroger le même stockage en même temps. Les canaux de
+ *   lecture refermés proprement sont gardés (au plus [MAX_IDLE_READERS]) et resservent au fichier suivant : ouvrir un
+ *   canal coûte trois allers-retours.
+ * - Débit : [BULK_REQUESTS] requêtes de 32 Kio en vol par canal (16 par défaut dans jsch, soit 512 Kio par aller-retour).
+ * - Moins d'allers-retours par fichier : dossiers connus mémorisés par [mkdirs], et les vérifications préalables de
+ *   [upload] et [rename] ne sont faites qu'en cas d'échec, pour nommer la bonne erreur.
  *
  * Signature du constructeur figée : c'est celle qu'appelle [com.allsync.storage.DefaultStorageClientFactory].
  */
@@ -68,6 +73,19 @@ class SftpStorageClient(
     @Volatile private var channel: ChannelSftp? = null
     @Volatile private var base: String = "/"
     @Volatile private var closed = false
+
+    /** Canaux de lecture libres, avec la session qui les porte ; protégé par lui-même. */
+    private val idleReaders = ArrayDeque<Pair<Session, ChannelSftp>>()
+
+    /**
+     * Dossiers dont l'existence a été vue par [mkdirs] (créés ou trouvés) : un nouvel appel pour l'un d'eux ne coûte
+     * rien. Oubliés quand le client les supprime ou les renomme ; si un autre les a supprimés entre-temps, [upload]
+     * s'en aperçoit à l'échec et recrée le dossier, comme l'aurait fait [mkdirs].
+     */
+    private val knownDirs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Date d'accès du dernier [stat] (chemin serveur, secondes), pour que [setModified] n'ait pas à relire. */
+    @Volatile private var lastAtime: Pair<String, Int>? = null
 
     // ---------------------------------------------------------------- connexion
 
@@ -149,6 +167,7 @@ class SftpStorageClient(
     }
 
     private fun disconnectQuietly() {
+        drainIdleReaders()
         runCatching { channel?.disconnect() }
         runCatching { session?.disconnect() }
         channel = null
@@ -221,7 +240,10 @@ class SftpStorageClient(
 
     override suspend fun stat(path: String): RemoteEntry? = op(path) { c ->
         try {
-            entryOf(StoragePaths.normalize(path), c.stat(remote(path)))
+            val r = remote(path)
+            val a = c.stat(r)
+            lastAtime = if (a.flags and SftpATTRS.SSH_FILEXFER_ATTR_ACMODTIME != 0) r to a.aTime else null
+            entryOf(StoragePaths.normalize(path), a)
         } catch (e: SftpException) {
             if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw e
         }
@@ -254,34 +276,112 @@ class SftpStorageClient(
     override suspend fun openRead(path: String, offset: Long): InputStream = withContext(Dispatchers.IO) {
         require(offset >= 0)
         val p = StoragePaths.normalize(path)
-        val readChannel = lock.withLock {
-            val wasConnected = connected()
+        lastAtime = null
+        val first = takeReader(p)
+        try {
+            open(first, p, offset)
+        } catch (e: Exception) {
+            val dead = first.channel.isClosed || !first.channel.isConnected
+            // Un canal gardé a pu être fermé par le serveur entre deux fichiers : un neuf, une seule fois.
+            if (!first.reused || !dead || e is StorageException) {
+                val err = asReadError(e, first.channel, p)
+                runCatching { first.channel.disconnect() }
+                throw err
+            }
+            runCatching { first.channel.disconnect() }
+            val fresh = takeReader(p, allowIdle = false)
             try {
-                ensureConnected()
-                openChannel()
-            } catch (e: Exception) {
-                if (wasConnected && !connected()) {
-                    try {
-                        ensureConnected()
-                        openChannel()
-                    } catch (e2: Exception) {
-                        throw if (e2 is StorageException) e2 else StorageException(translate(e2, p), e2)
-                    }
-                } else {
-                    throw if (e is StorageException) e else StorageException(translate(e, p), e)
-                }
+                open(fresh, p, offset)
+            } catch (e2: Exception) {
+                val err = asReadError(e2, fresh.channel, p)
+                runCatching { fresh.channel.disconnect() }
+                throw err
             }
         }
-        try {
-            val a = readChannel.stat(remote(p))
-            if (a.isDir) throw StorageException(StorageError.IsADirectory(p))
-            val raw = readChannel.get(remote(p), null, offset)
-            ChannelInputStream(raw, readChannel, p)
+    }
+
+    /**
+     * jsch relit lui-même les attributs avant d'ouvrir : pas de stat en plus ici. Ouvrir un dossier réussit sur bien des
+     * serveurs, c'est la première lecture qui échoue : elle est donc faite tout de suite (c'est la première requête de
+     * données, elle ne coûte rien de plus) pour que [StorageError.IsADirectory] sorte de [openRead], comme avant.
+     */
+    private fun open(reader: Reader, p: String, offset: Long): InputStream {
+        val raw = reader.channel.get(remote(p), null, offset)
+        val head = ByteArray(HEAD_BYTES)
+        val n = try {
+            raw.read(head, 0, head.size)
         } catch (e: Exception) {
-            runCatching { readChannel.disconnect() }
-            if (e is StorageException) throw e
-            throw StorageException(translate(e, p), e)
+            runCatching { raw.close() }
+            throw e
         }
+        return ChannelInputStream(raw, reader.channel, reader.session, p, head, n.coerceAtLeast(0), eof = n < 0)
+    }
+
+    private fun asReadError(e: Exception, ch: ChannelSftp, p: String): StorageException =
+        e as? StorageException ?: StorageException(readFailure(ch, e, p), e)
+
+    private class Reader(val channel: ChannelSftp, val session: Session, val reused: Boolean)
+
+    /** Un canal de lecture : un libre de la session en cours si possible, sinon un neuf. */
+    private suspend fun takeReader(p: String, allowIdle: Boolean = true): Reader = lock.withLock {
+        val wasConnected = connected()
+        try {
+            ensureConnected()
+            if (allowIdle) idleReader()?.let { return@withLock it }
+            Reader(openChannel(), session!!, reused = false)
+        } catch (e: Exception) {
+            if (wasConnected && !connected()) {
+                try {
+                    ensureConnected()
+                    Reader(openChannel(), session!!, reused = false)
+                } catch (e2: Exception) {
+                    throw if (e2 is StorageException) e2 else StorageException(translate(e2, p), e2)
+                }
+            } else {
+                throw if (e is StorageException) e else StorageException(translate(e, p), e)
+            }
+        }
+    }
+
+    private fun idleReader(): Reader? {
+        val s = session ?: return null
+        synchronized(idleReaders) {
+            while (idleReaders.isNotEmpty()) {
+                val (owner, ch) = idleReaders.removeFirst()
+                if (owner === s && s.isConnected && ch.isConnected && !ch.isClosed) return Reader(ch, owner, reused = true)
+                runCatching { ch.disconnect() }
+            }
+        }
+        return null
+    }
+
+    /** Rend un canal de lecture refermé proprement ; sinon (client fermé, session changée, trop de canaux) le ferme. */
+    private fun giveBack(ch: ChannelSftp, owner: Session) {
+        synchronized(idleReaders) {
+            if (!closed && owner === session && owner.isConnected && ch.isConnected && !ch.isClosed &&
+                idleReaders.size < MAX_IDLE_READERS
+            ) {
+                idleReaders.addLast(owner to ch)
+                return
+            }
+        }
+        runCatching { ch.disconnect() }
+    }
+
+    private fun drainIdleReaders() {
+        val all = synchronized(idleReaders) { idleReaders.toList().also { idleReaders.clear() } }
+        all.forEach { (_, ch) -> runCatching { ch.disconnect() } }
+    }
+
+    /**
+     * Erreur d'ouverture d'une lecture. Un dossier n'est reconnu qu'ici, après coup (le stat préalable coûtait un
+     * aller-retour par fichier) : le canal est dans un état sûr, l'échec de jsch étant synchrone.
+     */
+    private fun readFailure(ch: ChannelSftp, e: Exception, p: String): StorageError {
+        val err = if (e is IOException) readError(e, ch) else translate(e, p)
+        if (err is StorageError.NotFound || err.connectionLevel || !(e is SftpException || isStatusError(e))) return err
+        val isDir = runCatching { statOrNull(ch, remote(p))?.isDir == true }.getOrDefault(false)
+        return if (isDir) StorageError.IsADirectory(p) else err
     }
 
     private fun openChannel(): ChannelSftp {
@@ -301,27 +401,57 @@ class SftpStorageClient(
     ) = op(path, idempotent = false) { c ->
         val p = StoragePaths.normalize(path)
         val r = remote(p)
-        val existing = lstatOrNull(c, r)
-        if (existing != null && existing.isDir) throw StorageException(StorageError.IsADirectory(p))
-        // Le dossier parent peut être un lien (dossier de base /homes → /volume1/homes sur un NAS) : on le suit.
-        val parent = statOrNull(c, remote(StoragePaths.parent(p)))
-            ?: throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
-        if (!parent.isDir) throw StorageException(StorageError.NotADirectory(StoragePaths.parent(p)))
+        val parentPath = StoragePaths.parent(p)
+        lastAtime = null
         val monitor = Progress(onProgress)
         val input = SourceGuard(source)
-        try {
-            c.put(input, r, monitor, if (append) ChannelSftp.APPEND else ChannelSftp.OVERWRITE)
-        } catch (e: Exception) {
-            // Une erreur de la source (lecture de l'autre côté) sort telle quelle ; le canal, laissé au milieu d'une
-            // écriture par jsch, est refermé et sera rouvert à la prochaine opération.
-            input.failure?.let { f ->
-                disconnectQuietly()
-                throw f
+        var retried = false
+        while (true) {
+            try {
+                c.put(input, r, monitor, if (append) ChannelSftp.APPEND else ChannelSftp.OVERWRITE)
+                break
+            } catch (e: Exception) {
+                // Une erreur de la source (lecture de l'autre côté) sort telle quelle ; le canal, laissé au milieu d'une
+                // écriture par jsch, est refermé et sera rouvert à la prochaine opération.
+                input.failure?.let { f ->
+                    disconnectQuietly()
+                    throw f
+                }
+                if (e !is SftpException) throw e
+                // Rien n'a encore été lu de la source : l'échec vient de l'ouverture, on cherche pourquoi.
+                if (input.consumed == 0L) {
+                    val why = uploadFailure(c, p, parentPath)
+                    if (why is StorageError.NotFound && why.path == parentPath && !retried && knownDirs.remove(parentPath)) {
+                        // Dossier vu plus tôt puis supprimé par un autre : recréé, comme mkdirs l'aurait fait.
+                        retried = true
+                        forgetDirs(parentPath)
+                        makeDirs(c, parentPath)
+                        continue
+                    }
+                    if (why != null) throw StorageException(why, e)
+                }
+                throw StorageException(SftpErrors.ofSftp(e, p), e)
             }
-            if (e is SftpException) throw StorageException(SftpErrors.ofSftp(e, p), e)
-            throw e
         }
         monitor.flush()
+    }
+
+    /**
+     * Pourquoi un envoi n'a pas pu ouvrir [p] : les mêmes erreurs que les vérifications faites autrefois avant chaque
+     * envoi (cible qui est un dossier, parent absent ou qui n'est pas un dossier), ou null si rien de tel.
+     */
+    private fun uploadFailure(c: ChannelSftp, p: String, parentPath: String): StorageError? = try {
+        val existing = lstatOrNull(c, remote(p))
+        // Le dossier parent peut être un lien (dossier de base /homes → /volume1/homes sur un NAS) : on le suit.
+        val parent = statOrNull(c, remote(parentPath))
+        when {
+            existing != null && existing.isDir -> StorageError.IsADirectory(p)
+            parent == null -> StorageError.NotFound(parentPath)
+            !parent.isDir -> StorageError.NotADirectory(parentPath)
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
     }
 
     override suspend fun mkdirs(path: String) = op(path) { c ->
@@ -330,30 +460,74 @@ class SftpStorageClient(
             if (!c.stat(remote(StoragePaths.ROOT)).isDir) throw StorageException(StorageError.NotADirectory(p))
             return@op
         }
+        if (p in knownDirs) return@op
+        makeDirs(c, p)
+    }
+
+    /**
+     * Crée [p] et ses parents manquants en partant du plus profond : un dossier qui existe déjà coûte une requête, au
+     * lieu d'une par niveau depuis la racine. Si un serveur répond autre chose que « absent » sous un fichier, on
+     * reprend la descente depuis la racine, qui nomme exactement le niveau fautif.
+     */
+    private fun makeDirs(c: ChannelSftp, p: String) {
+        val missing = ArrayDeque<String>()
+        var current = p
+        while (current != StoragePaths.ROOT && current !in knownDirs) {
+            val a = try {
+                statOrNull(c, remote(current))
+            } catch (e: SftpException) {
+                return makeDirsFromRoot(c, p)
+            }
+            if (a == null) {
+                missing.addFirst(current)
+                current = StoragePaths.parent(current)
+                continue
+            }
+            if (!a.isDir) throw StorageException(StorageError.NotADirectory(current))
+            knownDirs += current
+            break
+        }
+        for (dir in missing) mkdirOne(c, dir)
+    }
+
+    private fun makeDirsFromRoot(c: ChannelSftp, p: String) {
         var current = StoragePaths.ROOT
         for (segment in p.removePrefix("/").split('/')) {
             current = StoragePaths.join(current, segment)
-            val r = remote(current)
-            val a = statOrNull(c, r)
+            val a = statOrNull(c, remote(current))
             when {
-                a == null -> try {
-                    c.mkdir(unescapedRemote(current))
-                } catch (e: SftpException) {
-                    // Créé entre-temps par quelqu'un d'autre : bien.
-                    val again = statOrNull(c, r)
-                    if (again == null || !again.isDir) {
-                        throw StorageException(SftpErrors.ofSftp(e, current, targetExists = again != null), e)
-                    }
-                }
+                a == null -> mkdirOne(c, current)
                 !a.isDir -> throw StorageException(StorageError.NotADirectory(current))
+                else -> knownDirs += current
             }
         }
+    }
+
+    private fun mkdirOne(c: ChannelSftp, dir: String) {
+        try {
+            c.mkdir(unescapedRemote(dir))
+        } catch (e: SftpException) {
+            // Créé entre-temps par quelqu'un d'autre : bien.
+            val again = statOrNull(c, remote(dir))
+            if (again == null || !again.isDir) {
+                throw StorageException(SftpErrors.ofSftp(e, dir, targetExists = again != null), e)
+            }
+        }
+        knownDirs += dir
+    }
+
+    /** Oublie [p] et tout ce qu'il contient parmi les dossiers connus. */
+    private fun forgetDirs(p: String) {
+        val prefix = if (p == StoragePaths.ROOT) "/" else "$p/"
+        knownDirs.removeIf { it == p || it.startsWith(prefix) }
     }
 
     override suspend fun delete(path: String) = op(path) { c ->
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied(p))
         val r = remote(p)
+        lastAtime = null
+        forgetDirs(p)
         val a = lstatOrNull(c, r) ?: return@op
         try {
             if (a.isDir) c.rmdir(r) else c.rm(r) // un lien symbolique est supprimé lui-même, jamais sa cible
@@ -371,29 +545,50 @@ class SftpStorageClient(
         val f = StoragePaths.normalize(from)
         val t = StoragePaths.normalize(to)
         if (f == t) return@op
-        lstatOrNull(c, remote(f)) ?: throw StorageException(StorageError.NotFound(f))
+        lastAtime = null
+        forgetDirs(f)
         // jsch utilise posix-rename quand le serveur l'offre, qui écrase sans prévenir : on vérifie avant.
         if (lstatOrNull(c, remote(t)) != null) {
+            // Source absente : l'erreur la plus juste, comme avant.
+            lstatOrNull(c, remote(f)) ?: throw StorageException(StorageError.NotFound(f))
             throw StorageException(
                 if (replace) StorageError.Unsupported("SFTP : remplacement atomique") else StorageError.AlreadyExists(t),
             )
         }
-        val parent = statOrNull(c, remote(StoragePaths.parent(t)))
-            ?: throw StorageException(StorageError.NotFound(StoragePaths.parent(t)))
-        if (!parent.isDir) throw StorageException(StorageError.NotADirectory(StoragePaths.parent(t)))
         try {
             c.rename(remote(f), remote(t))
         } catch (e: SftpException) {
-            val exists = lstatOrNull(c, remote(t)) != null
+            // Source et parent de la cible ne sont vérifiés qu'en cas d'échec, pour nommer la bonne erreur.
+            val why = runCatching {
+                val parentPath = StoragePaths.parent(t)
+                if (lstatOrNull(c, remote(f)) == null) return@runCatching StorageError.NotFound(f)
+                val parent = statOrNull(c, remote(parentPath))
+                when {
+                    parent == null -> StorageError.NotFound(parentPath)
+                    !parent.isDir -> StorageError.NotADirectory(parentPath)
+                    else -> null
+                }
+            }.getOrNull()
+            if (why != null) throw StorageException(why, e)
+            val exists = runCatching { lstatOrNull(c, remote(t)) != null }.getOrDefault(false)
             throw StorageException(SftpErrors.ofSftp(e, if (exists) t else f, targetExists = exists), e)
         }
     }
 
     override suspend fun setModified(path: String, modifiedAt: Long): Boolean = op(path) { c ->
         val p = StoragePaths.normalize(path)
+        val r = remote(p)
         try {
             // Secondes non signées sur 32 bits : valable jusqu'en 2106.
-            c.setMtime(remote(p), (modifiedAt / 1000L).toInt())
+            val mtime = (modifiedAt / 1000L).toInt()
+            val known = lastAtime?.takeIf { it.first == r }
+            if (known != null) {
+                // Comme setMtime de jsch (date d'accès gardée, seules les dates envoyées), sans relire le fichier : le
+                // moteur vient d'en faire le stat.
+                c.setStat(r, SftpATTRS().apply { setACMODTIME(known.second, mtime) })
+            } else {
+                c.setMtime(r, mtime)
+            }
             true
         } catch (e: SftpException) {
             when (e.id) {
@@ -407,7 +602,7 @@ class SftpStorageClient(
     override suspend fun space(path: String): SpaceInfo? = op(path) { c -> statvfs(c, remote(path)) }
 
     override fun close() {
-        closed = true
+        synchronized(idleReaders) { closed = true }
         disconnectQuietly()
     }
 
@@ -472,8 +667,12 @@ class SftpStorageClient(
     private class SourceGuard(input: InputStream) : FilterInputStream(input) {
         var failure: Exception? = null
             private set
-        override fun read(): Int = guard { super.read() }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = guard { super.read(b, off, len) }
+        /** Octets déjà lus (0 : jsch n'a pas encore commencé à écrire). */
+        var consumed = 0L
+            private set
+        override fun read(): Int = guard { super.read().also { if (it >= 0) consumed++ } }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            guard { super.read(b, off, len).also { if (it > 0) consumed += it } }
         override fun close() {}
         private inline fun <T> guard(block: () -> T): T = try {
             block()
@@ -483,33 +682,87 @@ class SftpStorageClient(
         }
     }
 
-    /** Flux de lecture sur son propre canal : le fermer ferme le canal ; erreurs traduites. */
+    /** Erreur d'un flux de lecture. */
+    private fun readError(e: IOException, ch: ChannelSftp): StorageError =
+        SftpErrors.networkError(e) ?: if (ch.isClosed || session?.isConnected != true) {
+            StorageError.Unreachable(e.message)
+        } else {
+            StorageError.Io(e.message)
+        }
+
+    /** Réponse d'erreur du serveur, lue en entier par jsch (qui a refermé le fichier) : le canal peut encore servir. */
+    private fun isStatusError(e: Exception) =
+        e is IOException && (e.cause is SftpException || e.message?.startsWith("SFTP status error") == true)
+
+    /**
+     * Flux de lecture sur son propre canal ; erreurs traduites. Commence par les [headLen] octets déjà lus par
+     * [open]. Le fermer ferme le fichier sur le serveur (jsch lit d'abord les réponses encore attendues) ; le canal est
+     * alors rendu pour le fichier suivant, ou fermé s'il a connu la moindre erreur.
+     */
     private inner class ChannelInputStream(
         input: InputStream,
         private val ch: ChannelSftp,
+        private val owner: Session,
         private val path: String,
+        private val head: ByteArray,
+        private val headLen: Int,
+        private var eof: Boolean,
     ) : FilterInputStream(input) {
         private var done = false
-        override fun read(): Int = guard { super.read() }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = guard { super.read(b, off, len) }
-        override fun skip(n: Long): Long = guard { super.skip(n) }
+        private var healthy = true
+        private var headPos = 0
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            while (true) {
+                val n = read(one, 0, 1)
+                if (n < 0) return -1
+                if (n == 1) return one[0].toInt() and 0xFF
+            }
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (headPos < headLen) {
+                val n = minOf(len, headLen - headPos)
+                System.arraycopy(head, headPos, b, off, n)
+                headPos += n
+                return n
+            }
+            if (eof) return -1
+            return guard { super.read(b, off, len) }
+        }
+
+        override fun skip(n: Long): Long {
+            if (n <= 0) return 0
+            if (headPos < headLen) {
+                val k = minOf(n, (headLen - headPos).toLong()).toInt()
+                headPos += k
+                return k.toLong()
+            }
+            if (eof) return 0
+            return guard { super.skip(n) }
+        }
+
+        override fun available(): Int = if (headPos < headLen) headLen - headPos else if (eof) 0 else guard { super.available() }
+
+        override fun markSupported() = false
+
         override fun close() {
             if (done) return
             done = true
-            runCatching { super.close() }
-            runCatching { ch.disconnect() }
+            val clean = runCatching { super.close() }.isSuccess
+            if (clean && healthy) giveBack(ch, owner) else runCatching { ch.disconnect() }
         }
+
         private inline fun <T> guard(block: () -> T): T = try {
             block()
         } catch (e: StorageException) {
+            healthy = false
             throw e
         } catch (e: IOException) {
-            val err = SftpErrors.networkError(e) ?: if (ch.isClosed || session?.isConnected != true) {
-                StorageError.Unreachable(e.message)
-            } else {
-                StorageError.Io(e.message)
-            }
-            throw StorageException(err, e)
+            healthy = false
+            throw StorageException(readError(e, ch), e)
         }
     }
 
@@ -549,5 +802,11 @@ class SftpStorageClient(
          * jsch : au-delà, plus rien ne bouge (mesuré : 128 n'apporte rien de plus que 64).
          */
         const val BULK_REQUESTS = 64
+
+        /** Canaux de lecture gardés ouverts entre deux fichiers (2 Mio de tampon chacun). */
+        const val MAX_IDLE_READERS = 2
+
+        /** Taille de la première lecture faite à l'ouverture (une réponse de jsch fait au plus 32 Kio). */
+        const val HEAD_BYTES = 32 * 1024
     }
 }
