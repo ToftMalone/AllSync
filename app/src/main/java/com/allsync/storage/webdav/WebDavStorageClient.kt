@@ -113,6 +113,12 @@ class WebDavStorageClient(
     @Volatile
     private var mtimeUnsupported = false
 
+    /**
+     * Fichiers envoyés par ce client et pas encore déplacés ni supprimés : [rename] sait que ce sont des fichiers (pour
+     * l'URL sans `/` final) sans les relire. Un fichier remplacé entre-temps par un dossier fait échouer le MOVE.
+     */
+    private val uploadedFiles: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     // ---------------------------------------------------------------------------------------------------------------
 
     override suspend fun testConnection(): ConnectionInfo = op("testConnection", "/") {
@@ -201,7 +207,10 @@ class WebDavStorageClient(
                     http.connectionPool.evictAll()
                 }
                 when (it.code) {
-                    200, 201, 204 -> onProgress(body.written)
+                    200, 201, 204 -> {
+                        uploadedFiles += p
+                        onProgress(body.written)
+                    }
                     409 -> throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
                     405 -> throw StorageException(StorageError.IsADirectory(p))
                     else -> throw httpError(it.code, p, "PUT")
@@ -212,14 +221,28 @@ class WebDavStorageClient(
     override suspend fun mkdirs(path: String) = op("mkdirs", path) {
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) return@op
-        val existing = try {
-            statBlocking(p)
-        } catch (_: StorageException) {
-            null // certains serveurs répondent 400 sous un fichier : on regarde dossier par dossier
+        // Du plus profond vers la racine : un dossier qui existe coûte une requête, et un nouveau dossier ne relit que
+        // les niveaux manquants plus le premier qui existe (au lieu de chaque niveau depuis la racine).
+        val missing = ArrayDeque<String>()
+        var current = p
+        while (current != StoragePaths.ROOT) {
+            val e = try {
+                statBlocking(current)
+            } catch (_: StorageException) {
+                // Certains serveurs répondent 400 sous un fichier : on regarde dossier par dossier depuis la racine.
+                return@op mkdirsFromRoot(p)
+            }
+            if (e != null) {
+                if (!e.isDirectory) throw StorageException(StorageError.NotADirectory(current))
+                break
+            }
+            missing.addFirst(current)
+            current = StoragePaths.parent(current)
         }
-        if (existing != null) {
-            if (existing.isDirectory) return@op else throw StorageException(StorageError.NotADirectory(p))
-        }
+        for (dir in missing) mkcol(dir)
+    }
+
+    private suspend fun mkdirsFromRoot(p: String) {
         var current = StoragePaths.ROOT
         var creating = false
         for (seg in segments(p)) {
@@ -232,25 +255,30 @@ class WebDavStorageClient(
                 }
                 creating = true
             }
-            val r = execute(Request.Builder().url(url(current, dir = true)).method("MKCOL", null).build())
-            r.close()
-            when (r.code) {
-                200, 201, 204 -> {}
-                405, 403, 409, 301, 302 -> {
-                    val e = statBlocking(current) // créé entre-temps par un autre ?
-                    when {
-                        e == null -> throw httpError(r.code, current, "MKCOL")
-                        !e.isDirectory -> throw StorageException(StorageError.NotADirectory(current))
-                    }
+            mkcol(current)
+        }
+    }
+
+    private suspend fun mkcol(dir: String) {
+        val r = execute(Request.Builder().url(url(dir, dir = true)).method("MKCOL", null).build())
+        r.close()
+        when (r.code) {
+            200, 201, 204 -> {}
+            405, 403, 409, 301, 302 -> {
+                val e = statBlocking(dir) // créé entre-temps par un autre ?
+                when {
+                    e == null -> throw httpError(r.code, dir, "MKCOL")
+                    !e.isDirectory -> throw StorageException(StorageError.NotADirectory(dir))
                 }
-                else -> throw httpError(r.code, current, "MKCOL")
             }
+            else -> throw httpError(r.code, dir, "MKCOL")
         }
     }
 
     override suspend fun delete(path: String) = op("delete", path) {
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied(p))
+        forgetUploaded(p)
         val e = statBlocking(p) ?: return@op
         if (e.isDirectory) {
             // DELETE sur une collection est récursif en WebDAV : on vérifie d'abord qu'elle est vide.
@@ -270,14 +298,17 @@ class WebDavStorageClient(
         val f = StoragePaths.normalize(from)
         val t = StoragePaths.normalize(to)
         if (f == t) return@op
-        val src = statBlocking(f) ?: throw StorageException(StorageError.NotFound(f))
+        // Un fichier que ce client vient d'envoyer n'a pas à être relu : un MOVE sur un chemin absent répond 404.
+        val srcIsDir = if (f in uploadedFiles) false else (statBlocking(f) ?: throw StorageException(StorageError.NotFound(f))).isDirectory
         if (replace) {
             val dst = statBlocking(t)
             // Overwrite: T sur un dossier le supprimerait avec tout son contenu : jamais.
-            if (dst != null && (dst.isDirectory || src.isDirectory)) throw StorageException(StorageError.AlreadyExists(t))
+            if (dst != null && (dst.isDirectory || srcIsDir)) throw StorageException(StorageError.AlreadyExists(t))
         }
-        val req = Request.Builder().url(url(f, dir = src.isDirectory)).method("MOVE", null)
-            .header("Destination", url(t, dir = src.isDirectory).toString())
+        forgetUploaded(f)
+        forgetUploaded(t)
+        val req = Request.Builder().url(url(f, dir = srcIsDir)).method("MOVE", null)
+            .header("Destination", url(t, dir = srcIsDir).toString())
             .header("Overwrite", if (replace) "T" else "F")
             .build()
         val r = execute(req)
@@ -372,6 +403,12 @@ class WebDavStorageClient(
                 else -> throw httpError(r.code, p, "PROPFIND")
             }
         }
+    }
+
+    /** [p] et ce qu'il contenait ne sont plus des fichiers envoyés connus. */
+    private fun forgetUploaded(p: String) {
+        uploadedFiles.remove(p)
+        if (p == StoragePaths.ROOT) uploadedFiles.clear() else uploadedFiles.removeIf { it.startsWith("$p/") }
     }
 
     private suspend fun listBlocking(path: String): List<RemoteEntry> {
@@ -528,7 +565,6 @@ class WebDavStorageClient(
 
         /** `lastmodified` (Nextcloud / ownCloud : secondes epoch), puis `getlastmodified` (wsgidav, date HTTP). */
         private val MTIME_PROPS = listOf("lastmodified", "getlastmodified")
-
 
         /** Client de base partagé (connexions, fils) ; chaque stockage en dérive sa config TLS et son auth. */
         private val shared: OkHttpClient by lazy {
