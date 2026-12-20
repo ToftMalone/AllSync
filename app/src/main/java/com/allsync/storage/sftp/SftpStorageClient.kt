@@ -85,6 +85,7 @@ class SftpStorageClient(
         val s = openSession()
         try {
             val c = s.openChannel("sftp") as ChannelSftp
+            c.setBulkRequests(BULK_REQUESTS) // avant connect : la file de réception est dimensionnée à ce moment
             c.connect(CONNECT_TIMEOUT_MS)
             base = resolveBase(c)
             session = s
@@ -286,6 +287,7 @@ class SftpStorageClient(
     private fun openChannel(): ChannelSftp {
         val s = session ?: throw StorageException(StorageError.Unreachable("session absente"))
         val c = s.openChannel("sftp") as ChannelSftp
+        c.setBulkRequests(BULK_REQUESTS)
         c.connect(CONNECT_TIMEOUT_MS)
         return c
     }
@@ -541,5 +543,11 @@ class SftpStorageClient(
         const val CONNECT_TIMEOUT_MS = 30_000
         const val KEEPALIVE_MS = 30_000
         const val PROGRESS_STEP = 256L * 1024
+
+        /**
+         * Requêtes en vol par canal (lecture et écriture de 32 Kio chacune). 64 × 32 Kio = 2 Mio, la fenêtre locale de
+         * jsch : au-delà, plus rien ne bouge (mesuré : 128 n'apporte rien de plus que 64).
+         */
+        const val BULK_REQUESTS = 64
     }
 }
