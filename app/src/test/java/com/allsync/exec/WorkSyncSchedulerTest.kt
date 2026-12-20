@@ -1,8 +1,8 @@
 package com.allsync.exec
 
 import android.app.Application
+import android.net.NetworkCapabilities
 import androidx.work.Configuration
-import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -79,9 +80,27 @@ class WorkSyncSchedulerTest {
         scheduler.schedule(db.jobs().get(id)!!.toModel())
         val info = infos(WorkSyncScheduler.periodicName(id)).single()
         assertEquals(WorkInfo.State.ENQUEUED, info.state)
-        assertEquals(NetworkType.UNMETERED, info.constraints.requiredNetworkType)
+        // Le Wi-Fi exigé passe par la demande de réseau (le type reste NOT_REQUIRED à partir d'Android 9).
+        assertTrue(info.constraints.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
         assertTrue(info.constraints.requiresBatteryNotLow())
         assertEquals(nextRunAt(now, null, 60), db.jobs().get(id)!!.nextRunAt)
+    }
+
+    @Test
+    fun automatic_syncs_do_not_require_internet_access() = runBlocking {
+        val id = insertJob(onNewFile = true)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        db.runs().insert(RunEntity(jobId = id, trigger = "Manual", state = "Interrupted", startedAt = 1))
+        scheduler.resumeUnfinished { false }
+        for (name in listOf(WorkSyncScheduler.periodicName(id), WorkSyncScheduler.newFileName(id), WorkSyncScheduler.resumeName(id))) {
+            val request = infos(name).single().constraints.requiredNetworkRequest
+            assertNotNull(name, request)
+            assertFalse(name, request!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+            assertFalse(name, request.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            assertFalse(name, request.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+        }
+        val periodic = infos(WorkSyncScheduler.periodicName(id)).single().constraints.requiredNetworkRequest!!
+        assertTrue(periodic.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) // « Seulement en Wi-Fi »
     }
 
     @Test

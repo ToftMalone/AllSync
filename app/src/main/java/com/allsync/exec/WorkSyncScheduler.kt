@@ -1,6 +1,8 @@
 package com.allsync.exec
 
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.provider.MediaStore
 import android.util.Log
 import androidx.work.BackoffPolicy
@@ -34,11 +36,18 @@ data class SyncConstraints(
     val requiresCharging: Boolean,
     val requiresBatteryNotLow: Boolean,
 ) {
-    fun toWork(): Constraints = Constraints.Builder()
-        .setRequiredNetworkType(network)
+    fun toWork(): Constraints = builder().build()
+
+    /** Les contraintes, à compléter (déclencheur de contenu). */
+    fun builder(): Constraints.Builder = Constraints.Builder()
+        .apply {
+            // setRequiredNetworkType exigerait INTERNET et VALIDATED : un NAS d'un Wi-Fi sans Internet ne serait jamais
+            // synchronisé en arrière-plan (§6.1). D'où une demande de réseau explicite.
+            if (network == NetworkType.NOT_REQUIRED) setRequiredNetworkType(network)
+            else setRequiredNetworkRequest(localNetworkRequest(unmetered = network == NetworkType.UNMETERED), network)
+        }
         .setRequiresCharging(requiresCharging)
         .setRequiresBatteryNotLow(requiresBatteryNotLow)
-        .build()
 
     companion object {
         /**
@@ -70,6 +79,18 @@ data class SyncConstraints(
         }
     }
 }
+
+/**
+ * Un réseau qui suffit pour joindre un stockage : sans exiger Internet ni sa validation (NAS d'un réseau local), VPN
+ * compris (NAS joint par Tailscale ou WireGuard, VPN toujours actif) ; non facturé à l'usage si [unmetered].
+ */
+fun localNetworkRequest(unmetered: Boolean): NetworkRequest = NetworkRequest.Builder()
+    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    .removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+    .apply { if (unmetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+    .build()
 
 /**
  * Prochaine synchro planifiée affichée (et surveillée par l'alerte « synchro manquée ») : dernière exécution +
@@ -137,11 +158,8 @@ class WorkSyncScheduler(
      * jamais remplacé : il réarme lui-même à la fin ([replaceIdle] faux = à la suite).
      */
     internal suspend fun armNewFile(jobId: Long, constraints: SyncConstraints, replaceIdle: Boolean) {
-        val builder = constraints.toWork().let { base ->
-            Constraints.Builder()
-                .setRequiredNetworkType(base.requiredNetworkType)
-                .setRequiresCharging(base.requiresCharging())
-                .setRequiresBatteryNotLow(base.requiresBatteryNotLow())
+        val builder = constraints.builder().let { base ->
+            base
                 .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
                 .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
                 .addContentUriTrigger(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true)
