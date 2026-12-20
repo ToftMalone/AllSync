@@ -260,8 +260,12 @@ class SftpStorageClient(
                 openChannel()
             } catch (e: Exception) {
                 if (wasConnected && !connected()) {
-                    ensureConnected()
-                    openChannel()
+                    try {
+                        ensureConnected()
+                        openChannel()
+                    } catch (e2: Exception) {
+                        throw if (e2 is StorageException) e2 else StorageException(translate(e2, p), e2)
+                    }
                 } else {
                     throw if (e is StorageException) e else StorageException(translate(e, p), e)
                 }
