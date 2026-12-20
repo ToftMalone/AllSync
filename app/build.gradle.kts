@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room3)
 }
 
 android {
@@ -51,10 +53,33 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    // BouncyCastle, jsch, smbj et commons-net apportent des fichiers en double dans META-INF.
+    packaging {
+        resources {
+            excludes += listOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/versions/**/module-info.class",
+                "module-info.class",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/*.SF",
+                "META-INF/*.DSA",
+                "META-INF/*.RSA",
+                "META-INF/INDEX.LIST",
+                "META-INF/io.netty.versions.properties",
+            )
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
+}
+
+// Schémas de la base exportés à chaque version (migrations testables), voir docs/spec/etape2.md §3.
+room3 {
+    schemaDirectory("$projectDir/schemas")
 }
 
 kotlin {
@@ -90,6 +115,17 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.material.components)
+    implementation(libs.room3.runtime)
+    ksp(libs.room3.compiler)
+    implementation(libs.sqlite.framework)
+    implementation(libs.work.runtime)
+    implementation(libs.tink.android)
+    implementation(libs.jsch)
+    implementation(libs.smbj)
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.commons.net)
+    implementation(libs.okhttp)
+    implementation(libs.slf4j.nop)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 
@@ -98,4 +134,9 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.work.testing)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.sshd.core)
+    testImplementation(libs.sshd.sftp)
+    testImplementation(libs.ftpserver.core)
 }
