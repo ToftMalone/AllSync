@@ -115,7 +115,9 @@ class StorageFormTest {
         assertFalse(dav.unencrypted(null))
 
         val smb = StorageForm.new(StorageType.SMB, "nas.local", names)
-        assertTrue(smb.unencrypted(null)) // invité
+        assertFalse(smb.unencrypted(null)) // formulaire à peine commencé : rien à dire encore
+        smb.test = TestState.Ok(encrypted = false)
+        assertTrue(smb.unencrypted(null)) // invité, joint
         smb.updateUser("thomas")
         assertFalse(smb.unencrypted(null))
         smb.test = TestState.Ok(encrypted = false)
@@ -128,6 +130,8 @@ class StorageFormTest {
         assertTrue(edit.unencrypted(saved))
         edit.updateHost("autre.local")
         assertFalse(edit.unencrypted(saved))
+        val guest = StorageForm.new(StorageType.SMB, "nas.local", names).toStorage(null).copy(id = 4)
+        assertTrue(StorageForm.from(guest).unencrypted(guest))
         assertFalse(StorageForm.new(StorageType.SFTP, "nas.local", names).unencrypted(null))
     }
 }

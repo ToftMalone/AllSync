@@ -157,10 +157,12 @@ internal class StorageForm(
     fun unencrypted(existing: Storage?): Boolean = when (type) {
         StorageType.FTP -> ftp == FtpSecurity.None
         StorageType.WEBDAV -> webdav?.scheme == "http"
-        StorageType.SMB -> user.isBlank() || when (val t = test) {
-            is TestState.Ok -> t.encrypted == false
-            else -> existing != null && existing.connectedUnencrypted && existing.type == type &&
-                existing.host == host && existing.port == portNumber
+        // Invité (sans utilisateur) : dit après un test réussi ou pour le stockage enregistré, pas sur un formulaire
+        // qu'on commence à peine à remplir.
+        StorageType.SMB -> when (val t = test) {
+            is TestState.Ok -> user.isBlank() || t.encrypted == false
+            else -> existing != null && existing.type == type && existing.host == host && existing.port == portNumber &&
+                (existing.connectedUnencrypted || existing.auth == StorageAuth.None && user.isBlank())
         }
         else -> false
     }
