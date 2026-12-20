@@ -82,7 +82,8 @@
     <string name="create_folder_subtitle_source_new">Source du nouveau job</string>
     <string name="create_folder_subtitle_destination_new">Destination du nouveau job</string>
     <string name="create_folder_storages">Stockage</string>
-    <string name="create_folder_root">Racine de %1$s</string>
+    <!-- %1$s = « du NAS », « de Nextcloud » (storageRef, forme De). -->
+    <string name="create_folder_root">Racine %1$s</string>
     <plurals name="create_folder_items">
         <item quantity="one">%1$s\u00A0élément</item>
         <item quantity="many">%1$s\u00A0éléments</item>

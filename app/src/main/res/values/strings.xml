@@ -43,4 +43,17 @@
     <string name="action_create_job">Créer le job</string>
     <string name="action_sync">Synchroniser</string>
     <string name="action_add">Ajouter</string>
+
+    <!-- Nom d'un stockage avec son article dans une phrase (règle : util/StorageArticle.kt). -->
+    <string name="storage_ref_le">le %1$s</string>
+    <string name="storage_ref_la">la %1$s</string>
+    <string name="storage_ref_elided">l’%1$s</string>
+    <string name="storage_ref_none">%1$s</string>
+    <string name="storage_ref_le_capital">Le %1$s</string>
+    <string name="storage_ref_la_capital">La %1$s</string>
+    <string name="storage_ref_elided_capital">L’%1$s</string>
+    <string name="storage_ref_de_le">du %1$s</string>
+    <string name="storage_ref_de_la">de la %1$s</string>
+    <string name="storage_ref_de_elided">de l’%1$s</string>
+    <string name="storage_ref_de_none">de %1$s</string>
 </resources>

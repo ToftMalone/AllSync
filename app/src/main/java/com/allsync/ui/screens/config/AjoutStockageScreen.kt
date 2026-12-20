@@ -80,12 +80,14 @@ import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.TileGrid
 import com.allsync.ui.components.pop
 import com.allsync.ui.components.shapeSpec
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Motion
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
+import com.allsync.util.NameForm
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -192,7 +194,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
         if (users > 0) {
             InfoDialog(
                 title = stringResource(R.string.cfg_add_delete_blocked_title),
-                text = pluralStringResource(R.plurals.cfg_add_delete_blocked_text, users, existing.name, users),
+                text = pluralStringResource(R.plurals.cfg_add_delete_blocked_text, users, storageRef(existing.name, NameForm.Capital), users),
                 onDismiss = { deleting = false },
             )
         } else {
@@ -200,7 +202,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                 onDismissRequest = { deleting = false },
                 title = { Text(stringResource(R.string.cfg_add_delete_title)) },
                 text = {
-                    Text(stringResource(R.string.cfg_add_delete_text, existing.name), style = rf(14, 20), color = cs.onSurfaceVariant)
+                    Text(stringResource(R.string.cfg_add_delete_text, storageRef(existing.name, NameForm.Capital)), style = rf(14, 20), color = cs.onSurfaceVariant)
                 },
                 confirmButton = {
                     TextButton({

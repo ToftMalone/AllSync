@@ -37,6 +37,7 @@ import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.SyncProgressCard
 import com.allsync.ui.components.pairDirection
 import com.allsync.ui.components.rise
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
@@ -182,8 +183,8 @@ private fun ActivityRow(item: ActivityItem, remote: Storage, modifier: Modifier)
         else -> cs.primaryContainer to cs.onPrimaryContainer
     }
     val subtitle = when (item.direction) {
-        ActivityDirection.Sent -> stringResource(R.string.sync_activity_sent, remote.name, formatBytes(item.sizeBytes))
-        ActivityDirection.Received -> stringResource(R.string.sync_activity_received, remote.name, formatBytes(item.sizeBytes))
+        ActivityDirection.Sent -> stringResource(R.string.sync_activity_sent, storageRef(remote.name), formatBytes(item.sizeBytes))
+        ActivityDirection.Received -> stringResource(R.string.sync_activity_received, storageRef(remote.name), formatBytes(item.sizeBytes))
         ActivityDirection.Unchanged -> stringResource(R.string.sync_activity_unchanged)
         ActivityDirection.Conflict -> stringResource(R.string.sync_activity_conflict)
     }

@@ -51,11 +51,13 @@ import com.allsync.ui.components.RowChevron
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.pairDirection
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
+import com.allsync.util.NameForm
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.LocalDateTime
@@ -203,8 +205,8 @@ private fun endpointTitle(storage: Storage): String =
 
 @Composable
 private fun modeDescription(mode: SyncMode, dest: Storage): String = when (mode) {
-    SyncMode.Sauvegarde -> stringResource(R.string.sync_mode_desc_sauvegarde, dest.name)
-    SyncMode.Miroir -> stringResource(R.string.sync_mode_desc_miroir, dest.name)
+    SyncMode.Sauvegarde -> stringResource(R.string.sync_mode_desc_sauvegarde, storageRef(dest.name))
+    SyncMode.Miroir -> stringResource(R.string.sync_mode_desc_miroir, storageRef(dest.name, NameForm.Capital))
     SyncMode.Bidirectionnel -> stringResource(R.string.sync_mode_desc_bidirectionnel)
 }
 

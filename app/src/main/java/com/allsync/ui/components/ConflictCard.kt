@@ -139,7 +139,7 @@ private fun FileKind.icon(): String = when (this) {
 @Composable
 private fun reasonText(reason: ConflictReason, destinationName: String): String = when (reason) {
     ConflictReason.ModifiedBothSides -> stringResource(R.string.contenu_conflict_modified_both)
-    ConflictReason.RenamedOnDestination -> stringResource(R.string.contenu_conflict_renamed, destinationName)
+    ConflictReason.RenamedOnDestination -> stringResource(R.string.contenu_conflict_renamed, storageRef(destinationName))
     ConflictReason.DeletedOnOneSide -> stringResource(R.string.contenu_conflict_deleted)
 }
 

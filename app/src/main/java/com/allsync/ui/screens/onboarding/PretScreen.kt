@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.theme.AccentRoles
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.JobDraft
@@ -53,6 +54,7 @@ import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.gs
 import com.allsync.ui.theme.rf
+import com.allsync.util.NameForm
 
 /** Racine d'un stockage, point de départ des idées (le dossier exact se choisit dans Nouveau job). */
 private const val ROOT = "/"
@@ -90,7 +92,7 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                     style = gs(30, 36, 500), color = cs.onSurface, textAlign = TextAlign.Center,
                 )
                 Text(
-                    if (storage != null) stringResource(R.string.onb_ready_body, storage.name)
+                    if (storage != null) stringResource(R.string.onb_ready_body, storageRef(storage.name, NameForm.Capital))
                     else stringResource(R.string.onb_ready_body_no_storage),
                     Modifier.padding(top = 6.dp),
                     style = rf(15, 22), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,

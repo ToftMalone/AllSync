@@ -43,6 +43,7 @@ import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.StatGrid
 import com.allsync.ui.components.StatTileData
 import com.allsync.ui.components.rise
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.pages.ToolBack
 import com.allsync.ui.pages.fadeThrough
@@ -121,7 +122,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             StatGrid(
                 listOf(
                     StatTileData(
-                        formatCount(analysis.toCopy), stringResource(R.string.sync_tile_to_copy, dest.name),
+                        formatCount(analysis.toCopy), stringResource(R.string.sync_tile_to_copy, storageRef(dest.name)),
                         phone.container, phone.onContainer,
                     ),
                     StatTileData(

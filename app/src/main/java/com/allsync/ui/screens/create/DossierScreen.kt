@@ -69,6 +69,7 @@ import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.groupShape
 import com.allsync.ui.components.rise
 import com.allsync.ui.components.shapeSpec
+import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.LocalToolBack
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.pages.ToolBack
@@ -77,6 +78,7 @@ import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
 import com.allsync.util.AppClock
+import com.allsync.util.NameForm
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import kotlinx.coroutines.android.awaitFrame
@@ -176,7 +178,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             if (storage != null) {
                 Breadcrumb(
                     rootIcon = storage.type.shapeSpec().icon,
-                    rootLabel = stringResource(R.string.create_folder_root, storage.name),
+                    rootLabel = stringResource(R.string.create_folder_root, storageRef(storage.name, NameForm.De)),
                     rootTint = AllSyncTheme.storage[storage.type].accent,
                     path = segments,
                     onNavigate = { depth -> path = "/" + segments.take(depth).joinToString("/") },
