@@ -40,6 +40,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // L'app force le français (util/AppLocale.kt) : un bundle ne doit pas répartir les langues entre des APK séparés.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
