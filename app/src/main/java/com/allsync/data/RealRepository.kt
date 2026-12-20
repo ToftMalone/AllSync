@@ -237,7 +237,14 @@ class RealRepository(
             try {
                 clients.create(storage, secret).use { c ->
                     val info = c.testConnection()
-                    if (storage.id != 0L) db.storages().markOnline(storage.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+                    // Seulement si c'est bien le stockage enregistré qui a été testé (pas une modification pas encore
+                    // enregistrée : autre adresse, nouveau mot de passe), sinon ses alertes disparaîtraient à tort.
+                    val saved = if (storage.id != 0L && secret == null) db.storages().get(storage.id) else null
+                    if (saved != null && !saved.targetDiffers(storage.toEntity(saved, saved.position, nowMs())) &&
+                        saved.secure == storage.secure && saved.implicitTls == storage.implicitTls
+                    ) {
+                        db.storages().markOnline(storage.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+                    }
                     StorageTestResult.Ok(info.space?.freeBytes, info.space?.totalBytes)
                 }
             } catch (e: CancellationException) {

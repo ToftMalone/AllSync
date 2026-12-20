@@ -159,4 +159,14 @@ class RealRepositoryTest {
         assertTrue(db.fileStates().forJob(jobId).isEmpty())
     }
 
+    @Test
+    fun `tester une modification pas enregistree ne remet pas le stockage en ligne`() = runBlocking {
+        val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
+        db.storages().markFailed(nasId, 1, "Offline", "Unreachable")
+        val saved = db.storages().get(nasId)!!.toModel()
+        repo.testStorage(saved.copy(host = "autre-nas"), null)
+        assertEquals("Offline", db.storages().get(nasId)!!.status)
+        repo.testStorage(saved, null) // le stockage enregistré lui-même : oui
+        assertEquals("Online", db.storages().get(nasId)!!.status)
+    }
 }
