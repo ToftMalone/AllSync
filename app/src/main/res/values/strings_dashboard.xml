@@ -131,7 +131,7 @@
     <string name="dash_failure_interrupted">Interrompue par le système</string>
     <string name="dash_failure_unexpected">Erreur inattendue</string>
     <string name="dash_failure_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
-    <string name="dash_failure_tls_reuse">Le serveur FTPS exige la réutilisation de la session TLS, pas encore prise en charge : désactivez-la sur le serveur ou utilisez SFTP</string>
+    <string name="dash_failure_tls_reuse">Le serveur FTPS exige la réutilisation de la session TLS, pas encore prise en charge : désactive-la sur le serveur ou utilise SFTP</string>
 
     <!-- Pourquoi un fichier n'a pas été copié -->
     <string name="dash_file_error_access">accès refusé</string>
