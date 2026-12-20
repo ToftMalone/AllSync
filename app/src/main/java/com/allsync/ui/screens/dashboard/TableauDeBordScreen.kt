@@ -1,5 +1,8 @@
 package com.allsync.ui.screens.dashboard
 
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
+import androidx.graphics.shapes.RoundedPolygon
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -76,7 +79,6 @@ import com.allsync.nav.Screen
 import com.allsync.nav.Tab
 import com.allsync.sync.SyncPhase
 import com.allsync.ui.components.IconCircleButton
-import com.allsync.ui.components.IconShape
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PillButton
 import com.allsync.ui.components.PillStyle
@@ -87,7 +89,6 @@ import com.allsync.ui.components.rememberSpin
 import com.allsync.ui.components.rise
 import com.allsync.ui.components.shapeSpec
 import com.allsync.ui.components.spinning
-import com.allsync.ui.components.toShape
 import com.allsync.ui.pages.LocalDockSpace
 import com.allsync.ui.screens.config.relativeAgo
 import com.allsync.ui.screens.sync.failureText
@@ -107,6 +108,7 @@ import kotlinx.coroutines.launch
 
 /** Taille de la forme d'état au centre de l'Accueil. */
 private val StateShapeSize = 184.dp
+private val StateHaloSize = 232.dp
 
 /**
  * L'onglet Accueil, le tableau de bord minimaliste (validé par Thomas le 20/12/2026) : il dit d'un coup d'œil si tout
@@ -255,21 +257,27 @@ private fun stateTitle(summary: DashboardSummary): String {
 }
 
 /**
- * La forme d'état : étoile de 184 dp qui tourne lentement (immobile quand les animations sont supprimées), icône
- * droite de 80 dp qui entre en « pop » à chaque changement d'état ; couleurs en fondu (200 ms emphasized).
+ * La forme d'état, avec les formes expressives d'All Radio Tools, une par état : cookie à 9 côtés vert (coche), trèfle
+ * à 4 feuilles orange (attention), cookie à 7 côtés rouge (erreur). Deux couches comme les badges d'accueil d'ART : un
+ * halo de la même forme en couleur de conteneur (232 dp) qui tourne en sens inverse, et la forme pleine (184 dp) qui
+ * tourne lentement, l'icône de 80 dp restant droite. À chaque changement d'état, les deux couches et l'icône entrent en
+ * « pop » décalés de 90 ms (comme la grille d'accueil d'ART) ; couleurs en fondu (200 ms emphasized).
  */
 @Composable
 private fun StateShape(state: DashboardState, modifier: Modifier) {
     val good = AllSyncTheme.storage.smb
     val warning = AllSyncTheme.storage.warning
-    val (bg, fg, icon) = when (state) {
-        DashboardState.Ok -> Triple(good.accent, good.onAccent, Sym.Check)
-        DashboardState.Warning -> Triple(warning.accent, warning.onAccent, Sym.Warning)
-        DashboardState.Problem -> Triple(cs.error, cs.onError, Sym.Error)
+    data class Look(val shape: RoundedPolygon, val accent: Color, val onAccent: Color, val halo: Color, val icon: String, val spinMs: Int)
+    val look = when (state) {
+        DashboardState.Ok -> Look(MaterialShapes.Cookie9Sided, good.accent, good.onAccent, good.container, Sym.Check, 30_000)
+        DashboardState.Warning -> Look(MaterialShapes.Clover4Leaf, warning.accent, warning.onAccent, warning.container, Sym.Warning, 40_000)
+        DashboardState.Problem -> Look(MaterialShapes.Cookie7Sided, cs.error, cs.onError, cs.errorContainer, Sym.Error, 24_000)
     }
     val spec = tween<Color>(200, easing = Motion.Emphasized)
-    val shapeColor by animateColorAsState(bg, spec, label = "stateBg")
-    val iconColor by animateColorAsState(fg, spec, label = "stateFg")
+    val shapeColor by animateColorAsState(look.accent, spec, label = "stateBg")
+    val iconColor by animateColorAsState(look.onAccent, spec, label = "stateFg")
+    val haloColor by animateColorAsState(look.halo, spec, label = "stateHalo")
+    val shape = look.shape.toShape()
     val description = stringResource(
         when (state) {
             DashboardState.Ok -> R.string.dash_state_ok_icon
@@ -277,12 +285,16 @@ private fun StateShape(state: DashboardState, modifier: Modifier) {
             DashboardState.Problem -> R.string.dash_state_problem_icon
         },
     )
-    Box(modifier.size(StateShapeSize), contentAlignment = Alignment.Center) {
+    Box(modifier.size(StateHaloSize), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.matchParentSize().spinning(rememberSpin(30_000))
-                .clip(IconShape.Burst.toShape(StateShapeSize)).background(shapeColor),
+            Modifier.matchParentSize().pop(key = state).spinning(rememberSpin(look.spinMs + 10_000, reverse = true))
+                .clip(shape).background(haloColor),
         )
-        Symbol(icon, size = 80.dp, filled = true, tint = iconColor, description = description, modifier = Modifier.pop(key = state))
+        Box(
+            Modifier.size(StateShapeSize).pop(90, key = state).spinning(rememberSpin(look.spinMs))
+                .clip(shape).background(shapeColor),
+        )
+        Symbol(look.icon, size = 80.dp, filled = true, tint = iconColor, description = description, modifier = Modifier.pop(180, key = state))
     }
 }
 
