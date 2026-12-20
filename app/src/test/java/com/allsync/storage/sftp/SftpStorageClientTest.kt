@@ -348,6 +348,14 @@ class SftpStorageClientTest {
         assertFalse(File(root, "a*?.txt").exists())
     }
 
+    @Test
+    fun `dossier de base qui est un lien symbolique - envoi possible`() = runBlocking {
+        File(root, "reel").mkdirs()
+        java.nio.file.Files.createSymbolicLink(File(root, "lnk").toPath(), File(root, "reel").toPath())
+        val c = client(storage(share = "lnk"))
+        c.upload("/a.txt", ByteArrayInputStream("A".toByteArray()))
+        assertEquals("A", File(root, "reel/a.txt").readText())
+    }
 
     @Test
     fun `connexion coupee - retablie une fois`() = runBlocking {

@@ -297,7 +297,8 @@ class SftpStorageClient(
         val r = remote(p)
         val existing = lstatOrNull(c, r)
         if (existing != null && existing.isDir) throw StorageException(StorageError.IsADirectory(p))
-        val parent = lstatOrNull(c, remote(StoragePaths.parent(p)))
+        // Le dossier parent peut être un lien (dossier de base /homes → /volume1/homes sur un NAS) : on le suit.
+        val parent = statOrNull(c, remote(StoragePaths.parent(p)))
             ?: throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
         if (!parent.isDir) throw StorageException(StorageError.NotADirectory(StoragePaths.parent(p)))
         val monitor = Progress(onProgress)
