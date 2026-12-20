@@ -102,15 +102,19 @@ internal fun methodDetail(method: SyncMethod): String = stringResource(
     },
 )
 
-/** Icône d'une méthode, la même que dans Nouveau job 2. */
+/**
+ * Icône d'une méthode, la même dans Nouveau job 2 et le Détail du job : `sync_alt` à double sens, `upload` / `download`
+ * pour une copie, `move_up` / `move_down` pour « … puis supprimer » (le fichier quitte le côté qui envoie), `flip` pour
+ * un miroir (le groupe « Envoi » ou « Réception » dit le sens).
+ */
 internal fun methodIcon(method: SyncMethod): String = when (method) {
     SyncMethod.TwoWay -> Sym.SyncAlt
     SyncMethod.SendOnly -> Sym.Upload
-    SyncMethod.SendThenDelete -> Sym.ArrowUpward
-    SyncMethod.SendMirror -> Sym.ArrowForward
+    SyncMethod.SendThenDelete -> Sym.MoveUp
+    SyncMethod.SendMirror -> Sym.Flip
     SyncMethod.ReceiveOnly -> Sym.Download
-    SyncMethod.ReceiveThenDelete -> Sym.ArrowDownward
-    SyncMethod.ReceiveMirror -> Sym.ArrowBack
+    SyncMethod.ReceiveThenDelete -> Sym.MoveDown
+    SyncMethod.ReceiveMirror -> Sym.Flip
 }
 
 /** Protocole d'un stockage distant (« SMB », « WebDAV », « FTPS »), null pour le téléphone. */
