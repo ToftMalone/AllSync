@@ -12,7 +12,7 @@ import java.time.LocalDateTime
 sealed interface Alert {
     val key: String
 
-    /** Plus petit = plus haut dans la liste « À vérifier ». */
+    /** Plus petit = plus haut dans la liste « À vérifier » (à gravité égale). */
     val priority: Int
 
     /** Des conflits attendent une décision (« 2 conflits à trancher » · Trancher → Analyse). */
@@ -101,24 +101,32 @@ data class PermissionState(
     val batteryOptimized: Boolean = false,
 )
 
-/** La prochaine synchro planifiée (« Prochaine synchro : Photos à 22:12 · Toutes les heures, si le Wi-Fi est connecté »). */
-data class NextRun(val jobId: Long, val at: LocalDateTime)
+/** Gravité d'une alerte (`alerts/AlertRules.severity`, docs/spec/etape2.md §7). */
+enum class AlertSeverity {
+    /** Léger souci, en orange : conflits, fichiers non copiés, synchros manquées… */
+    Warning,
+
+    /** Problème, en rouge : synchro en échec, stockage injoignable ou qui refuse l'identification… */
+    Problem,
+}
+
+/** L'état d'ensemble montré au centre du tableau de bord : coche verte, attention orange ou erreur rouge. */
+enum class DashboardState { Ok, Warning, Problem }
 
 /**
  * Le tableau de bord de l'onglet Accueil.
  *
  * @property jobsUpToDate jobs dont la dernière synchro a réussi sans alerte (« 3 jobs sur 4 à jour »).
  * @property alerts choses à vérifier, triées par [Alert.priority] (vide = « Tout est à jour »).
- * @property lastSyncAt fin de la dernière synchro réussie, tous jobs confondus (« Dernière synchro il y a 8 min. »).
- * @property recent 3 dernières lignes d'historique (« Activité récente »).
+ * @property state rouge s'il y a au moins un problème, orange s'il n'y a que de légers soucis, vert sinon.
+ * @property lastSyncAt fin de la dernière synchro réussie, tous jobs confondus (« Dernière synchro il y a 8 min »).
  */
 data class DashboardSummary(
     val jobsTotal: Int = 0,
     val jobsUpToDate: Int = 0,
     val alerts: List<Alert> = emptyList(),
+    val state: DashboardState = DashboardState.Ok,
     val lastSyncAt: LocalDateTime? = null,
-    val nextRun: NextRun? = null,
-    val recent: List<HistoryEntry> = emptyList(),
 ) {
     val allGood: Boolean get() = alerts.isEmpty()
 }

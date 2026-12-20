@@ -3,23 +3,30 @@
 <resources>
     <string name="dash_two_parts">%1$s · %2$s</string>
 
-    <!-- En-tête et hero -->
+    <!-- En-tête et état -->
     <plurals name="dash_jobs_up_to_date">
         <item quantity="one">%1$s job sur %2$s à jour</item>
         <item quantity="many">%1$s jobs sur %2$s à jour</item>
         <item quantity="other">%1$s jobs sur %2$s à jour</item>
     </plurals>
     <string name="dash_hero_ok">Tout est à jour</string>
-    <string name="dash_hero_ok_sub">Rien à vérifier.</string>
-    <plurals name="dash_hero_attention">
-        <item quantity="one">%1$s chose à vérifier</item>
-        <item quantity="many">%1$s choses à vérifier</item>
-        <item quantity="other">%1$s choses à vérifier</item>
+    <plurals name="dash_state_warning">
+        <item quantity="one">%1$s point à vérifier</item>
+        <item quantity="many">%1$s points à vérifier</item>
+        <item quantity="other">%1$s points à vérifier</item>
     </plurals>
-    <string name="dash_hero_rest_ok">Le reste est à jour.</string>
-    <string name="dash_hero_no_job">Aucun job pour l’instant.</string>
-    <string name="dash_last_sync">Dernière synchro %1$s.</string>
-    <string name="dash_no_sync_yet">Aucune synchro pour l’instant.</string>
+    <plurals name="dash_state_problem">
+        <item quantity="one">%1$s problème</item>
+        <item quantity="many">%1$s problèmes</item>
+        <item quantity="other">%1$s problèmes</item>
+    </plurals>
+    <string name="dash_state_ok_icon">Tout va bien</string>
+    <string name="dash_state_warning_icon">Léger souci</string>
+    <string name="dash_state_problem_icon">Problème</string>
+    <string name="dash_see">Voir</string>
+    <string name="dash_hero_no_job">Aucun job pour l’instant</string>
+    <string name="dash_last_sync">Dernière synchro %1$s</string>
+    <string name="dash_no_sync_yet">Aucune synchro pour l’instant</string>
 
     <!-- Synchros en cours -->
     <plurals name="dash_runs_title">
@@ -27,7 +34,6 @@
         <item quantity="many">%1$d synchros en cours</item>
         <item quantity="other">%1$d synchros en cours</item>
     </plurals>
-    <string name="dash_runs_sub">Voir les jobs</string>
     <string name="dash_run_paused">en pause</string>
     <string name="dash_phase_connecting">connexion…</string>
     <string name="dash_phase_scanning">lecture des dossiers…</string>
@@ -91,25 +97,9 @@
     <string name="dash_edit_storage">Modifier</string>
     <string name="dash_ignore">Ignorer</string>
 
-    <!-- Stockages -->
-    <string name="dash_see_all">Tout voir</string>
+    <!-- Stockages (Ajouter un stockage, onglet Stockages) -->
     <string name="dash_free">%1$s libres</string>
     <string name="dash_auth_error">Identification refusée</string>
-
-    <!-- Activité récente -->
-    <string name="dash_recent">Activité récente</string>
-    <string name="dash_recent_empty">Aucune synchro pour l’instant.</string>
-    <plurals name="dash_recent_partial">
-        <item quantity="one">%1$s fichier copié, %2$s non copiés</item>
-        <item quantity="many">%1$s fichiers copiés, %2$s non copiés</item>
-        <item quantity="other">%1$s fichiers copiés, %2$s non copiés</item>
-    </plurals>
-    <string name="dash_partial">Fichiers non copiés</string>
-
-    <!-- Prochaine synchro -->
-    <string name="dash_next_today">Prochaine synchro\u202F: %1$s à %2$s</string>
-    <string name="dash_next_tomorrow">Prochaine synchro\u202F: %1$s demain à %2$s</string>
-    <string name="dash_next_date">Prochaine synchro\u202F: %1$s le %2$s à %3$s</string>
 
     <!-- Onglet Jobs -->
     <plurals name="dash_jobs_count">

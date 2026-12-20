@@ -1,11 +1,12 @@
 package com.allsync.alerts
 
 import com.allsync.data.model.Alert
+import com.allsync.data.model.AlertSeverity
 import com.allsync.data.model.AppPermission
+import com.allsync.data.model.DashboardState
 import com.allsync.data.model.DashboardSummary
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
-import com.allsync.data.model.NextRun
 import com.allsync.data.model.PermissionState
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
@@ -132,6 +133,30 @@ object AlertRules {
         return if (missed >= MISSED_RUNS_ALERT) Alert.MissedSchedule(job.id, missed, expected) else null
     }
 
+    /**
+     * La gravité d'une alerte. Problème (rouge) : une synchro en échec, un stockage injoignable (règle des 24 h ou
+     * dont un job a besoin) ou qui refuse l'identification, l'accès à tous les fichiers retiré, un stockage à moins de
+     * 5 % d'espace libre. Tout le reste est un léger souci (orange) : conflits à trancher, fichiers non copiés alors
+     * que la synchro a réussi, synchros planifiées manquées, job à recréer, autres autorisations retirées.
+     */
+    fun severity(alert: Alert): AlertSeverity = when (alert) {
+        is Alert.RunFailed, is Alert.StorageUnreachable, is Alert.StorageAuth, is Alert.LowSpace -> AlertSeverity.Problem
+        is Alert.PermissionRevoked ->
+            if (alert.permission == AppPermission.AllFilesAccess) AlertSeverity.Problem else AlertSeverity.Warning
+        is Alert.Conflicts, is Alert.FilesNotCopied, is Alert.MissedSchedule, is Alert.JobInvalid -> AlertSeverity.Warning
+    }
+
+    /** Rouge s'il y a au moins un problème, orange s'il y a au moins une alerte, vert sinon. */
+    fun state(alerts: List<Alert>): DashboardState = when {
+        alerts.any { severity(it) == AlertSeverity.Problem } -> DashboardState.Problem
+        alerts.isNotEmpty() -> DashboardState.Warning
+        else -> DashboardState.Ok
+    }
+
+    /** Les alertes de la feuille « À vérifier » : les problèmes d'abord, puis par [Alert.priority]. */
+    fun bySeverity(alerts: List<Alert>): List<Alert> =
+        alerts.sortedWith(compareByDescending<Alert> { severity(it) }.thenBy { it.priority }.thenBy { it.key })
+
     /** Le tableau de bord complet. */
     fun summary(
         now: LocalDateTime,
@@ -158,16 +183,12 @@ object AlertRules {
             val last = lastRuns[j.id]
             last != null && last.outcome != RunOutcome.Failed && j.id !in jobsWithAlert
         }
-        val next = jobs.filter { it.enabled && it.triggers.scheduled && it.nextRunAt != null }
-            .minByOrNull { it.nextRunAt!! }
-            ?.let { NextRun(it.id, it.nextRunAt!!) }
         return DashboardSummary(
             jobsTotal = jobs.size,
             jobsUpToDate = upToDate,
             alerts = alerts,
+            state = state(alerts),
             lastSyncAt = history.firstOrNull { it.outcome != RunOutcome.Failed }?.at,
-            nextRun = next,
-            recent = history.take(3),
         )
     }
 }

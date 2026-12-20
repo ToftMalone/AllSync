@@ -1,7 +1,9 @@
 package com.allsync.alerts
 
 import com.allsync.data.model.Alert
+import com.allsync.data.model.AlertSeverity
 import com.allsync.data.model.AppPermission
+import com.allsync.data.model.DashboardState
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.HistoryEntry
@@ -45,7 +47,7 @@ class AlertRulesTest {
         val s = AlertRules.summary(now, jobs, listOf(phone, nas), listOf(run(10, 1, RunOutcome.Success)), PermissionState())
         assertTrue(s.allGood)
         assertEquals(1, s.jobsUpToDate)
-        assertEquals(1L, s.nextRun?.jobId)
+        assertEquals(DashboardState.Ok, s.state)
     }
 
     @Test
@@ -106,5 +108,49 @@ class AlertRulesTest {
         assertEquals(AppPermission.AllFilesAccess, (alerts[0] as Alert.PermissionRevoked).permission)
         // Une seule synchro manquée : pas encore d'alerte.
         assertTrue(AlertRules.missedRuns(now, jobs[0].copy(nextRunAt = now.minusMinutes(45))) == null)
+    }
+
+    @Test
+    fun `gravite de chaque alerte`() {
+        val problems = listOf(
+            Alert.RunFailed(1, 10, RunFailure.Unexpected("x"), now),
+            Alert.StorageUnreachable(3, now.minusDays(3), listOf(4)),
+            Alert.StorageAuth(3),
+            Alert.PermissionRevoked(AppPermission.AllFilesAccess, listOf(1)),
+            Alert.LowSpace(2, 1, 100),
+        )
+        val warnings = listOf(
+            Alert.Conflicts(4, 2),
+            Alert.FilesNotCopied(1, 10, 12, FileErrorKind.AccessDenied),
+            Alert.MissedSchedule(1, 2, now.minusHours(3)),
+            Alert.JobInvalid(5, JobInvalidReason.BothRemote),
+            Alert.PermissionRevoked(AppPermission.LocalNetwork, listOf(1)),
+            Alert.PermissionRevoked(AppPermission.Notifications, listOf(1)),
+        )
+        problems.forEach { assertEquals(it.key, AlertSeverity.Problem, AlertRules.severity(it)) }
+        warnings.forEach { assertEquals(it.key, AlertSeverity.Warning, AlertRules.severity(it)) }
+    }
+
+    @Test
+    fun `etat d'ensemble rouge des qu'un probleme, orange sinon, vert sans alerte`() {
+        val conflicts = Alert.Conflicts(4, 2)
+        val offline = Alert.StorageUnreachable(3, null, listOf(4))
+        assertEquals(DashboardState.Ok, AlertRules.state(emptyList()))
+        assertEquals(DashboardState.Warning, AlertRules.state(listOf(conflicts)))
+        assertEquals(DashboardState.Problem, AlertRules.state(listOf(conflicts, offline)))
+        // La feuille montre les problèmes d'abord.
+        assertEquals(listOf(offline, conflicts), AlertRules.bySeverity(listOf(conflicts, offline)))
+    }
+
+    @Test
+    fun `l'etat du resume suit les alertes de la maquette`() {
+        val offlineFtp = ftp.copy(status = StorageStatus.Offline, offlineSince = now.minusDays(3), lastSeenAt = now.minusDays(3))
+        val jobs = listOf(job(1, nas, lastRunId = 10), job(4, offlineFtp, lastRunId = 40, conflicts = 2))
+        val history = listOf(run(10, 1, RunOutcome.Success, errors = 12), run(40, 4, RunOutcome.Conflicts))
+        val red = AlertRules.summary(now, jobs, listOf(phone, nas, offlineFtp), history, PermissionState())
+        assertEquals(DashboardState.Problem, red.state)
+        val orange = AlertRules.summary(now, jobs, listOf(phone, nas, ftp), history, PermissionState())
+        assertEquals(listOf("conflicts:4", "not-copied:1"), orange.alerts.map { it.key })
+        assertEquals(DashboardState.Warning, orange.state)
     }
 }

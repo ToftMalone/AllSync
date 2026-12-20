@@ -572,21 +572,35 @@ notification), `FileProvider` pour l'APK de mise à jour, et le `SystemJobServic
 
 ---
 
-## 7. Tableau de bord (onglet Accueil, maquettes A2)
+## 7. Tableau de bord (onglet Accueil, maquettes A2, minimaliste depuis le 20/12/2026)
 
 `AlertRules.summary(now, jobs, storages, history, permissions, running)` → `DashboardSummary(jobsTotal, jobsUpToDate,
-alerts, lastSyncAt, nextRun, recent)`. Alertes (`data/model/Dashboard.kt`), triées par priorité :
+alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par priorité ; chacune a une gravité
+(`AlertRules.severity`) :
 
-| Alerte | Règle | Action UI |
-|---|---|---|
-| `PermissionRevoked(AllFilesAccess / LocalNetwork)` | autorisation absente et ≥ 1 job actif qui en a besoin | Réglages système |
-| `Conflicts(jobId, n)` | conflits « À trancher » | « Trancher » → Analyse |
-| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage) | → Détail du job |
-| `FilesNotCopied(jobId, n, kind)` | dernière exécution finie avec `errors > 0` | → Détail (liste `fileErrors(runId)`) |
-| `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | → Stockage ; **« Ignorer »** (jusqu'à son retour) |
-| `StorageAuth(storageId)` | AuthError et utilisé | → modifier le stockage |
-| `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | → Stockages |
-| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés après `next_run_at` + 30 min de marge | → Détail du job (+ conseil batterie) |
+| Alerte | Règle | Gravité | Action UI |
+|---|---|---|---|
+| `PermissionRevoked(AllFilesAccess)` | autorisation absente et ≥ 1 job actif qui en a besoin | **problème** | Réglages système |
+| `PermissionRevoked(LocalNetwork / Notifications)` | idem | souci | Réglages système |
+| `Conflicts(jobId, n)` | conflits « À trancher » | souci | « Trancher » → Analyse |
+| `JobInvalid(jobId, reason)` | job v0.1 à recréer | souci | « Recréer » → Nouveau job 1 |
+| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage ; empreinte changée comprise) | **problème** | → Détail du job |
+| `FilesNotCopied(jobId, n, kind)` | dernière exécution réussie mais avec `errors > 0` | souci | → Détail (liste `fileErrors(runId)`) |
+| `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour) |
+| `StorageAuth(storageId)` | AuthError et utilisé | **problème** | → modifier le stockage |
+| `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | **problème** | → Stockages |
+| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés après `next_run_at` + 30 min de marge | souci | → Détail du job (+ conseil batterie) |
+
+État d'ensemble (`AlertRules.state`) : rouge (problème) s'il y a au moins un problème, sinon orange (léger souci) s'il
+y a au moins une alerte, sinon vert.
+
+L'écran (validé par Thomas le 20/12/2026) : l'en-tête « AllSync » / « Bonsoir ! 3 jobs sur 4 à jour » avec Réglages,
+puis au centre une grande étoile (184 dp, rotation lente arrêtée sans animations) : coche verte, `warning` orange
+(couleur `warning` harmonisée au primaire) ou `error` rouge. Dessous : « Tout est à jour », « N point(s) à vérifier »
+(orange) ou « N problème(s) » (rouge), toutes les alertes comptées ; « Dernière synchro il y a 8 min ». Une synchro en
+cours : pastille « Documents se synchronise · 62 % » (→ Synchro en cours ; plusieurs : « 2 synchros en cours » →
+Jobs). Orange ou rouge : « Voir » ouvre la feuille « À vérifier » (toutes les alertes, problèmes d'abord, chacune avec
+son action). Plus de bande des stockages, d'activité récente ni de prochaine synchro sur l'Accueil.
 
 « X jobs sur Y à jour » = jobs dont la dernière exécution n'est pas Failed et qui n'ont aucune alerte de job.
 Recalcul à chaque changement + toutes les minutes. Autorisations relues par `SystemStatus.refresh()` à chaque `onResume`.
