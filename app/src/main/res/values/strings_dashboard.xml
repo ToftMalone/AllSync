@@ -149,7 +149,7 @@
     <string name="dash_error_secret_missing">Le mot de passe de %1$s n’est plus enregistré. Saisis-le de nouveau.</string>
     <string name="dash_error_fingerprint_unknown">%1$s présente une identité inconnue. Teste-le pour la vérifier.</string>
     <string name="dash_error_tls">La connexion chiffrée avec %1$s a échoué.</string>
-    <string name="dash_error_tls_reuse">%1$s exige que chaque transfert FTPS réutilise la session TLS, ce qu’AllSync ne sait pas encore faire. Désactivez cette exigence sur le serveur (vsftpd : require_ssl_reuse=NO) ou utilisez SFTP.</string>
+    <string name="dash_error_tls_reuse">%1$s exige que chaque transfert FTPS réutilise la session TLS, ce qu’AllSync ne sait pas encore faire. Désactive cette exigence sur le serveur (vsftpd : require_ssl_reuse=NO) ou utilise SFTP.</string>
     <string name="dash_error_share">Le partage «\u00A0%1$s\u00A0» est introuvable sur %2$s.</string>
     <string name="dash_error_not_found">%1$s est introuvable.</string>
     <string name="dash_error_exists">%1$s existe déjà.</string>
