@@ -78,7 +78,8 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = BarPageBottom) {
             PageHeader.Detail(job.name, onBack = { nav.back() }) {
-                if (live != null) {
+                // En cours, ou demandée et pas encore commencée (file, attente du réseau) : on peut l'arrêter.
+                if (stoppable(live != null, run != null)) {
                     Box {
                         IconActionButton(Sym.MoreVert, onClick = { menu = true })
                         OverflowMenu(
@@ -217,3 +218,6 @@ private fun ActivityRow(item: ActivityItem, remote: Storage, modifier: Modifier)
         }
     }
 }
+
+/** « Arrêter » est proposé pendant la synchro et tant qu'elle attend de commencer, pas une fois finie. */
+internal fun stoppable(live: Boolean, shownBefore: Boolean): Boolean = live || !shownBefore
