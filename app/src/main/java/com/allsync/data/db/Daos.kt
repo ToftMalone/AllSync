@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.Flow
  * schéma) ; en changer une existante demande l'accord des autres lots.
  */
 
+/** Valeur de `storages.last_error` d'un stockage joint sans chiffrement alors qu'il aurait pu l'être (SMB). */
+const val UNENCRYPTED_MARK = "Unencrypted"
+
 @Dao
 interface StorageDao {
     @Query("SELECT * FROM storages ORDER BY position, id")
@@ -43,6 +46,10 @@ interface StorageDao {
            WHERE id = :id""",
     )
     suspend fun markOnline(id: Long, at: Long, freeBytes: Long?, totalBytes: Long?)
+
+    /** Après [markOnline] : la connexion a dû se faire sans chiffrement (SMB), montré dans le détail du stockage. */
+    @Query("UPDATE storages SET last_error = '$UNENCRYPTED_MARK' WHERE id = :id")
+    suspend fun markUnencrypted(id: Long)
 
     /** Le stockage n'a pas répondu ([status] = Offline) ou a refusé les identifiants ([status] = AuthError). */
     @Query(

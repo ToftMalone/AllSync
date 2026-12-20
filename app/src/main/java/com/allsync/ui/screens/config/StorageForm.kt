@@ -22,8 +22,8 @@ internal enum class FtpSecurity { None, Explicit, Implicit }
 internal sealed interface TestState {
     data object Idle : TestState
     data object Testing : TestState
-    /** Réponse sans erreur ; [freeBytes] si le serveur donne son espace libre. */
-    data class Ok(val freeBytes: Long? = null) : TestState
+    /** Réponse sans erreur ; [freeBytes] si le serveur donne son espace libre ; [encrypted] faux pour un repli SMB en clair. */
+    data class Ok(val freeBytes: Long? = null, val encrypted: Boolean? = null) : TestState
 
     /** [incomplete] : il manque l'adresse ; sinon [error] dit pourquoi le stockage n'a pas répondu. */
     data class Failed(val incomplete: Boolean, val error: StorageError? = null) : TestState
@@ -149,6 +149,21 @@ internal class StorageForm(
 
     /** Assez rempli pour tester : une adresse joignable. */
     val canTest: Boolean get() = if (type == StorageType.WEBDAV) webdav != null else host.isNotBlank() && portNumber != null
+
+    /**
+     * Identifiants et fichiers passeraient en clair : FTP sans TLS, WebDAV en http, SMB invité ou dont la dernière
+     * connexion (ce test, sinon celle du stockage enregistré à la même adresse) s'est faite sans chiffrement.
+     */
+    fun unencrypted(existing: Storage?): Boolean = when (type) {
+        StorageType.FTP -> ftp == FtpSecurity.None
+        StorageType.WEBDAV -> webdav?.scheme == "http"
+        StorageType.SMB -> user.isBlank() || when (val t = test) {
+            is TestState.Ok -> t.encrypted == false
+            else -> existing != null && existing.connectedUnencrypted && existing.type == type &&
+                existing.host == host && existing.port == portNumber
+        }
+        else -> false
+    }
 
     /** Assez rempli pour enregistrer : un nom et une adresse valides. */
     val canSave: Boolean get() = name.isNotBlank() && canTest

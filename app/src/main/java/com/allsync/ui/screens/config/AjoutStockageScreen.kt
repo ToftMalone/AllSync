@@ -149,7 +149,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             val result = repo.testStorage(storage, secret)
             if (form.test != TestState.Testing) return@launch
             form.test = when (result) {
-                is StorageTestResult.Ok -> TestState.Ok(result.freeBytes)
+                is StorageTestResult.Ok -> TestState.Ok(result.freeBytes, result.encrypted)
                 is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
                 is StorageTestResult.ConfirmFingerprint -> {
                     fingerprint = result
@@ -173,6 +173,8 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             TypeGrid(form.type, onSelect = { form.selectType(it) { t -> names.getValue(t) } }, Modifier.padding(top = 16.dp))
 
             StorageFields(form, onPickKey = { keyPicker.launch(arrayOf("*/*")) }, modifier = Modifier.padding(top = 20.dp))
+
+            UnencryptedNotice(form.unencrypted(existing))
 
             TestMessage(form)
 
@@ -473,6 +475,20 @@ private fun <T> ChoiceChips(label: String, options: List<Pair<T, String>>, selec
             options.forEach { (value, text) ->
                 AllSyncFilterChip(text, selected = value == selected, onClick = { onSelect(value) })
             }
+        }
+    }
+}
+
+/** « Connexion non chiffrée » sous le formulaire (§12 Q11) : un avertissement, l'enregistrement reste possible. */
+@Composable
+private fun ColumnScope.UnencryptedNotice(visible: Boolean) {
+    AnimatedVisibility(visible, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Row(
+            Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Symbol(Sym.Warning, size = 18.dp, tint = cs.onSurfaceVariant, description = null)
+            Text(stringResource(R.string.cfg_add_unencrypted), style = rf(13, 18), color = cs.onSurfaceVariant)
         }
     }
 }

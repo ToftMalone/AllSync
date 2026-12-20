@@ -8,6 +8,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.storage.StorageSecret
 import com.allsync.ui.screens.config.FtpSecurity
 import com.allsync.ui.screens.config.StorageForm
+import com.allsync.ui.screens.config.TestState
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,5 +99,35 @@ class StorageFormTest {
         assertEquals("MAISON", form.toStorage(null).domain)
         form.selectType(StorageType.SFTP, names)
         assertNull(form.toStorage(null).domain)
+    }
+
+    @Test
+    fun `les connexions en clair sont signalees`() {
+        val ftp = StorageForm.new(StorageType.FTP, "box.local", names)
+        assertTrue(ftp.unencrypted(null))
+        ftp.updateFtp(FtpSecurity.Explicit)
+        assertFalse(ftp.unencrypted(null))
+
+        val dav = StorageForm.new(StorageType.WEBDAV, null, names)
+        dav.updateUrl("http://nas.local/dav")
+        assertTrue(dav.unencrypted(null))
+        dav.updateUrl("https://nas.local/dav")
+        assertFalse(dav.unencrypted(null))
+
+        val smb = StorageForm.new(StorageType.SMB, "nas.local", names)
+        assertTrue(smb.unencrypted(null)) // invité
+        smb.updateUser("thomas")
+        assertFalse(smb.unencrypted(null))
+        smb.test = TestState.Ok(encrypted = false)
+        assertTrue(smb.unencrypted(null))
+        smb.test = TestState.Ok(encrypted = true)
+        assertFalse(smb.unencrypted(null))
+
+        val saved = smb.toStorage(null).copy(id = 3, connectedUnencrypted = true)
+        val edit = StorageForm.from(saved)
+        assertTrue(edit.unencrypted(saved))
+        edit.updateHost("autre.local")
+        assertFalse(edit.unencrypted(saved))
+        assertFalse(StorageForm.new(StorageType.SFTP, "nas.local", names).unencrypted(null))
     }
 }

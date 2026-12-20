@@ -244,8 +244,9 @@ class RealRepository(
                         saved.secure == storage.secure && saved.implicitTls == storage.implicitTls
                     ) {
                         db.storages().markOnline(storage.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+                        if (info.encrypted == false) db.storages().markUnencrypted(storage.id)
                     }
-                    StorageTestResult.Ok(info.space?.freeBytes, info.space?.totalBytes)
+                    StorageTestResult.Ok(info.space?.freeBytes, info.space?.totalBytes, encrypted = info.encrypted)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -281,6 +282,7 @@ class RealRepository(
             clients.create(s).use { c ->
                 val info = c.testConnection()
                 dao.markOnline(s.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+                if (info.encrypted == false) dao.markUnencrypted(s.id)
             }
         } catch (e: CancellationException) {
             throw e

@@ -202,6 +202,7 @@
     <string name="cfg_add_ftp_passive">Passif</string>
     <string name="cfg_add_ftp_active">Actif</string>
     <string name="cfg_add_passphrase">Phrase secrète de la clé (facultatif)</string>
+    <string name="cfg_add_unencrypted">Connexion non chiffrée\u202F: identifiants et fichiers circulent en clair sur le réseau.</string>
     <string name="cfg_add_key_unreadable">Ce fichier n’a pas pu être lu comme une clé privée.</string>
     <string name="cfg_fp_title">Reconnaître ce serveur\u202F?</string>
     <string name="cfg_fp_text">%1$s se présente avec l’empreinte ci-dessous. Si c’est bien ton serveur, accepte-la\u202F: AllSync refusera ensuite toute autre identité.</string>

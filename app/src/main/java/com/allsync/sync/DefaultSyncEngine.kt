@@ -174,7 +174,10 @@ class DefaultSyncEngine(
         }
         try {
             val info = client.testConnection()
-            if (mark) db.storages().markOnline(storage.id, clock(), info.space?.freeBytes, info.space?.totalBytes)
+            if (mark) {
+                db.storages().markOnline(storage.id, clock(), info.space?.freeBytes, info.space?.totalBytes)
+                if (info.encrypted == false) db.storages().markUnencrypted(storage.id)
+            }
         } catch (e: StorageException) {
             runCatching { client.close() }
             if (mark) markFailed(storage, e.error)

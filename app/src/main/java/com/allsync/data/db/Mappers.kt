@@ -66,6 +66,7 @@ fun StorageEntity.toModel(): Storage {
         pinnedFingerprint = pinnedFingerprint,
         offlineSince = offlineSince?.toLocalDateTime(),
         alertIgnoredAt = alertIgnoredAt?.toLocalDateTime(),
+        connectedUnencrypted = lastError == UNENCRYPTED_MARK,
     )
 }
 

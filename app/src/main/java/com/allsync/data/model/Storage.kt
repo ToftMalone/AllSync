@@ -51,7 +51,20 @@ data class Storage(
     val pinnedFingerprint: String? = null,
     val offlineSince: LocalDateTime? = null,
     val alertIgnoredAt: LocalDateTime? = null,
+    /** SMB : la dernière connexion a dû se faire sans chiffrement (serveur qui le refuse, ou négociation ramenée en 2.1). */
+    val connectedUnencrypted: Boolean = false,
 ) {
+    /**
+     * Mot de passe et fichiers circulent en clair sur le réseau : FTP sans TLS, WebDAV en http, SMB sans chiffrement
+     * (session invitée, ou repli). Signalé dans le détail du stockage, sans bloquer (§12).
+     */
+    val unencrypted: Boolean
+        get() = when (type) {
+            StorageType.FTP, StorageType.WEBDAV -> !secure
+            StorageType.SMB -> connectedUnencrypted || auth == StorageAuth.None
+            else -> false
+        }
+
     /** Part occupée (0..1) quand le stockage donne sa capacité. */
     val usedFraction: Float?
         get() {

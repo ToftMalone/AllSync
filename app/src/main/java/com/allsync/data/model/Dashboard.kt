@@ -117,7 +117,7 @@ data class DashboardSummary(
 /** Résultat de « Tester » dans Ajouter un stockage. */
 sealed interface StorageTestResult {
     /** Joignable et identifiants acceptés ; espace libre et total si le serveur les donne. */
-    data class Ok(val freeBytes: Long?, val totalBytes: Long?) : StorageTestResult
+    data class Ok(val freeBytes: Long?, val totalBytes: Long?, val encrypted: Boolean? = null) : StorageTestResult
 
     /**
      * Premier contact (SFTP, FTPS, WebDAV HTTPS auto-signé) : l'empreinte doit être acceptée par l'utilisateur, puis
