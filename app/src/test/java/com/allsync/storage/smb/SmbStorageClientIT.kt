@@ -162,6 +162,47 @@ class SmbStorageClientIT {
     }
 
     @Test
+    fun `gros fichier en plusieurs blocs en vol, reprise, et source interrompue`() = runBlocking {
+        val c = client()
+        val data = Random(3).nextBytes(9 * 1024 * 1024 + 123)
+        c.upload("/gros", ByteArrayInputStream(data), data.size.toLong())
+        assertEquals(data.size.toLong(), c.stat("/gros")!!.size)
+        assertArrayEquals(data, withContext(Dispatchers.IO) { c.openRead("/gros").use { it.readBytes() } })
+        val from = 5L * 1024 * 1024 + 7
+        assertArrayEquals(
+            data.copyOfRange(from.toInt(), data.size),
+            withContext(Dispatchers.IO) { c.openRead("/gros", from).use { it.readBytes() } },
+        )
+
+        // Source coupée en route (arrêt, réseau du téléphone…) : le temporaire est un préfixe exact, d'un seul tenant.
+        val cut = 6 * 1024 * 1024 + 5
+        val failing = object : java.io.InputStream() {
+            private val inner = ByteArrayInputStream(data, 0, cut)
+            override fun read(): Int = throw UnsupportedOperationException()
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = inner.read(b, off, len)
+                if (n < 0) throw java.io.IOException("source coupée")
+                return n
+            }
+        }
+        val e = runCatching { c.upload("/part", failing, data.size.toLong()) }.exceptionOrNull()
+        assertNotNull(e)
+        val written = c.stat("/part")!!.size
+        assertTrue("$written", written in 0..cut.toLong())
+        assertArrayEquals(
+            data.copyOf(written.toInt()),
+            withContext(Dispatchers.IO) { c.openRead("/part").use { it.readBytes() } },
+        )
+        // Reprise en ajout depuis la taille relue, comme le moteur.
+        c.upload("/part", ByteArrayInputStream(data, written.toInt(), data.size - written.toInt()), append = true)
+        assertArrayEquals(data, withContext(Dispatchers.IO) { c.openRead("/part").use { it.readBytes() } })
+
+        // Flux fermé avant la fin, lectures d'avance en vol : le client reste utilisable.
+        withContext(Dispatchers.IO) { c.openRead("/gros").use { it.read(ByteArray(1000)) } }
+        assertEquals(data.size.toLong(), c.stat("/gros")!!.size)
+    }
+
+    @Test
     fun `liste et erreurs de chemin`() = runBlocking {
         val c = client()
         c.mkdirs("/d/sous")

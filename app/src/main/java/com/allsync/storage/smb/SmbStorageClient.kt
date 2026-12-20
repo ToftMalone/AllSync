@@ -24,8 +24,10 @@ import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.connection.AllSyncSmbjConnection
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
+import com.hierynomus.smbj.share.AllSyncSmbjShare
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
 import kotlinx.coroutines.Dispatchers
@@ -265,9 +267,15 @@ class SmbStorageClient(
                 SMB2CreateDisposition.FILE_OPEN,
                 EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE, SMB2CreateOptions.FILE_SEQUENTIAL_ONLY),
             )
-            f to chunkSize(read = true)
+            f to AllSyncSmbjShare.readBufferSize(sh)
         }
-        return SmbInputStream(file, offset, chunk, p)
+        return SmbPipeline.ReadAheadStream(
+            asyncFile(file, p),
+            offset,
+            chunk,
+            onClose = { file.close() },
+            mapError = { e -> StorageException(translate(e, p), e) },
+        )
     }
 
     override suspend fun upload(
@@ -294,30 +302,10 @@ class SmbStorageClient(
             EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
         )
         file.use { f ->
-            var offset = if (append) f.length else 0L
-            // Blocs de 256 Kio au plus : la progression est signalée au moins à ce rythme (contrat de upload).
-            val buf = ByteArray(minOf(chunkSize(read = false), PROGRESS_STEP.toInt()))
-            var written = 0L
-            var reported = 0L
-            while (true) {
-                val n = source.read(buf)
-                if (n < 0) break
-                if (n == 0) continue
-                var off = 0
-                while (off < n) {
-                    val w = f.write(buf, offset, off, n - off).toInt()
-                    if (w <= 0) throw StorageException(StorageError.Io("SMB : écriture nulle"))
-                    off += w
-                    offset += w
-                }
-                written += n
-                if (written - reported >= PROGRESS_STEP) {
-                    reported = written
-                    onProgress(written)
-                }
-            }
-            if (written != reported || written == 0L) onProgress(written)
+            val start = if (append) f.length else 0L
+            SmbPipeline.write(asyncFile(f, p), source, start, length, AllSyncSmbjShare.writeBufferSize(sh), onProgress)
         }
+        Unit
     }
 
     override suspend fun mkdirs(path: String) = op(path) { sh ->
@@ -446,63 +434,39 @@ class SmbStorageClient(
         null
     }
 
-    private fun chunkSize(read: Boolean): Int {
-        val np = connection?.negotiatedProtocol
-        val max = (if (read) np?.maxReadSize else np?.maxWriteSize) ?: DEFAULT_CHUNK
-        return max.coerceIn(64 * 1024, MAX_CHUNK)
-    }
-
-    /** Lecture à partir d'un décalage, par blocs ; la fermeture ferme le fichier distant. */
-    private inner class SmbInputStream(
-        private val file: File,
-        private var position: Long,
-        chunk: Int,
-        private val path: String,
-    ) : InputStream() {
-        private val buf = ByteArray(chunk)
-        private var len = 0
-        private var pos = 0
-        private var eof = false
-        private var closedStream = false
-
-        private fun fill(): Boolean {
-            if (eof) return false
-            val n = try {
-                file.read(buf, position, 0, buf.size)
-            } catch (e: Exception) {
-                throw StorageException(translate(e, path), e)
+    /** [file] vu par [SmbPipeline] : requêtes asynchrones de smbj, réponses vérifiées comme le fait smbj en synchrone. */
+    private fun asyncFile(file: File, path: String) = object : SmbPipeline.AsyncFile {
+        override fun sendWrite(buf: ByteArray, off: Int, length: Int, fileOffset: Long): SmbPipeline.Pending<Int> {
+            val future = AllSyncSmbjShare.writeAsync(file, buf, off, length, fileOffset)
+            return SmbPipeline.Pending {
+                val r = AllSyncSmbjShare.receive(file, future, REQUEST_TIMEOUT_MS)
+                if (r.header.statusCode != NtStatus.STATUS_SUCCESS.value) throw SMBApiException(r.header, "Write failed for $path")
+                r.bytesWritten
             }
-            if (n <= 0) {
-                eof = true
-                return false
+        }
+
+        override fun writeSync(buf: ByteArray, off: Int, length: Int, fileOffset: Long): Int =
+            file.write(buf, fileOffset, off, length).toInt()
+
+        override fun sendRead(fileOffset: Long, length: Int): SmbPipeline.Pending<ByteArray?> {
+            val future = AllSyncSmbjShare.readAsync(file, fileOffset, length)
+            return SmbPipeline.Pending {
+                val r = AllSyncSmbjShare.receive(file, future, REQUEST_TIMEOUT_MS)
+                when (r.header.statusCode) {
+                    NtStatus.STATUS_SUCCESS.value -> r.data
+                    NtStatus.STATUS_END_OF_FILE.value -> null
+                    else -> throw SMBApiException(r.header, "Read failed for $path")
+                }
             }
-            position += n
-            len = n
-            pos = 0
-            return true
         }
 
-        override fun read(): Int {
-            if (pos >= len && !fill()) return -1
-            return buf[pos++].toInt() and 0xFF
+        override fun canSend(bytes: Int): Boolean {
+            val c = connection ?: return false
+            // smbj n'accorde à une requête tous ses crédits que s'il en reste davantage (Connection.send).
+            return AllSyncSmbjConnection.availableCredits(c) > 1 + (bytes - 1) / CREDIT_BYTES
         }
 
-        override fun read(b: ByteArray, off: Int, l: Int): Int {
-            if (l == 0) return 0
-            if (pos >= len && !fill()) return -1
-            val n = minOf(l, len - pos)
-            System.arraycopy(buf, pos, b, off, n)
-            pos += n
-            return n
-        }
-
-        override fun available(): Int = len - pos
-
-        override fun close() {
-            if (closedStream) return
-            closedStream = true
-            runCatching { file.close() }
-        }
+        override fun setLength(length: Long) = file.setLength(length)
     }
 
     /**
@@ -543,14 +507,19 @@ class SmbStorageClient(
             // leur propre délai (withTimeout) et l'ouverture le sien (ConnectTimeoutSocketFactory).
             .withSoTimeout(0)
             .withSocketFactory(ConnectTimeoutSocketFactory)
+            // Requêtes READ/WRITE jusqu'à ce bloc (smbj prend le minimum avec ce que le serveur a négocié).
+            .withReadBufferSize(IO_CHUNK)
+            .withWriteBufferSize(IO_CHUNK)
             .build()
 
         const val DEFAULT_PORT = 445
         const val CONNECT_TIMEOUT_MS = 30_000
         const val REQUEST_TIMEOUT_S = 60L
-        const val PROGRESS_STEP = 256L * 1024
-        const val DEFAULT_CHUNK = 1024 * 1024
-        const val MAX_CHUNK = 4 * 1024 * 1024
+        const val REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000
+        /** Taille visée d'une requête READ/WRITE ; avec [SmbPipeline.DEPTH] en vol, de quoi couvrir l'aller-retour. */
+        const val IO_CHUNK = 2 * 1024 * 1024
+        /** Octets couverts par un crédit SMB 2.1+. */
+        private const val CREDIT_BYTES = 65_536
 
         private val GONE = setOf(
             NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
