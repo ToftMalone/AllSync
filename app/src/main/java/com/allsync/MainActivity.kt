@@ -4,6 +4,7 @@ package com.allsync
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.Context
 import android.os.Bundle
 import android.view.SurfaceView
 import android.view.View
@@ -14,9 +15,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.allsync.ui.AllSyncApp
+import com.allsync.util.inAppLocale
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+
+    // L'app est en français seul, pluriels compris, quelle que soit la langue du téléphone.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase.inAppLocale())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
