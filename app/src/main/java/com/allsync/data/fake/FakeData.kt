@@ -264,12 +264,13 @@ internal object FakeData {
 /**
  * Les situations des maquettes :
  * - [Step1] : les 17 écrans de la Direction A (étape 1) ;
- * - [Attention] : `docs/design/A2/TableauDeBord-attention` et `Jobs` (3 choses à vérifier : 2 conflits de
+ * - [Attention] : l'Accueil en rouge (`TableauDeBord-probleme`) et `Jobs` (3 choses à vérifier : 2 conflits de
  *   Sauvegardes, le serveur FTP injoignable depuis 3 jours, 12 photos non copiées) ;
  * - [AllGood] : `docs/design/A2/TableauDeBord-ok` (tout est à jour, aucune synchro en cours) ;
+ * - [Warning] : un léger souci seulement (les 2 conflits de Sauvegardes, Documents en cours) : l'Accueil en orange ;
  * - [Migrated] : [Attention] plus un job de la v0.1 à recréer (« Archives », du serveur vers le NAS), désactivé.
  */
-enum class FakeScenario { Step1, Attention, AllGood, Migrated }
+enum class FakeScenario { Step1, Attention, AllGood, Warning, Migrated }
 
 /** Les données de [scenario] à partir de celles de l'étape 1. */
 internal fun FakeData.forScenario(
@@ -287,7 +288,7 @@ internal fun FakeData.forScenario(
         when (s.id) {
             FakeIds.SERVEUR -> s.copy(freeBytes = 312 * go, totalBytes = 495 * go)
             FakeIds.NEXTCLOUD -> s.copy(freeBytes = 18 * go, totalBytes = 64 * go)
-            FakeIds.FTP -> if (scenario == FakeScenario.AllGood) {
+            FakeIds.FTP -> if (scenario == FakeScenario.AllGood || scenario == FakeScenario.Warning) {
                 s.copy(status = StorageStatus.Online, lastSeenAt = now, freeBytes = 96 * go, totalBytes = 175 * go)
             } else {
                 s.copy(offlineSince = now.minusDays(3))
@@ -312,13 +313,15 @@ internal fun FakeData.forScenario(
             jobs.map {
                 when (it.id) {
                     FakeIds.JOB_PHOTOS -> it.copy(nextRunAt = photosNext)
-                    FakeIds.JOB_DOCUMENTS -> it.copy(status = JobStatus.Ok)
-                    FakeIds.JOB_SAUVEGARDES -> it.copy(status = JobStatus.Ok, pendingConflicts = 0, lastRunAt = today.atTime(3, 0))
+                    FakeIds.JOB_DOCUMENTS -> if (scenario == FakeScenario.Warning) it else it.copy(status = JobStatus.Ok)
+                    FakeIds.JOB_SAUVEGARDES -> if (scenario == FakeScenario.Warning) it
+                    else it.copy(status = JobStatus.Ok, pendingConflicts = 0, lastRunAt = today.atTime(3, 0))
                     else -> it
                 }
             },
-            history.map {
-                if (it.runId == FakeIds.RUN_SAUVEGARDES) {
+            // Orange : Documents se synchronise (sa ligne de 21:24 n'existe pas encore), Sauvegardes garde ses conflits.
+            history.filterNot { scenario == FakeScenario.Warning && it.runId == FakeIds.RUN_DOCUMENTS }.map {
+                if (it.runId == FakeIds.RUN_SAUVEGARDES && scenario == FakeScenario.AllGood) {
                     it.copy(
                         at = today.atTime(3, 0), outcome = RunOutcome.Success, conflicts = 0, sent = 1_204,
                         sentBytes = 2_300_000_000L, duration = Duration.ofSeconds(312),

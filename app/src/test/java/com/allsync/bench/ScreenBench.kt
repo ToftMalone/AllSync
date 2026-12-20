@@ -123,7 +123,8 @@ class ScreenBench {
         AppClock.now = { BenchNow }
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
-            "tableauDeBordAttention", "jobs" -> FakeScenario.Attention
+            "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs" -> FakeScenario.Attention
+            "tableauDeBordAttention", "tableauDeBordAttentionFeuille" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
             "tableauDeBordOk" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
@@ -150,8 +151,17 @@ class ScreenBench {
 
     // ---- 1 · Synchroniser ----------------------------------------------------------------------------------------
 
-    /** Onglet Accueil (maquettes A2) : quelque chose à vérifier, puis tout va bien. */
+    /**
+     * Onglet Accueil minimaliste : un léger souci (orange, les conflits de Sauvegardes, Documents en cours), un
+     * problème (rouge, le serveur FTP injoignable), puis tout va bien ; « Voir » ouvre la feuille « À vérifier ».
+     */
     @Test fun tableauDeBordAttention() = shell("TableauDeBord-attention")
+
+    @Test fun tableauDeBordAttentionFeuille() = shell("TableauDeBord-attention-feuille", interact = { openAlertsSheet() })
+
+    @Test fun tableauDeBordProbleme() = shell("TableauDeBord-probleme")
+
+    @Test fun tableauDeBordProblemeFeuille() = shell("TableauDeBord-probleme-feuille", interact = { openAlertsSheet() })
 
     @Test fun tableauDeBordOk() = shell("TableauDeBord-ok")
 
@@ -281,6 +291,11 @@ class ScreenBench {
     }
 
     // ---- Outils --------------------------------------------------------------------------------------------------
+
+    /** Touche « Voir » sous l'état de l'Accueil. */
+    private fun openAlertsSheet() {
+        rule.onNodeWithText("Voir").performClick()
+    }
 
     /** Le job Photos de la maquette, comme s'il était en cours de création. */
     private fun photosDraft(): JobDraft = JobDraft.from(checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS)))
