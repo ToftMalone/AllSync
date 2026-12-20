@@ -150,7 +150,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 InvalidJobCard(invalid, onRecreate = { vm.recreateJob(jobId) }, modifier = Modifier.padding(top = 12.dp))
             } else if (!job.enabled) {
                 Text(
-                    stringResource(R.string.sync_job_disabled_hint),
+                    stringResource(if (job.method.isMirror) R.string.sync_job_disabled_mirror_hint else R.string.sync_job_disabled_hint),
                     Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
                     style = rf(13, 18), color = cs.onSurfaceVariant,
                 )

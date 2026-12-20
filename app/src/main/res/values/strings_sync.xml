@@ -94,6 +94,7 @@
     <string name="sync_menu_enable">Réactiver</string>
     <string name="sync_job_enabled_toast">Job réactivé</string>
     <string name="sync_job_disabled_toast">Job désactivé\u202F: il ne se lance plus tout seul</string>
+    <string name="sync_job_disabled_mirror_hint">En pause\u202F: la première synchro d’un miroir supprime du dossier de destination ce qui n’est pas dans la source. Vérifie les deux dossiers, puis lance « Analyser » ou « Synchroniser » quand tu es prêt.</string>
     <string name="sync_job_disabled_hint">Désactivé\u202F: ni planification ni déclencheur. « Synchroniser » le lance quand même.</string>
     <plurals name="sync_file_errors_more">
         <item quantity="one">et %1$s autre</item>
