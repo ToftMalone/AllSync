@@ -847,6 +847,19 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertNull(conflicts(id).single().choice)
     }
 
+    @Test
+    fun `anciennes versions - la plus recente est gardee meme dans la meme seconde`() {
+        src.write("/Photos/a.txt", "v1", t1)
+        val id = job(SyncMode.Miroir, keepVersions = 1)
+        sync(id)
+        src.write("/Photos/a.txt", "v2", t2)
+        sync(id) // version « v1 »
+        src.write("/Photos/a.txt", "v3", t3)
+        sync(id) // version « v2 », même horodatage (horloge figée) : suffixe -2
+        val kept = versions(dst, "/Backup")
+        assertEquals(1, kept.size)
+        assertEquals("v2", dst.read("/Backup/.allsync/versions/" + kept.single()))
+    }
 
 
 }

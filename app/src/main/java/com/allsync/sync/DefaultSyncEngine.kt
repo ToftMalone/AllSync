@@ -1306,7 +1306,7 @@ class DefaultSyncEngine(
             for ((kind, dir) in versionDirs) {
                 val side = s.side(kind)
                 try {
-                    val files = side.client.list(dir).filter { !it.isDirectory }.sortedByDescending { it.name }
+                    val files = side.client.list(dir).filter { !it.isDirectory }.sortedWith(versionOrder.reversed())
                     files.drop(setup.keepVersions).forEach { side.client.delete(it.path) }
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) return
@@ -1401,6 +1401,19 @@ class DefaultSyncEngine(
             val d = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             return "sig:" + Sha256.hex(d).take(16)
         }
+
+        private val VERSION_NAME = Regex("""\.(\d{8}-\d{6})(?:-(\d+))?""")
+
+        /**
+         * Ordre des anciennes versions, de la plus ancienne à la plus récente : par horodatage du nom puis par numéro
+         * (`a.20261220-101500.txt` < `a.20261220-101500-2.txt`), et pas par ordre alphabétique (où `-` passe avant `.`).
+         */
+        internal val versionOrder: Comparator<RemoteEntry> = compareBy<RemoteEntry>(
+            { VERSION_NAME.findAll(it.name).lastOrNull()?.groupValues?.get(1) ?: "" },
+            { VERSION_NAME.findAll(it.name).lastOrNull()?.groupValues?.get(2)?.toIntOrNull() ?: 1 },
+            { it.modifiedAt ?: 0L },
+            { it.name },
+        )
 
         internal fun nested(a: String, b: String): Boolean =
             StoragePaths.relativize(a, b) != null || StoragePaths.relativize(b, a) != null
