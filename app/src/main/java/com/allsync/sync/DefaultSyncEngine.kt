@@ -1268,7 +1268,8 @@ class DefaultSyncEngine(
                 to.client.rename(to.abs(toRel), to.abs(conflictRel))
             }
             val copied = try {
-                copyFile(a.key, from, to, fromRel, toRel, fromEntry, null, checkTarget = false, item = item)
+                copyFile(a.key, from, to, fromRel, toRel, fromEntry, null, checkTarget = false, item = item,
+                    verifyFinal = setup.method.deletesAfterTransfer)
             } catch (e: Exception) {
                 // Remet la version renommée à sa place si la copie n'a pas abouti.
                 withContext(NonCancellable) {
@@ -1346,7 +1347,8 @@ class DefaultSyncEngine(
             copiedBefore(a.key, from, fromRel, to, toRel)?.let { (f, t) ->
                 if (verifiedCopy(from, fromRel, f, to, toRel, t)) return deleteSent(a.key, from, fromRel, f)
             }
-            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item)
+            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item,
+                verifyFinal = true)
             if (r !is CopyResult.Copied) return r.result
             // copyFile a vérifié le temporaire (taille, empreinte avec l'option) avant de le mettre en place ; on
             // revérifie le fichier final avant de supprimer quoi que ce soit.
@@ -1478,6 +1480,7 @@ class DefaultSyncEngine(
             expectedTo: RemoteEntry?,
             checkTarget: Boolean,
             item: RunItemEntity?,
+            verifyFinal: Boolean = false,
         ): CopyResult {
             guardWrite(toRel)
             val name = StoragePaths.name(toRel)
@@ -1611,9 +1614,11 @@ class DefaultSyncEngine(
                 }
             }
 
-            // 8. État. Un renommage garde la taille et la date : le `stat` du temporaire suffit. Sauf en WebDAV
-            // (ETag connu), où l'ETag peut changer avec le déplacement : on relit le fichier final.
-            val written = if (temp.etag == null) temp.copy(path = finalPath) else
+            // 8. État. Un renommage garde la taille et la date : le `stat` du temporaire suffit pour une simple copie.
+            // On relit le fichier final en WebDAV (ETag connu), où l'ETag peut changer avec le déplacement, et quand
+            // la source sera supprimée ensuite ([verifyFinal]) : c'est ce fichier-là, pas le temporaire, qui doit
+            // être vérifié avant de supprimer quoi que ce soit.
+            val written = if (temp.etag == null && !verifyFinal) temp.copy(path = finalPath) else
                 to.client.stat(finalPath) ?: throw StorageException(StorageError.Io("fichier final absent"))
             return CopyResult.Copied(src, written, fromRel, toRel, hash)
         }

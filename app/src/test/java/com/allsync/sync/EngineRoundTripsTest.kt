@@ -194,6 +194,30 @@ class EngineRoundTripsTest : EngineTestBase() {
         val failure = out.failure.toString()
         assertTrue(failure, "/Photos" in failure && "/Backup" !in failure)
     }
+    @Test
+    fun `envoyer puis supprimer - le fichier final est revu, la source reste s'il a change apres le renommage`() {
+        src.write("/Photos/a.txt", "contenu complet", t1)
+        val id = job(SyncMethod.SendThenDelete)
+        val inner = HookedFactory(mapOf(1L to src, 2L to dst), hooks)
+        // Juste après la mise en place, un autre client du NAS tronque le fichier final.
+        engine = DefaultSyncEngine(db, AfterRenameFactory(inner) { to ->
+            if (to == "/Backup/a.txt") dst.write(to, "tronq", t1)
+        }, { now }, listOf(0L, 0L))
+        val out = sync(id)
+        assertTrue(out.state != RunState.Success)
+        assertEquals("contenu complet", src.read("/Photos/a.txt"))
+    }
+
+    @Test
+    fun `envoyer puis supprimer - copie intacte, source supprimee`() {
+        src.write("/Photos/a.txt", "contenu complet", t1)
+        val id = job(SyncMethod.SendThenDelete)
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("contenu complet", dst.read("/Backup/a.txt"))
+        assertEquals(null, src.read("/Photos/a.txt"))
+    }
+
 }
 
 /** Compte les appels de chaque client, par stockage et par opération. */
@@ -220,4 +244,20 @@ private class Counting(private val d: StorageClient, private val hit: (String) -
     ) = hit("upload").let { d.upload(path, source, length, append, onProgress) }
     override suspend fun openRead(path: String, offset: Long) = hit("openRead").let { d.openRead(path, offset) }
     override suspend fun delete(path: String) = hit("delete").let { d.delete(path) }
+}
+
+/** Appelle [after] avec la destination de chaque renommage réussi. */
+private class AfterRenameFactory(
+    private val inner: StorageClientFactory,
+    private val after: (String) -> Unit,
+) : StorageClientFactory {
+    override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
+        val d = inner.create(storage, secret)
+        return object : StorageClient by d {
+            override suspend fun rename(from: String, to: String, replace: Boolean) {
+                d.rename(from, to, replace)
+                after(to)
+            }
+        }
+    }
 }
