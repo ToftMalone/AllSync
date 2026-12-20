@@ -111,6 +111,59 @@ class SyncMethodsEngineTest : EngineTestBase() {
     }
 
     @Test
+    fun `envoyer puis supprimer - fichier vide contre autre version, choix Telephone applique`() {
+        src.write("/Photos/a.txt", "", t2)
+        dst.write("/Backup/a.txt", "NAS content", t1)
+        val id = job(SyncMethod.SendThenDelete)
+        assertEquals(RunState.Conflicts, sync(id).state)
+        runBlocking { db.conflicts().setChoice(conflicts(id).single().id, "Local") }
+        // Le plan de l'écran Analyse (choix relus) et l'exécution appliquent le choix : copie réelle, pas « déjà copié ».
+        assertTrue(analyze(id).actions.single { it.key == "a.txt" }.let { !it.alreadyCopied })
+        assertEquals(RunState.Success, sync(id).state)
+        assertEquals("", dst.read("/Backup/a.txt"))
+        assertNull("supprimé du téléphone après la copie vérifiée", src.read("/Photos/a.txt"))
+        assertEquals(1, versions(dst, "/Backup").size)
+        assertTrue(conflicts(id).isEmpty())
+    }
+
+    @Test
+    fun `envoyer puis supprimer - fichier vide et politique Telephone gagne = envoye puis supprime`() {
+        src.write("/Photos/a.txt", "", t2)
+        dst.write("/Backup/a.txt", "NAS content", t1)
+        val id = job(SyncMethod.SendThenDelete, ConflictPolicy.LocalWins)
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("", dst.read("/Backup/a.txt"))
+        assertNull(src.read("/Photos/a.txt"))
+        assertEquals(1, run(out.runId).sent)
+    }
+
+    @Test
+    fun `envoyer puis supprimer - fichier vide identique des deux cotes = supprime sans recopier`() {
+        src.write("/Photos/a.txt", "", t1)
+        dst.write("/Backup/a.txt", "", t1)
+        val id = job(SyncMethod.SendThenDelete)
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertNull(src.read("/Photos/a.txt"))
+        assertEquals("", dst.read("/Backup/a.txt"))
+        assertEquals("pas compté comme envoyé", 0, run(out.runId).sent)
+    }
+
+    @Test
+    fun `reception puis suppression - fichier distant vide, choix Distant applique`() {
+        dst.write("/Backup/a.txt", "", t2)
+        src.write("/Photos/a.txt", "téléphone", t1)
+        val id = job(SyncMethod.ReceiveThenDelete)
+        assertEquals(RunState.Conflicts, sync(id).state)
+        runBlocking { db.conflicts().setChoice(conflicts(id).single().id, "Remote") }
+        assertEquals(RunState.Success, sync(id).state)
+        assertEquals("", src.read("/Photos/a.txt"))
+        assertNull("supprimé du distant après la copie vérifiée", dst.read("/Backup/a.txt"))
+        assertTrue(conflicts(id).isEmpty())
+    }
+
+    @Test
     fun `envoyer puis supprimer - Garder les deux`() {
         src.write("/Photos/a.jpg", "téléphone", t2)
         dst.write("/Backup/a.jpg", "NAS", t1)

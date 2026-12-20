@@ -515,8 +515,10 @@ class DefaultSyncEngine(
         val d = c.destination
         val path = (if (readsDestination(session.setup, type)) d?.rel ?: s?.rel else s?.rel ?: d?.rel)
             ?: c.base?.path ?: c.key
-        val size = actionSize(session.setup, type, s?.entry, d?.entry, identical = c.situation == Situation.Identical)
-        return PlannedAction(c.key, path, type, isDir, s?.entry, d?.entry, if (isDir) 0 else size)
+        val alreadyCopied = !isDir && c.situation == Situation.Identical &&
+            (type == ActionType.MoveToDestination && d != null || type == ActionType.MoveToSource && s != null)
+        val size = actionSize(session.setup, type, s?.entry, d?.entry, alreadyCopied)
+        return PlannedAction(c.key, path, type, isDir, s?.entry, d?.entry, if (isDir) 0 else size, alreadyCopied)
     }
 
     /** L'action lit (ou vise) le côté distant : chemin et date attendue pris de ce côté. */
@@ -527,15 +529,15 @@ class DefaultSyncEngine(
     }
 
     /**
-     * Octets à transférer. Un déplacement dont la copie est déjà faite ([identical] : le côté qui reçoit a le même
-     * fichier) ne transfère rien : 0, et c'est à cela que l'exécution reconnaît qu'il ne reste qu'à supprimer.
+     * Octets à transférer. Un déplacement dont la copie est déjà faite ([alreadyCopied], voir
+     * [PlannedAction.alreadyCopied]) ne transfère rien : 0.
      */
-    private fun actionSize(setup: Setup, type: ActionType, s: RemoteEntry?, d: RemoteEntry?, identical: Boolean): Long =
+    private fun actionSize(setup: Setup, type: ActionType, s: RemoteEntry?, d: RemoteEntry?, alreadyCopied: Boolean): Long =
         when (type) {
             ActionType.CopyToDestination -> s?.size ?: 0
             ActionType.CopyToSource -> d?.size ?: 0
-            ActionType.MoveToDestination -> if (identical && d != null) 0 else s?.size ?: 0
-            ActionType.MoveToSource -> if (identical && s != null) 0 else d?.size ?: 0
+            ActionType.MoveToDestination -> if (alreadyCopied) 0 else s?.size ?: 0
+            ActionType.MoveToSource -> if (alreadyCopied) 0 else d?.size ?: 0
             ActionType.KeepBoth -> when (setup.method.direction) {
                 SyncDirection.TwoWay -> (s?.size ?: 0) + (d?.size ?: 0)
                 SyncDirection.Send -> s?.size ?: 0
@@ -858,13 +860,14 @@ class DefaultSyncEngine(
                     ?: return@map null
                 // Choix impossible à appliquer (fichier contre dossier) : de nouveau « À trancher ».
                 if (type == ActionType.Conflict && choice != null) db.conflicts().setChoice(row.id, null)
-                val size = if (a.isDirectory) 0 else actionSize(setup, type, a.source, a.destination, identical = false)
+                // Un conflit tranché n'est jamais une copie déjà faite : le fichier est réellement transféré.
+                val size = if (a.isDirectory) 0 else actionSize(setup, type, a.source, a.destination, alreadyCopied = false)
                 val path = if (readsDestination(setup, type)) {
                     a.destination?.let { session!!.dst.rel(it) } ?: a.path
                 } else {
                     a.source?.let { session!!.src.rel(it) } ?: a.path
                 }
-                a.copy(type = type, size = size, path = path)
+                a.copy(type = type, size = size, path = path, alreadyCopied = false)
             }.filterNotNull().sortedWith(PlanOrder.comparator)
             return plan.copy(actions = actions)
         }
@@ -1008,8 +1011,8 @@ class DefaultSyncEngine(
                 noSpaceStreak = 0
             }
             val done = result == ItemResult.Done
-            // Un déplacement dont la copie était déjà faite (taille 0 au plan, l'autre côté déjà là) n'a rien transféré.
-            val moved = a.size > 0 || (if (a.type == ActionType.MoveToDestination) a.destination else a.source) == null
+            // Un déplacement dont la copie était déjà faite n'a rien transféré.
+            val moved = !a.alreadyCopied
             val sent = done && !a.isDirectory && (a.type == ActionType.CopyToDestination ||
                 (a.type == ActionType.MoveToDestination && moved) || (a.type == ActionType.KeepBoth && !setup.receives))
             val received = done && !a.isDirectory && (a.type == ActionType.CopyToSource ||
@@ -1237,7 +1240,7 @@ class DefaultSyncEngine(
         /**
          * « … puis supprimer » (docs/spec/etape2.md §5.3) : copie du côté [from] (qui envoie) vers [to], copie
          * vérifiée (taille, + SHA-256 avec l'option), puis seulement alors suppression du fichier envoyé. Si [to] a
-         * déjà le même fichier (plan : taille 0 et fichier présent des deux côtés), il ne reste que la vérification et
+         * déjà le même fichier (plan : [PlannedAction.alreadyCopied]), il ne reste que la vérification et
          * la suppression ; s'il en a une autre version, rien n'est supprimé (conflit). Une coupure à n'importe quel
          * moment laisse au pire le fichier des deux côtés, jamais d'aucun.
          */
@@ -1255,8 +1258,7 @@ class DefaultSyncEngine(
             val toRel = targetRel(from, to, fromEntry, toEntry, a.path)
             guardWrite(fromRel)
             check(fromRel.isNotEmpty()) { "suppression de la racine refusée" }
-            val alreadyCopied = toEntry != null && !toEntry.isDirectory && a.size == 0L
-            if (alreadyCopied) {
+            if (a.alreadyCopied && toEntry != null && !toEntry.isDirectory) {
                 val src = from.client.stat(from.abs(fromRel)) ?: run {
                     forget(a)
                     return ItemResult.Skipped("source disparue")

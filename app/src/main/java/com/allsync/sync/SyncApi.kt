@@ -144,6 +144,12 @@ data class PlannedAction(
     val source: RemoteEntry?,
     val destination: RemoteEntry?,
     val size: Long = 0,
+    /**
+     * Déplacement (« … puis supprimer ») dont la copie est déjà faite : le côté qui reçoit a le même fichier à
+     * l'analyse (situation « identique »). Il ne reste qu'à vérifier puis supprimer. Jamais déduit de [size], qui vaut
+     * aussi 0 pour un fichier vide.
+     */
+    val alreadyCopied: Boolean = false,
 )
 
 /**
