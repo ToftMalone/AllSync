@@ -48,6 +48,8 @@ import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncPlan
 import com.allsync.system.SystemStatus
 import com.allsync.util.AppClock
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -202,7 +204,14 @@ class RealRepository(
         }
         val id = existing?.let { entity.id } ?: dao.insert(entity.copy(id = 0))
         when {
-            secret != null -> secrets.put(id, secret)
+            // Coffre indisponible (Keystore en panne) : le stockage est gardé, le mot de passe sera redemandé.
+            secret != null -> try {
+                secrets.put(id, secret)
+            } catch (e: GeneralSecurityException) {
+                Unit
+            } catch (e: IOException) {
+                Unit
+            }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
         return id

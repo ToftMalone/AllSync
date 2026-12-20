@@ -152,13 +152,29 @@ class TinkSecretStore(
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(MASTER_KEY_ALIAS)
             }.getOrDefault(true)
 
-            private fun build(): Aead = AndroidKeysetManager.Builder()
-                .withSharedPref(context, KEYSET_NAME, KEYSET_PREFS)
-                .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
-                .withMasterKeyUri(MASTER_KEY_URI)
-                .build()
-                .keysetHandle
-                .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+            private fun build(): Aead {
+                val manager = AndroidKeysetManager.Builder()
+                    .withSharedPref(context, KEYSET_NAME, KEYSET_PREFS)
+                    .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
+                    .withMasterKeyUri(MASTER_KEY_URI)
+                    .build()
+                requireKeystore(manager.isUsingKeystore) {
+                    Log.w(TAG, "Keystore indisponible : clé du coffre refusée")
+                    context.getSharedPreferences(KEYSET_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+                }
+                return manager.keysetHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+            }
+        }
+
+        /**
+         * Tink se rabat sans rien dire sur une clé écrite en clair quand le Keystore ne répond pas : elle ne protégerait
+         * rien (elle est posée à côté des secrets). Elle est effacée ([wipe]) et le coffre refuse de servir ; les mots
+         * de passe seront redemandés.
+         */
+        internal fun requireKeystore(usingKeystore: Boolean, wipe: () -> Unit) {
+            if (usingKeystore) return
+            wipe()
+            throw GeneralSecurityException("Keystore indisponible")
         }
 
         /** Sérialise le secret (le tableau rendu est à effacer après usage). */

@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
@@ -96,5 +97,17 @@ class TinkSecretStoreTest {
     @Test
     fun to_string_never_shows_the_secret() {
         assertFalse(StorageSecret.Password("hunter2".toCharArray()).toString().contains("hunter2"))
+    }
+
+    @Test
+    fun `une cle tink ecrite en clair faute de keystore est effacee et refusee`() {
+        var wiped = false
+        try {
+            TinkSecretStore.requireKeystore(usingKeystore = false) { wiped = true }
+            fail("Le coffre aurait dû refuser une clé non protégée")
+        } catch (e: java.security.GeneralSecurityException) {
+            assertTrue(wiped)
+        }
+        TinkSecretStore.requireKeystore(usingKeystore = true) { throw AssertionError("rien à effacer") }
     }
 }
