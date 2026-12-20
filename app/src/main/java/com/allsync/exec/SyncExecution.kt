@@ -69,11 +69,16 @@ internal class SyncExecution(
         return outcomes
     }
 
-    private suspend fun runOne(run: QueuedRun): SyncOutcome? = coroutineScope {
-        val job = db.jobs().get(run.jobId) ?: return@coroutineScope null
+    private suspend fun runOne(run: QueuedRun): SyncOutcome? {
+        val job = db.jobs().get(run.jobId) ?: return null
+        // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
+        return RunLocks.shared.holding(context) { runJob(run, job.name) }
+    }
+
+    private suspend fun runJob(run: QueuedRun, jobName: String): SyncOutcome? = coroutineScope {
         current = run
-        val renderer = ProgressRenderer(job.name, run.jobId)
-        SyncNotifications.notify(context, notificationId, SyncNotifications.preparing(context, job.name, run.jobId))
+        val renderer = ProgressRenderer(jobName, run.jobId)
+        SyncNotifications.notify(context, notificationId, SyncNotifications.preparing(context, jobName, run.jobId))
         // Pause / Reprendre (depuis l'app ou la notification) : la notification change tout de suite.
         val pauseWatcher = launch {
             registry.runs.map { it[run.jobId]?.paused }.distinctUntilChanged().drop(1).collect { renderer.post(true) }

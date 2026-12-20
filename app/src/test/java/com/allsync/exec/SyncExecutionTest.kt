@@ -118,6 +118,8 @@ class SyncExecutionTest {
         }
         waitUntil { started.size == 1 }
         assertEquals(listOf(a), started.toList())
+        // Processeur et Wi-Fi éveillés pendant la synchro.
+        assertEquals(1, RunLocks.shared.holderCount)
         // « Arrêter » c avant qu'elle commence : elle sera sautée.
         launcher.stop(c)
         // « Arrêter » a pendant qu'elle tourne : arrêt utilisateur, b part ensuite.
@@ -129,6 +131,8 @@ class SyncExecutionTest {
         val outcomes = withTimeout(5_000) { done.await() }
         assertEquals(listOf(b), outcomes.map { it.jobId })
         assertEquals(listOf(a, b), started.toList())
+        // Rendus après l'arrêt de a comme après la fin de b.
+        assertEquals(0, RunLocks.shared.holderCount)
         assertEquals(emptyMap<Long, Any>(), registry.runs.value)
     }
 

@@ -53,7 +53,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         try {
             if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.localPath)) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
-            val outcome = runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
+            // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
+            val outcome = RunLocks.shared.holding(applicationContext) {
+                runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
+            }
             if (outcome == null && c.registry.isRunning(jobId)) {
                 // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
                 // main) : une reprise ou un rattrapage réessaie plus tard au lieu de se perdre.
