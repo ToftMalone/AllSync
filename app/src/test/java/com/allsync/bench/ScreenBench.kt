@@ -38,12 +38,26 @@ import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.Side
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import com.allsync.nav.Tab
 import com.allsync.ui.MainShell
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
+import com.allsync.ui.screens.create.CustomIntervalFields
+import com.allsync.data.model.IntervalInput
+import com.allsync.data.model.IntervalUnit
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.allsync.ui.screens.onboarding.BienvenueScreen
 import com.allsync.ui.screens.onboarding.OnboardingFlow
 import com.allsync.ui.screens.onboarding.PermissionsScreen
@@ -236,6 +250,32 @@ class ScreenBench {
         vm.startDraft(photosDraft().let { it.copy(triggers = it.triggers.copy(chargingOnly = false)) })
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
+    }
+
+    /** « Planifier » touché : les quatre choix rapides et « Personnalisé… » (ici choisi : toutes les 1 h 30). */
+    @Test fun nouveau2Planifier() = shell("Nouveau2-planifier", interact = { rule.onNodeWithText("Planifier").performClick() }) {
+        vm.startDraft(photosDraft().let { it.copy(triggers = it.triggers.copy(interval = SyncInterval(90))) })
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    /**
+     * « Personnalisé… » : le contenu du dialogue (le nombre, son unité, l'erreur dessous), posé sur une carte de
+     * dialogue. Le vrai dialogue n'est pas capturé : son champ prend le focus et Robolectric n'est alors jamais au repos.
+     */
+    @Test fun nouveau2Personnalise() = shot("Nouveau2-personnalise") {
+        Box(Modifier.fillMaxSize().background(Color(0x52000000)), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.width(312.dp).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(24.dp),
+            ) {
+                Text("Intervalle personnalisé", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
+                Box(Modifier.padding(top = 16.dp)) {
+                    CustomIntervalFields(
+                        "10", {}, IntervalUnit.Minutes, {}, IntervalInput.parse("10", IntervalUnit.Minutes), onDone = {},
+                    )
+                }
+            }
+        }
     }
 
     /** « Envoyer puis supprimer » : l'avertissement de suppression après transfert, sous le groupe Envoi. */
