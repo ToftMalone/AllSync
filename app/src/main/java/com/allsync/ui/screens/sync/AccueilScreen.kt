@@ -242,7 +242,7 @@ private fun RunningHero(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(cs.primary), contentAlignment = Alignment.Center) {
-            Symbol(Sym.Sync, tint = cs.onPrimary, description = null)
+            Symbol(Sym.Sync, filled = true, tint = cs.onPrimary, description = null)
         }
         Column(Modifier.weight(1f)) {
             Text(

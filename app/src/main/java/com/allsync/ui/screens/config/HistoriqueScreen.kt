@@ -253,7 +253,7 @@ private fun HistoryRow(
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(roles.container),
                 contentAlignment = Alignment.Center,
-            ) { Symbol(type.shapeSpec().icon, size = 20.dp, tint = roles.onContainer, description = null) }
+            ) { Symbol(type.shapeSpec().icon, size = 20.dp, filled = true, tint = roles.onContainer, description = null) }
             Column(Modifier.weight(1f)) {
                 Text(
                     stringResource(
@@ -280,7 +280,7 @@ private fun HistoryRow(
                     bg = cs.errorContainer, fg = cs.onErrorContainer,
                 )
                 RunOutcome.Failed -> Symbol(
-                    Sym.Error, size = 24.dp, tint = cs.error,
+                    Sym.Error, size = 24.dp, filled = true, tint = cs.error,
                     description = stringResource(R.string.cfg_history_failed),
                 )
             }

@@ -97,7 +97,7 @@ fun ConflictCard(
             Box(
                 Modifier.size(thumb).clip(RoundedCornerShape(thumbRadius)).background(cs.errorContainer),
                 contentAlignment = Alignment.Center,
-            ) { Symbol(conflict.kind.icon(), size = if (expanded) 24.dp else 20.dp, tint = cs.onErrorContainer, description = null) }
+            ) { Symbol(conflict.kind.icon(), size = if (expanded) 24.dp else 20.dp, filled = true, tint = cs.onErrorContainer, description = null) }
             Column(Modifier.weight(1f)) {
                 Text(
                     conflict.fileName, style = if (expanded) rf(15, 20, 600) else rf(14, 20, 600),

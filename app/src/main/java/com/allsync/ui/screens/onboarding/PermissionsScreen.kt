@@ -233,7 +233,7 @@ private fun PermCard(
                         .clip(RoundedCornerShape(corner))
                         .background(boxBg),
                 )
-                Symbol(perm.icon, size = 24.dp, tint = boxFg, description = null)
+                Symbol(perm.icon, size = 24.dp, filled = true, tint = boxFg, description = null)
             }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(perm.title), style = rf(15, 20, 600), color = fg)

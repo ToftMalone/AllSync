@@ -276,7 +276,8 @@ private fun TypeTile(type: StorageType, selected: Boolean, onClick: () -> Unit, 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
-        Symbol(type.shapeSpec().icon, size = 20.dp, tint = icon, description = null)
+        // Comme le SegmentedRow d'ART : l'icône se remplit sur la tuile choisie.
+        Symbol(type.shapeSpec().icon, size = 20.dp, filled = selected, tint = icon, description = null)
         Text(typeLabel(type), style = rf(13, 18, 600), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

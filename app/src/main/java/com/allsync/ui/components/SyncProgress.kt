@@ -142,7 +142,7 @@ private fun durationText(d: Duration): String {
 @Composable
 private fun CountChip(icon: String?, text: String) {
     BadgeRow(cs.surfaceContainerLowest, height = 32.dp, padding = 12.dp) {
-        if (icon != null) Symbol(icon, size = 16.dp, tint = cs.onSurface, description = null)
+        if (icon != null) Symbol(icon, size = 16.dp, filled = true, tint = cs.onSurface, description = null)
         Text(text, style = rf(13, 18, 600), color = cs.onSurface, maxLines = 1)
     }
 }

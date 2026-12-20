@@ -185,7 +185,7 @@ private fun MirrorWarning(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Symbol(Sym.Warning, size = 20.dp, tint = cs.onErrorContainer, description = null)
+        Symbol(Sym.Warning, size = 20.dp, filled = true, tint = cs.onErrorContainer, description = null)
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.create_mode_mirror_warning), style = rf(13, 18), color = cs.onErrorContainer)
         }

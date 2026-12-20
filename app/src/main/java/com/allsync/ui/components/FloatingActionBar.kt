@@ -142,7 +142,7 @@ fun BarButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (large) 8.dp else 6.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Symbol(icon, size = if (large) 24.dp else 20.dp, tint = fg, description = null)
+        if (icon != null) Symbol(icon, size = if (large) 24.dp else 20.dp, filled = true, tint = fg, description = null)
         Text(
             text, style = rf(if (large) 15 else 14, 20, 600), color = fg,
             maxLines = 1, overflow = TextOverflow.Ellipsis,

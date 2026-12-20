@@ -44,6 +44,13 @@ fun symbolLabel(name: String): String? = when (name) {
 /**
  * Un glyphe Material Symbols Rounded tiré de la police variable embarquée. Un lecteur d'écran entend [description]
  * (par défaut l'action que représente l'icône), ou rien pour une icône décorative.
+ *
+ * Plein ou au trait, comme dans All Radio Tools :
+ * - plein ([filled]) sur une forme ou une pastille de couleur (badges de stockage, vignettes de liste, ronds d'icône),
+ *   dans un bouton plein ou tonal, une puce d'état, un bandeau d'erreur, et sur l'onglet actif du dock ;
+ * - au trait partout ailleurs : onglets inactifs du dock, boutons d'en-tête, boutons au trait ou texte, icônes nues
+ *   des lignes de liste, chevrons.
+ * Graisse et grade sont ceux de la police (400, grade 0), sans réglage par icône.
  */
 @Composable
 fun Symbol(

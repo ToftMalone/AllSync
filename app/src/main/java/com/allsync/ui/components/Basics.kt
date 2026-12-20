@@ -140,6 +140,8 @@ fun PillButton(
         spec, label = "pillBg",
     )
     val fg by animateColorAsState(if (enabled) fgOn else cs.onSurface.copy(alpha = 0.38f), spec, label = "pillFg")
+    // Comme ART : l'icône est pleine sur un bouton plein ou tonal, au trait sur un bouton au trait.
+    val iconFilled = style != PillStyle.Outlined
     val border = if (style == PillStyle.Outlined) {
         if (enabled) cs.outline else cs.onSurface.copy(alpha = 0.12f)
     } else null
@@ -154,12 +156,12 @@ fun PillButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null && !iconAfter) Symbol(icon, size = 20.dp, tint = fg, description = null)
+        if (icon != null && !iconAfter) Symbol(icon, size = 20.dp, filled = iconFilled, tint = fg, description = null)
         Text(
             text, style = rf(if (cta) 16 else 15, 20, 600), color = fg,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        if (icon != null && iconAfter) Symbol(icon, size = 20.dp, tint = fg, description = null)
+        if (icon != null && iconAfter) Symbol(icon, size = 20.dp, filled = iconFilled, tint = fg, description = null)
     }
 }
 
@@ -212,7 +214,7 @@ fun StatusBadge(
         when {
             offline -> Box(Modifier.size(8.dp).border(2.dp, cs.outline, CircleShape))
             dot != null -> Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-            icon != null -> Symbol(icon, size = 16.dp, tint = fg, description = null)
+            icon != null -> Symbol(icon, size = 16.dp, filled = true, tint = fg, description = null)
         }
         Text(text, style = rf(12, 16, 600), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -351,7 +353,7 @@ fun Breadcrumb(
                 .background(if (rootCurrent) cs.primary else cs.surfaceContainerLowest)
                 .clickable(enabled = !rootCurrent, role = Role.Button) { haptics.tick(); onNavigate(0) },
             contentAlignment = Alignment.Center,
-        ) { Symbol(rootIcon, size = 18.dp, tint = if (rootCurrent) cs.onPrimary else rootTint, description = rootLabel) }
+        ) { Symbol(rootIcon, size = 18.dp, filled = true, tint = if (rootCurrent) cs.onPrimary else rootTint, description = rootLabel) }
         path.forEachIndexed { i, name ->
             Symbol(Sym.ChevronRight, size = 16.dp, tint = cs.outline, description = null)
             val current = i == path.lastIndex

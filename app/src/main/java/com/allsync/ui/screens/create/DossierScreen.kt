@@ -298,7 +298,7 @@ private fun FolderRow(entry: FolderEntry, shape: androidx.compose.ui.graphics.Sh
             contentAlignment = Alignment.Center,
         ) {
             Symbol(
-                if (dir) Sym.Folder else Sym.Draft, size = 20.dp, description = null,
+                if (dir) Sym.Folder else Sym.Draft, size = 20.dp, filled = true, description = null,
                 tint = if (dir) cs.onPrimaryContainer else cs.onSurfaceVariant,
             )
         }

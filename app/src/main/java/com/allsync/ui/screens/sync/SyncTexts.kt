@@ -161,7 +161,7 @@ internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun RoundIcon(icon: String, bg: Color, fg: Color, size: Int, iconSize: Int) {
     Box(Modifier.size(size.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
-        Symbol(icon, size = iconSize.dp, tint = fg, description = null)
+        Symbol(icon, size = iconSize.dp, filled = true, tint = fg, description = null)
     }
 }
 
@@ -189,7 +189,7 @@ internal fun ListRowFrame(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(thumbBg), contentAlignment = Alignment.Center) {
-            Symbol(icon, size = 20.dp, tint = thumbFg, description = null)
+            Symbol(icon, size = 20.dp, filled = true, tint = thumbFg, description = null)
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

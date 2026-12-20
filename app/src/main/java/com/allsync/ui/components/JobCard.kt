@@ -140,7 +140,7 @@ private fun StatusChip(status: JobCardStatus, roles: AccentRoles) {
     }
     val style = rf(12, 16, 600)
     BadgeRow(bg) {
-        if (icon != null) Symbol(icon, size = 16.dp, tint = fg, description = null)
+        if (icon != null) Symbol(icon, size = 16.dp, filled = true, tint = fg, description = null)
         when (status) {
             is JobCardStatus.Done -> ChipText(status.label, fg)
             is JobCardStatus.Idle -> ChipText(status.label, fg)
