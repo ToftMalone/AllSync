@@ -82,7 +82,7 @@
     <string name="create_versions_where_phone">Dans le dossier .allsync/ du téléphone</string>
     <string name="create_versions_where_both">Dans le dossier .allsync/ de chaque côté</string>
     <string name="create_hash">Comparer par empreinte</string>
-    <string name="create_hash_detail">SHA-256, plus lent mais exact</string>
+    <string name="create_hash_detail">SHA-256, exact. Relit chaque envoi\u202F: deux fois plus long</string>
     <string name="create_notify">Notifier à la fin</string>
     <string name="create_notify_never">Jamais</string>
     <string name="create_notify_error">Seulement en cas d’erreur</string>
