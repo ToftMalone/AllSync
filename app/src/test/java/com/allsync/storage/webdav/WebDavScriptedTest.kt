@@ -127,6 +127,22 @@ class WebDavScriptedTest {
     }
 
     @Test
+    fun noFallbackFromDigestToBasicOverHttp(): Unit = runBlocking {
+        server.enqueue(
+            MockResponse.Builder().code(401)
+                .addHeader("WWW-Authenticate", "Digest realm=\"dav\", nonce=\"n0nce\", qop=\"auth\", algorithm=MD5").build(),
+        )
+        server.enqueue(code(404))
+        val c = client()
+        assertNull(c.stat("/x.txt"))
+        // Un intermédiaire répond ensuite « Basic » pour obtenir le mot de passe en clair.
+        repeat(3) { server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"x\"").build()) }
+        expect<StorageError.AuthFailed> { runBlocking { c.stat("/y.txt") } }
+        val sent = (1..server.requestCount).map { server.takeRequest().headers["Authorization"].orEmpty() }
+        assertTrue(sent.toString(), sent.none { it.startsWith("Basic ") })
+    }
+
+    @Test
     fun basicIsSentPreemptivelyBeforeAStreamedPut(): Unit = runBlocking {
         server.enqueue(MockResponse.Builder().code(401).addHeader("WWW-Authenticate", "Basic realm=\"x\"").build())
         server.enqueue(multistatus(nextcloudListing)) // PROPFIND du dossier parent, juste pour s'authentifier

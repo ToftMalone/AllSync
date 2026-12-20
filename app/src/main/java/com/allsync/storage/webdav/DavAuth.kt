@@ -27,6 +27,9 @@ internal class DavAuth(private val user: String, private val password: CharArray
     }
 
     private var scheme: Scheme? = null
+
+    /** Le serveur a déjà demandé Digest : en http, un 401 « Basic » qui suivrait viendrait d'un intermédiaire. */
+    private var digestSeen = false
     private val random = SecureRandom()
 
     /** Vrai une fois le schéma connu (après un premier échange). */
@@ -58,12 +61,15 @@ internal class DavAuth(private val user: String, private val password: CharArray
             digest != null -> {
                 val stale = digest.authParams["stale"].equals("true", ignoreCase = true)
                 if (previous?.startsWith("Digest", true) == true && !stale) return null // mot de passe refusé
+                digestSeen = true
                 scheme = Scheme.Digest(
                     digest.authParams.entries.mapNotNull { (k, v) -> k?.let { it.lowercase() to v } }.toMap(),
                 )
             }
             basic != null -> {
                 if (previous?.startsWith("Basic", true) == true) return null
+                // Pas de repli de Digest vers Basic en clair : le mot de passe passerait tel quel sur le réseau.
+                if (digestSeen && !response.request.url.isHttps) return null
                 scheme = Scheme.Basic
             }
             else -> return null
