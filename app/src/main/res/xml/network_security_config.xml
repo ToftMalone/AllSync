@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Les NAS et serveurs personnels parlent souvent en clair sur le réseau local (WebDAV en http://, FTP sans TLS) :
+    l'utilisateur le choisit explicitement dans le formulaire (interrupteur « Sécurisé » coupé). Les certificats
+    auto-signés ne sont PAS acceptés ici : ils passent par l'empreinte épinglée au premier contact
+    (docs/spec/etape2.md §4.5), jamais par un « tout accepter ».
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
