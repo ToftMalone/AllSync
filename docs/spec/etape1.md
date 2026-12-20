@@ -284,7 +284,7 @@ Pret → (idée | Créer un job vide) Nouveau1 ; Aller à l'accueil → Accueil
 Accueil : tune→Reglages ; hero→EnCours ; tuile OK→Job ; tuile en cours→EnCours ; tuile conflits→Analyse ; FAB→Nouveau1 ; dock→Historique/Stockages
 Job : Retour/home→Accueil ; lignes réglages→Nouveau2,Nouveau2,Nouveau3 ; Dernière synchro→Termine ; Analyser→Analyse ; Synchroniser→EnCours
 Analyse : Retour→Job ; Synchroniser N→EnCours        EnCours : Retour/home→Accueil ; carte progression→Termine (proto) ; schedule→Historique
-Termine : Fermer/Terminé→Accueil ; Voir le journal→Historique
+Termine : Fermer/Terminé→onglet d’origine (Accueil ou Historique) ; Voir le journal→Historique
 Nouveau1 ↔ Nouveau2 ↔ Nouveau3 → (Créer le job) Job ; X/Annuler→Accueil ; Parcourir→Dossier→(Retour|Choisir)→Nouveau1 ; Ajouter un stockage→AjoutStockage
 Historique : ligne→Termine | Job | Analyse        Stockages : Ajouter→AjoutStockage→(Retour|Enregistrer)→Stockages        Reglages : Retour→Accueil
 ```

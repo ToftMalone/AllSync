@@ -64,8 +64,8 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
     val entry = rememberLast(history.firstOrNull { it.runId == runId }) ?: return
     val job = rememberLast(jobs.firstOrNull { it.id == entry.jobId })
     val now = rememberNow()
-    // SPEC §4.4 : Fermer et Terminé ramènent à l’Accueil, d’où qu’on vienne.
-    val close = { nav.home() }
+    // Fermer et Terminé ramènent à l’onglet d’origine (Historique si la synchro y a été ouverte), décision de Thomas.
+    val close = { nav.closePages() }
 
     Box(Modifier.fillMaxSize()) {
         // Place des deux boutons du bas : 56 + 24 + 24.

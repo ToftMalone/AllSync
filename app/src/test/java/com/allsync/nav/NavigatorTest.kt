@@ -91,4 +91,23 @@ class NavigatorTest {
         nav.back()
         assertEquals(Screen.Job(2), nav.current)
     }
+
+    @Test
+    fun `synchro terminee ouverte depuis l historique y revient en fermant`() {
+        nav.selectTab(Tab.History)
+        nav.open(Screen.Termine(42), origin = "row")
+        nav.closePages()
+        assertEquals(Tab.History, nav.state.value.tab)
+        assertEquals(Screen.Historique, nav.current)
+    }
+
+    @Test
+    fun `synchro terminee apres une synchro lancee de l accueil revient a l accueil`() {
+        nav.open(Screen.Job(2), origin = "card")
+        nav.open(Screen.EnCours(2))
+        nav.onSyncFinished(jobId = 2, runId = 42)
+        nav.closePages()
+        assertEquals(Tab.Jobs, nav.state.value.tab)
+        assertEquals(Screen.Accueil, nav.current)
+    }
 }

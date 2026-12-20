@@ -87,7 +87,10 @@ class Navigator(initial: NavState = NavState()) {
         }
     }
 
-    /** Ferme toutes les pages ouvertes et reste sur l'onglet courant. */
+    /**
+     * Ferme toutes les pages ouvertes et reste sur l'onglet courant, celui d'où elles ont été ouvertes (les pages
+     * s'ouvrent par-dessus un onglet, et changer d'onglet les ferme) : « Fermer » et « Terminé » de Synchro terminée.
+     */
     fun closePages() = _state.update { it.copy(stack = emptyList()) }
 
     /** Bouton Accueil : onglet Jobs, sans page ouverte. */
