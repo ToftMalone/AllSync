@@ -624,9 +624,12 @@ Fichiers : `ui/**`, `MainViewModel.kt`, `MainActivity.kt`, `nav/**`, `data/fake/
   (`container.updater`). Masquer « À chaque nouveau fichier » si la source n'est pas le Téléphone.
 - Garder `FakeRepository` à jour (valeurs A2 : 3 alertes de la maquette) pour le banc ; ajouter les captures A2.
 
-### Intégration (après les 5 lots)
-Remplacer les lignes provisoires de `DefaultAppContainer`, supprimer `UnimplementedStorageClient`, test de bout en bout
-(Samba + wsgidav + pyftpdlib + sshd locaux, téléphone émulé), `assembleDebug testDebugUnitTest`.
+### Intégration (après les 5 lots) — faite le 20/12/2026
+`DefaultAppContainer` assemble les vraies implémentations (RealRepository, `DefaultStorageClientFactory` avec les
+5 clients, `DefaultSyncEngine`, `SyncRunner`, `TinkSecretStore`, `AndroidSyncLauncher`, `WorkSyncScheduler`,
+`AndroidSyncNotifier`, `LanDiscovery`, `GitHubAppUpdater`, `JsonConfigTransfer`) ; aucun chemin de production ne lit
+`FakeRepository`, qui ne sert plus qu'au banc de captures et aux tests. `UnimplementedStorageClient` est supprimé.
+Tests de bout en bout : §13.
 
 ---
 
@@ -649,3 +652,91 @@ Remplacer les lignes provisoires de `DefaultAppContainer`, supprimer `Unimplemen
 9. **`keepVersions = 0`** : aucune ancienne version, l'écrasement est définitif. *Reco : laisser 5 par défaut.*
 10. **Pause** : une synchro en pause garde son job UIDT ; au-delà de 30 min, faut-il l'interrompre (reprise plus tard) ?
     *Reco : non à l'étape 2.*
+
+Questions ajoutées par les lots (le choix prudent est appliqué) :
+
+11. **SMB sans chiffrement** (serveur qui le refuse, accès invité) : connexion en clair sans rien dire. *Reco : le
+    signaler dans le détail du stockage, sans bloquer.*
+12. **Partage SMB interdit à ce compte** : traité comme identifiants refusés, la synchro s'arrête. *Reco : garder.*
+13. **SFTP, dossier de base** : `/` = dossier de connexion ; pas de champ dédié. *Reco : pas de champ pour l'instant.*
+14. **FTPS exigeant la réutilisation de session TLS** (vsftpd `require_ssl_reuse`, FileZilla Server) : non géré.
+    *Reco : message d'erreur clair à l'étape 2, correctif plus tard.*
+15. **FTP sans MLSD ni MDTM** : tolérance de 60 s. *Reco : accepter.*
+16. **« Les deux », nom déjà pris** : `a (conflit 2026-12-20 2130 2).txt`. *Reco : garder.*
+17. **Vider volontairement la source** en Miroir ou Bidirectionnel : toujours refusé (« dossier introuvable »).
+    *Reco : plus tard, un « Je confirme » dans l'Analyse.*
+18. **Deux noms qui ne diffèrent que par la casse** vers un stockage insensible à la casse : un seul est synchronisé,
+    l'autre est compté « Ignorés ». *Reco : l'afficher comme une erreur de fichier.*
+19. **Sous-dossier illisible** : ignoré et compté « Ignorés ». *Reco : le signaler dans le bilan.*
+20. **Fichier contre dossier du même nom** : reste « À trancher » même après un choix. *Reco : plus tard.*
+21. **Fichier changé entre l'Analyse et la synchro** : sauté, puis conflit (sauf en Miroir). *Reco : oui.*
+22. **Reprise quand « Synchronisation en arrière-plan » est coupée** : rien ne repart seul. *Reco : oui.*
+23. **Première synchro planifiée d'un nouveau job** : un intervalle après l'enregistrement. *Reco : oui.*
+24. **Nouveaux essais** : 3 au plus (5, 10, 20 min), puis la synchro planifiée suivante. *Reco : oui.*
+25. **Import de configuration** : applique aussi les réglages du fichier (thème, arrière-plan…) ; stockages et jobs
+    sont seulement ajoutés. *Reco : oui.*
+26. **Enregistrer un stockage sans l'avoir testé** : permis ; l'empreinte SFTP/FTPS sera demandée au premier test.
+    *Reco : garder.*
+
+---
+
+## 13. Ce qui a été construit (bilan de l'étape 2)
+
+Cette section décrit l'état réel du code là où il s'écarte des sections précédentes ou les précise.
+
+### 13.1 Écarts et précisions par rapport à la spec
+- **Reprise (§5.9)** : une exécution reprise refait le parcours des deux côtés (sans recopier les fichiers déjà faits ;
+  une copie coupée reprend en ajout depuis la taille réelle du `.allsync-part` quand les deux protocoles le
+  permettent). `run_items` ne garde pas l'état attendu du côté écrit, et sans parcours on ne pourrait pas vérifier
+  qu'un fichier n'a pas changé entre-temps. `bytes_done` n'est pas écrit toutes les 4 Mio : la taille du fichier
+  temporaire fait foi.
+- **Empreinte des réglages d'une exécution en cours** : rangée dans `runs.failure_detail` tant que l'exécution n'est
+  pas finie (pas de colonne prévue, schéma gelé), effacée à la fin. Une colonne `signature` est prévue en v2.
+- **Fichier d'échange** : `.allsync-swap-<8 hex>-<nom>`, pour pouvoir remettre l'original en place après une coupure.
+- **Garde-fou « toute la destination »** : appliqué au premier passage, ou quand rien ne remplace ce qui est supprimé
+  (sinon renommer le seul fichier d'un dossier échouait en Miroir).
+- **Racine de destination absente** : créée au premier passage, y compris quand on synchronise le plan de l'Analyse
+  (corrigé pendant l'intégration : « Synchroniser N fichiers » échouait en « dossier introuvable » sur un job neuf).
+- **Fichiers cachés** (`.nomedia`…) : synchronisés ; seuls les éléments internes d'AllSync (`.allsync/`,
+  `*.allsync-part`, `.allsync-swap-*`) sont exclus.
+- **FTP** : tolérance de date de 2 s dès que le serveur a MDTM (même sans MLSD), 60 s sinon ; quand MLSD masque les
+  fichiers cachés, le client les récupère par `LIST -a`. Les capacités FTP ne sont exactes qu'après la connexion
+  (FEAT) : le moteur les lit après `testConnection()`.
+- **SFTP** : `atomicReplace = false` (le moteur fait l'échange en trois renommages) ; `share` peut servir de dossier
+  de base. **SMB** : `share` accepte `partage/sous/dossier` ; chiffrement demandé avec repli sans chiffrement.
+- **WebDAV** : `setModified` essaie PROPPATCH `lastmodified` (Nextcloud) puis `getlastmodified`, relit la date et
+  renvoie `false` si le serveur l'a ignorée.
+- **Données mobiles « Petits fichiers »** : traitée comme « Jamais » pour les synchros automatiques (WorkManager ne
+  filtre pas par taille).
+- **Interface** : l'Analyse ouvre un dialogue « règle pour tous les conflits » ; les champs SMB domaine, FTP
+  passif/actif et phrase secrète sont visibles dans le formulaire ; l'icône des stockages FTP est `archive` (A2).
+
+### 13.2 Release
+R8 : règles dans `app/proguard-rules.pro` (jsch chargé par réflexion, mbassador/smbj, fournisseurs BouncyCastle,
+analyseurs commons-net, slf4j-nop ; `-dontwarn` pour `javax.el` et `org.ietf.jgss`, absents d'Android). L'APK
+release contient bien les algorithmes jsch, smbj, mbassador, les analyseurs FTP, `AllSyncDatabase_Impl`, les
+workers, services et récepteurs. Les mentions de licence des bibliothèques sont dans `licences/LISEZMOI.md` et
+Réglages › À propos.
+
+### 13.3 Tests de bout en bout (`app/src/test/java/com/allsync/e2e/`)
+Un vrai job « Téléphone » (dossier temporaire servi par `LocalStorageClient`) → serveur, à travers `RealRepository`,
+Room, `DefaultSyncEngine`, `InProcessSyncLauncher` et le vrai client, avec le test de connexion et l'acceptation de
+l'empreinte comme dans « Ajouter un stockage ». Mêmes cinq scénarios pour chaque protocole :
+1. Bidirectionnel : première synchro, changements des deux côtés, synchro sans rien à faire, conflit « À trancher »
+   (rien d'écrasé), « Les deux » tranché puis synchronisé ;
+2. Miroir : suppression propagée, modification côté destination remplacée, anciennes versions dans `.allsync/`;
+3. Sauvegarde : rien n'est supprimé, une modification faite seulement côté destination n'est pas écrasée ;
+4. Reprise : exécution arrêtée par le système après quelques fichiers (`Interrupted`), puis reprise sous le même
+   run jusqu'à `Success`, sans reste `.allsync-part` ;
+5. Analyse : n'écrit rien, puis « Synchroniser » réutilise son plan.
+
+Serveurs : SFTP = Apache MINA SSHD embarqué ; FTP, FTPS explicite et implicite = Apache FtpServer embarqué ;
+WebDAV = wsgidav (chemin `/remote.php/dav/files/thomas`, Digest), ignoré s'il n'est pas installé ; SMB = Samba réel
+via `ALLSYNC_SMB_*`, ignoré sans. `LC_ALL=C.UTF-8` est fixé pour les tests dans `app/build.gradle.kts` (noms
+accentués sur les serveurs embarqués).
+
+### 13.4 Non vérifié à l'étape 2
+Rien n'a tourné sur un téléphone ou un émulateur : job UIDT, service au premier plan, notifications, Android
+Keystore, NsdManager, `MANAGE_EXTERNAL_STORAGE`, MediaStore (« nouvelle photo »), installation d'une mise à jour,
+et l'APK release réduit par R8 (seulement inspecté). Pas d'essai contre un vrai Nextcloud, OpenSSH, vsftpd/FileZilla
+Server ni un NAS du commerce.
