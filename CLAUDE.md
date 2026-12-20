@@ -41,3 +41,5 @@ d'OnAir (couverts par des conditions d'attribution supplémentaires) : AllSync e
 - Stockages voulus : SMB, SFTP, WebDAV (dont Nextcloud), FTP et FTPS. Pas de services cloud propriétaires, ni clé USB, ni carte SD.
 - Licence : GPL-3.0.
 - Mises à jour dans l'app via les releases GitHub, comme All Radio Tools.
+- Dock : Accueil (maison = tableau de bord, onglet à part entière) · Jobs · Historique · Stockages. Maquettes : `docs/design/A2/`.
+- Questions de l'étape 1 (`docs/spec/questions-etape1.md`) et de la section 10.B de la spec : les recommandations font foi (validé le 20/12/2026).
