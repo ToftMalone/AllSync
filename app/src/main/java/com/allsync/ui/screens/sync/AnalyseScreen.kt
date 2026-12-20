@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.screens.config.ChoiceDialog
 import com.allsync.util.NameForm
@@ -66,6 +68,22 @@ private enum class AnalysisFilter(val label: Int) {
     ToCopy(R.string.sync_filter_to_copy),
     Conflicts(R.string.sync_filter_conflicts),
     Ignored(R.string.sync_filter_ignored),
+    ;
+
+    /** « À envoyer », « À recevoir » ou « À copier » (à double sens) pour la puce des fichiers à transférer. */
+    fun label(method: SyncMethod): Int = if (this != ToCopy) label else when (method.direction) {
+        SyncDirection.Send -> R.string.sync_filter_to_send
+        SyncDirection.Receive -> R.string.sync_filter_to_receive
+        SyncDirection.TwoWay -> R.string.sync_filter_to_copy
+    }
+}
+
+/** Libellé de la tuile des fichiers à transférer : « à envoyer vers le NAS », « à recevoir », « à synchroniser ». */
+@Composable
+private fun toCopyTile(method: SyncMethod, remoteRef: String): String = when (method.direction) {
+    SyncDirection.Send -> stringResource(R.string.sync_tile_to_send, remoteRef)
+    SyncDirection.Receive -> stringResource(R.string.sync_tile_to_receive)
+    SyncDirection.TwoWay -> stringResource(R.string.sync_tile_to_copy, remoteRef)
 }
 
 /**
@@ -81,9 +99,9 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val analyses by repo.analyses.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
-    // « source » = téléphone (versions locales des conflits), « dest » = stockage distant.
-    val source = storageList.firstOrNull { it.id == job.local.storageId } ?: return
-    val dest = storageList.firstOrNull { it.id == job.remote.storageId } ?: return
+    // Le téléphone (versions locales des conflits) et le stockage distant.
+    val local = storageList.firstOrNull { it.id == job.local.storageId } ?: return
+    val remote = storageList.firstOrNull { it.id == job.remote.storageId } ?: return
     val current = analyses[jobId]
     val errors by repo.analysisErrors.collectAsStateWithLifecycle()
     val failed = errors[jobId]
@@ -123,7 +141,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
             if (analysis == null && failed != null) {
                 // L'analyse a échoué (stockage injoignable, mot de passe refusé…) : la raison et « Réessayer ».
-                val blamed = if (source.isPhone || (!dest.isPhone && failed.error.connectionLevel)) dest else source
+                // Une erreur de connexion vient du stockage distant ; une erreur de dossier peut venir du téléphone.
+                val blamed = if (failed.error.connectionLevel || !remote.isPhone) remote else local
                 Column(
                     Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -153,7 +172,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             StatGrid(
                 listOf(
                     StatTileData(
-                        formatCount(analysis.toCopy), stringResource(R.string.sync_tile_to_copy, storageRef(dest.name)),
+                        formatCount(analysis.toCopy), toCopyTile(job.method, storageRef(remote.name)),
                         phone.container, phone.onContainer,
                     ),
                     StatTileData(
@@ -179,17 +198,16 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AnalysisFilter.entries.forEach { f ->
-                    AllSyncFilterChip(stringResource(f.label), filter == f, onClick = { filter = f })
+                    AllSyncFilterChip(stringResource(f.label(job.method)), filter == f, onClick = { filter = f })
                 }
             }
 
             AnimatedContent(filter, Modifier.padding(top = 12.dp), transitionSpec = { fadeThrough() }, label = "analysisFilter") { f ->
                 AnalysisList(
-                    f, analysis,
-                    sourceSide = ConflictSide(source.name, AllSyncTheme.storage[source.type].accent),
-                    destSide = ConflictSide(dest.name, AllSyncTheme.storage[dest.type].accent),
-                    destName = dest.name,
-                    sourceName = source.name,
+                    f, analysis, job.method,
+                    localSide = ConflictSide(local.name, AllSyncTheme.storage[local.type].accent),
+                    remoteSide = ConflictSide(remote.name, AllSyncTheme.storage[remote.type].accent),
+                    remoteName = remote.name,
                     expanded = expanded,
                     onToggle = { id -> expanded = if (expanded == id) null else id },
                     onChoose = { id, choice -> repo.resolveConflict(jobId, id, choice) },
@@ -198,7 +216,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         }
 
         FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
-            // Règle pour tous les conflits : une même version pour chacun (garder la source, la destination, ou les deux).
+            // Règle pour tous les conflits : une même version pour chacun (garder celle du téléphone, du distant, ou les deux).
             IconActionButton(
                 Sym.Tune, onClick = { haptics.tick(); ruleDialog = true },
                 enabled = (analysis?.conflicts?.size ?: 0) > 0, label = stringResource(R.string.sync_rule_all_conflicts),
@@ -219,8 +237,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
     RuleDialogHost(
         ruleDialog,
-        sourceName = storageRef(source.name, NameForm.De),
-        destName = storageRef(dest.name, NameForm.De),
+        localName = storageRef(local.name, NameForm.De),
+        remoteName = storageRef(remote.name, NameForm.De),
         onChoose = { choice ->
             ruleDialog = false
             haptics.confirm()
@@ -233,8 +251,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 @Composable
 private fun RuleDialogHost(
     show: Boolean,
-    sourceName: String,
-    destName: String,
+    localName: String,
+    remoteName: String,
     onChoose: (ConflictChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -242,8 +260,8 @@ private fun RuleDialogHost(
     ChoiceDialog<ConflictChoice?>(
         title = stringResource(R.string.sync_rule_all_conflicts),
         options = listOf(
-            ConflictChoice.Local to stringResource(R.string.sync_rule_keep, sourceName),
-            ConflictChoice.Remote to stringResource(R.string.sync_rule_keep, destName),
+            ConflictChoice.Local to stringResource(R.string.sync_rule_keep, localName),
+            ConflictChoice.Remote to stringResource(R.string.sync_rule_keep, remoteName),
             ConflictChoice.Both to stringResource(R.string.sync_rule_both),
         ),
         selected = null,
@@ -256,32 +274,56 @@ private fun RuleDialogHost(
 private fun AnalysisList(
     filter: AnalysisFilter,
     analysis: Analysis,
-    sourceSide: ConflictSide,
-    destSide: ConflictSide,
-    destName: String,
-    sourceName: String,
+    method: SyncMethod,
+    localSide: ConflictSide,
+    remoteSide: ConflictSide,
+    remoteName: String,
     expanded: Long?,
     onToggle: (Long) -> Unit,
     onChoose: (Long, com.allsync.data.model.ConflictChoice) -> Unit,
 ) {
+    val phone = AllSyncTheme.storage.phone
+    val remoteRef = storageRef(remoteName)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var index = 0
         if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
-            val n = analysis.toCopy
-            ListRowFrame(
-                Sym.ArrowForward, AllSyncTheme.storage.phone.container, AllSyncTheme.storage.phone.onContainer,
-                pluralStringResource(R.plurals.sync_row_to_copy, n, formatCount(n)),
-                stringResource(R.string.sync_row_to_copy_sub, destName),
-                Modifier.rise(index++), height = 64, radius = 20,
-            )
+            // Les déplacements (« … puis supprimer ») sont comptés dans toCopy, mais montrés à part.
+            val n = analysis.toCopy - analysis.toMove
+            val (rowTitle, rowSub, rowIcon) = when (method.direction) {
+                SyncDirection.Send -> Triple(R.plurals.sync_row_to_send, stringResource(R.string.sync_row_to_send_sub, remoteRef), Sym.ArrowForward)
+                SyncDirection.Receive -> Triple(R.plurals.sync_row_to_receive, stringResource(R.string.sync_row_to_receive_sub, remoteRef), Sym.ArrowBack)
+                SyncDirection.TwoWay -> Triple(R.plurals.sync_row_to_copy, stringResource(R.string.sync_row_to_copy_sub, remoteRef), Sym.SwapHoriz)
+            }
+            if (n > 0 || analysis.toMove == 0) {
+                ListRowFrame(
+                    rowIcon, phone.container, phone.onContainer,
+                    pluralStringResource(rowTitle, n, formatCount(n)), rowSub,
+                    Modifier.rise(index++), height = 64, radius = 20,
+                )
+            }
+            // « … puis supprimer » : copiés, vérifiés, puis supprimés du côté qui envoie (le garde-fou ne les bloque pas).
+            if (analysis.toMove > 0) {
+                val m = analysis.toMove
+                val sending = method.direction == SyncDirection.Send
+                ListRowFrame(
+                    if (sending) Sym.MoveUp else Sym.MoveDown, cs.errorContainer, cs.onErrorContainer,
+                    pluralStringResource(if (sending) R.plurals.sync_row_to_move_send else R.plurals.sync_row_to_move_receive, m, formatCount(m)),
+                    if (sending) stringResource(R.string.sync_row_to_move_send_sub)
+                    else stringResource(R.string.sync_row_to_move_receive_sub, storageRef(remoteName, NameForm.De)),
+                    Modifier.rise(index++), height = 64, radius = 20,
+                )
+            }
             // Les suppressions sont toujours montrées avant « Synchroniser » (c'est ce qui lève le garde-fou).
-            listOf(analysis.toDeleteOnRemote to destName, analysis.toDeleteOnLocal to sourceName)
+            listOf(
+                analysis.toDeleteOnRemote to stringResource(R.string.sync_row_to_delete_sub, remoteRef),
+                analysis.toDeleteOnLocal to stringResource(R.string.sync_row_to_delete_phone_sub),
+            )
                 .filter { it.first > 0 }
                 .forEach { (d, where) ->
                     ListRowFrame(
                         Sym.Delete, cs.errorContainer, cs.onErrorContainer,
                         pluralStringResource(R.plurals.sync_row_to_delete, d, formatCount(d)),
-                        stringResource(R.string.sync_row_to_delete_sub, where),
+                        where,
                         Modifier.rise(index++), height = 64, radius = 20,
                     )
                 }
@@ -292,7 +334,7 @@ private fun AnalysisList(
             }
             analysis.conflicts.forEach { c ->
                 ConflictCard(
-                    conflict = c, source = sourceSide, destination = destSide,
+                    conflict = c, source = localSide, destination = remoteSide,
                     expanded = expanded == c.id,
                     onToggle = { onToggle(c.id) },
                     onChoose = { onChoose(c.id, it) },

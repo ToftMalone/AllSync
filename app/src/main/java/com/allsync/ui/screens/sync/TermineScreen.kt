@@ -28,6 +28,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Storage
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
+import com.allsync.ui.components.storageRef
+import com.allsync.util.NameForm
 import com.allsync.data.model.Job
 import com.allsync.data.model.RunOutcome
 import com.allsync.nav.Navigator
@@ -125,7 +130,10 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
                 }
             }
 
-            StatGrid(doneTiles(entry), Modifier.padding(top = 24.dp), size = StatTileSize.Medium)
+            StatGrid(
+                doneTiles(entry, job?.method, job?.let { storages[it.remote.storageId] }),
+                Modifier.padding(top = 24.dp), size = StatTileSize.Medium,
+            )
 
             val next = entry.nextRunAt
             if (next != null && job != null && job.triggers.scheduled) {
@@ -158,34 +166,76 @@ private fun doneDay(at: LocalDateTime, now: LocalDateTime): String {
     }
 }
 
+/**
+ * Les compteurs de la synchro, selon la méthode du job ([method] null : job supprimé, les quatre de la maquette) :
+ * - à double sens : envoyés, reçus, conflits (et erreurs), inchangés, puis supprimés s'il y en a ;
+ * - miroir : les fichiers transférés, les supprimés du côté qui reçoit, conflits (et erreurs), inchangés ;
+ * - copie seule et « … puis supprimer » : les transférés (« envoyés puis supprimés » pour un déplacement : supprimés
+ *   du côté qui envoie), les non copiés, conflits, inchangés.
+ */
 @Composable
-private fun doneTiles(e: HistoryEntry): List<StatTileData> {
+private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): List<StatTileData> {
     val phone = AllSyncTheme.storage.phone
     val webdav = AllSyncTheme.storage.webdav
     val good = AllSyncTheme.storage.smb
     val troubles = e.conflicts > 0 || e.errors > 0 || e.outcome != RunOutcome.Success
     val errorsText = if (e.errors == 0) stringResource(R.string.sync_done_no_error)
     else pluralStringResource(R.plurals.sync_done_errors, e.errors, e.errors)
-    return listOf(
-        StatTileData(
-            formatCount(e.sent), pluralStringResource(R.plurals.sync_done_sent, e.sent, e.sent, formatBytes(e.sentBytes)),
-            phone.container, phone.onContainer,
-        ),
-        StatTileData(
-            formatCount(e.received),
-            pluralStringResource(R.plurals.sync_done_received, e.received, e.received, formatBytes(e.receivedBytes)),
-            webdav.container, webdav.onContainer,
-        ),
-        StatTileData(
-            formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts, e.conflicts, e.conflicts, errorsText),
-            if (troubles) cs.errorContainer else good.container,
-            if (troubles) cs.onErrorContainer else good.onContainer,
-        ),
-        StatTileData(
-            formatCount(e.unchanged), pluralStringResource(R.plurals.sync_done_unchanged, e.unchanged),
-            cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
-        ),
+    val de = remote?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.create_remote_de)
+    val moves = method?.deletesAfterTransfer == true
+    val sent = StatTileData(
+        formatCount(e.sent),
+        if (moves) pluralStringResource(R.plurals.sync_done_sent_moved, e.sent, e.sent, formatBytes(e.sentBytes))
+        else pluralStringResource(R.plurals.sync_done_sent, e.sent, e.sent, formatBytes(e.sentBytes)),
+        phone.container, phone.onContainer,
     )
+    val received = StatTileData(
+        formatCount(e.received),
+        if (moves) pluralStringResource(R.plurals.sync_done_received_moved, e.received, e.received, formatBytes(e.receivedBytes))
+        else pluralStringResource(R.plurals.sync_done_received, e.received, e.received, formatBytes(e.receivedBytes)),
+        webdav.container, webdav.onContainer,
+    )
+    val conflictsWithErrors = StatTileData(
+        formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts, e.conflicts, e.conflicts, errorsText),
+        if (troubles) cs.errorContainer else good.container,
+        if (troubles) cs.onErrorContainer else good.onContainer,
+    )
+    val unchanged = StatTileData(
+        formatCount(e.unchanged), pluralStringResource(R.plurals.sync_done_unchanged, e.unchanged),
+        cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
+    )
+    val deleted = StatTileData(
+        formatCount(e.deleted),
+        when (method?.direction) {
+            SyncDirection.Send -> pluralStringResource(R.plurals.sync_done_deleted_on, e.deleted, de)
+            SyncDirection.Receive -> pluralStringResource(R.plurals.sync_done_deleted_on, e.deleted, stringResource(R.string.sync_phone_de))
+            else -> pluralStringResource(R.plurals.sync_done_deleted, e.deleted)
+        },
+        if (e.deleted > 0) cs.errorContainer else cs.surfaceContainerHigh,
+        if (e.deleted > 0) cs.onErrorContainer else cs.onSurface,
+        if (e.deleted > 0) cs.onErrorContainer else cs.onSurfaceVariant,
+    )
+    if (method == null) return listOf(sent, received, conflictsWithErrors, unchanged)
+    val transfer = if (method.sendsFromPhone) sent else received
+    return when {
+        method.direction == SyncDirection.TwoWay ->
+            listOf(sent, received, conflictsWithErrors, unchanged) + if (e.deleted > 0) listOf(deleted) else emptyList()
+        method.isMirror -> listOf(transfer, deleted, conflictsWithErrors, unchanged)
+        else -> listOf(
+            transfer,
+            StatTileData(
+                formatCount(e.errors), pluralStringResource(R.plurals.sync_done_not_copied, e.errors),
+                if (e.errors > 0) cs.errorContainer else good.container,
+                if (e.errors > 0) cs.onErrorContainer else good.onContainer,
+            ),
+            StatTileData(
+                formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts_only, e.conflicts),
+                if (e.conflicts > 0) cs.errorContainer else good.container,
+                if (e.conflicts > 0) cs.onErrorContainer else good.onContainer,
+            ),
+            unchanged,
+        )
+    }
 }
 
 /**

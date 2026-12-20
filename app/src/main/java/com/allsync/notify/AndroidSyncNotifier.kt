@@ -73,9 +73,19 @@ class AndroidSyncNotifier(
                 res.getQuantityString(R.plurals.exec_done_errors, n, formatCount(n))
             }
             else -> {
-                val n = (run?.sent ?: 0) + (run?.received ?: 0)
-                if (n == 0) context.getString(R.string.exec_done_nothing)
-                else res.getQuantityString(R.plurals.exec_done_files, n, formatCount(n))
+                // Dans le sens de la synchro : « 3 fichiers envoyés », « 2 fichiers reçus », « 3 envoyés, 2 reçus ».
+                val sent = run?.sent ?: 0
+                val received = run?.received ?: 0
+                when {
+                    sent > 0 && received > 0 -> context.getString(
+                        R.string.exec_done_sent_received,
+                        res.getQuantityString(R.plurals.exec_done_sent_short, sent, formatCount(sent)),
+                        res.getQuantityString(R.plurals.exec_done_received_short, received, formatCount(received)),
+                    )
+                    sent > 0 -> res.getQuantityString(R.plurals.exec_done_sent, sent, formatCount(sent))
+                    received > 0 -> res.getQuantityString(R.plurals.exec_done_received, received, formatCount(received))
+                    else -> context.getString(R.string.exec_done_nothing)
+                }
             }
         }
         val channel = if (notice == EndNotice.Issue) SyncNotifications.CHANNEL_ISSUES else SyncNotifications.CHANNEL_RESULTS
@@ -99,6 +109,9 @@ class AndroidSyncNotifier(
         RunFailure.AllFilesAccessMissing -> context.getString(R.string.exec_fail_all_files)
         RunFailure.LocalNetworkDenied -> context.getString(R.string.exec_fail_local_network)
         RunFailure.Interrupted -> context.getString(R.string.exec_fail_interrupted)
-        is RunFailure.Unexpected, null -> context.getString(R.string.exec_fail_other)
+        is RunFailure.Unexpected ->
+            if (failure.message == RunFailure.JOB_INVALID) context.getString(R.string.exec_fail_job_invalid)
+            else context.getString(R.string.exec_fail_other)
+        null -> context.getString(R.string.exec_fail_other)
     }
 }

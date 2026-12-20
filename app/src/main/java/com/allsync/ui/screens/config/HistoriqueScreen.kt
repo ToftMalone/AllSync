@@ -42,6 +42,7 @@ import com.allsync.R
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
 import com.allsync.ui.screens.sync.failureText
+import com.allsync.ui.screens.sync.transferredText
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
@@ -283,7 +284,7 @@ private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): St
     val sep = stringResource(R.string.cfg_separator)
     return when (entry.outcome) {
         RunOutcome.Success -> listOf(
-            pluralStringResource(R.plurals.cfg_history_files, entry.files, formatCount(entry.files)),
+            transferredText(entry),
             formatBytes(entry.bytes),
             if (entry.automatic) stringResource(R.string.cfg_history_automatic) else formatRunDuration(entry.duration),
         ).let { if (entry.errors > 0) it + pluralStringResource(R.plurals.dash_not_copied_short, entry.errors, entry.errors) else it }

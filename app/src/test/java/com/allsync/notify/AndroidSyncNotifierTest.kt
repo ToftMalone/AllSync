@@ -84,7 +84,7 @@ class AndroidSyncNotifierTest {
         AndroidSyncNotifier(app, db, settings).onFinished(SyncOutcome(runId, jobId, RunState.Success))
         val n = nm.allNotifications.single()
         assertEquals(SyncNotifications.CHANNEL_RESULTS, n.channelId)
-        assertEquals("3 fichiers transférés", n.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("3 fichiers envoyés", n.extras.getString(Notification.EXTRA_TEXT))
     }
 
     @Test

@@ -41,11 +41,28 @@
     <string name="exec_done_partial_title">%1$s · synchro terminée avec des erreurs</string>
     <string name="exec_done_conflicts_title">%1$s · conflits à trancher</string>
     <string name="exec_done_failed_title">%1$s · synchro échouée</string>
-    <plurals name="exec_done_files">
-        <item quantity="one">%s fichier transféré</item>
-        <item quantity="many">%s fichiers transférés</item>
-        <item quantity="other">%s fichiers transférés</item>
+    <plurals name="exec_done_sent">
+        <item quantity="one">%s fichier envoyé</item>
+        <item quantity="many">%s fichiers envoyés</item>
+        <item quantity="other">%s fichiers envoyés</item>
     </plurals>
+    <plurals name="exec_done_received">
+        <item quantity="one">%s fichier reçu</item>
+        <item quantity="many">%s fichiers reçus</item>
+        <item quantity="other">%s fichiers reçus</item>
+    </plurals>
+    <plurals name="exec_done_sent_short">
+        <item quantity="one">%s envoyé</item>
+        <item quantity="many">%s envoyés</item>
+        <item quantity="other">%s envoyés</item>
+    </plurals>
+    <plurals name="exec_done_received_short">
+        <item quantity="one">%s reçu</item>
+        <item quantity="many">%s reçus</item>
+        <item quantity="other">%s reçus</item>
+    </plurals>
+    <!-- « 3 envoyés, 2 reçus » -->
+    <string name="exec_done_sent_received">%1$s, %2$s</string>
     <string name="exec_done_nothing">Tout était déjà à jour</string>
     <plurals name="exec_done_errors">
         <item quantity="one">%s fichier non copié</item>
@@ -66,6 +83,7 @@
     <string name="exec_fail_local_network">L’accès au réseau local a été refusé</string>
     <string name="exec_fail_interrupted">Synchro interrompue par le système</string>
     <string name="exec_fail_other">Erreur inattendue</string>
+    <string name="exec_fail_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
 
     <!-- Mise à jour dans l'app (portage d'All Radio Tools). -->
     <string name="update_github_answered">GitHub a répondu %1$d</string>

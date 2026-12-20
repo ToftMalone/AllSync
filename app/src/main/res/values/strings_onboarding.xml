@@ -57,9 +57,9 @@
     <string name="onb_idea_photos">Sauvegarder mes photos</string>
     <string name="onb_idea_photos_sub">Appareil photo → %1$s, toutes les heures</string>
     <string name="onb_idea_documents">Synchroniser mes documents</string>
-    <string name="onb_idea_documents_sub">Documents ⇄ %1$s, dans les deux sens</string>
+    <string name="onb_idea_documents_sub">Documents ⇄ %1$s, à double sens</string>
     <string name="onb_idea_music">Récupérer ma musique</string>
-    <string name="onb_idea_music_sub">%1$s → Musique, copie miroir</string>
+    <string name="onb_idea_music_sub">%1$s → Musique, réception miroir</string>
     <!-- Noms des jobs préparés par les idées. -->
     <string name="onb_idea_photos_job">Photos</string>
     <string name="onb_idea_documents_job">Documents</string>
