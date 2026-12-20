@@ -104,8 +104,12 @@ interface AllSyncRepository {
     /** Applique la même décision à tous les conflits encore à trancher du job (« Règle pour tous les conflits »). */
     fun resolveAllConflicts(jobId: Long, choice: ConflictChoice)
 
-    /** Lance une synchro (sans effet si elle tourne déjà) ; renvoie l'id de l'exécution, ou 0 si pas encore connu. */
-    fun startSync(jobId: Long): Long
+    /**
+     * Lance une synchro (sans effet si elle tourne déjà) ; renvoie l'id de l'exécution, ou 0 si pas encore connu.
+     * [fromAnalysis] : lancée par « Synchroniser N fichiers » de l'Analyse, qui a montré les suppressions ; seule
+     * celle-là passe le garde-fou de suppression massive.
+     */
+    fun startSync(jobId: Long, fromAnalysis: Boolean = false): Long
     fun pauseSync(jobId: Long)
     fun resumeSync(jobId: Long)
 

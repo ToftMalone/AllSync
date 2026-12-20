@@ -203,7 +203,7 @@ class FakeRepository(
         }
     }
 
-    override fun startSync(jobId: Long): Long {
+    override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {
         _runs.value[jobId]?.let { return it.runId }
         val job = job(jobId) ?: error("Job $jobId inconnu")
         val analysis = _analyses.value[jobId]

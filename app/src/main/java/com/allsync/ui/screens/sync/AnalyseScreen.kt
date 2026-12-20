@@ -188,6 +188,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     sourceSide = ConflictSide(source.name, AllSyncTheme.storage[source.type].accent),
                     destSide = ConflictSide(dest.name, AllSyncTheme.storage[dest.type].accent),
                     destName = dest.name,
+                    sourceName = source.name,
                     expanded = expanded,
                     onToggle = { id -> expanded = if (expanded == id) null else id },
                     onChoose = { id, choice -> repo.resolveConflict(jobId, id, choice) },
@@ -208,7 +209,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 modifier = Modifier.weight(1f),
                 onClick = {
                     haptics.confirm()
-                    repo.startSync(jobId)
+                    repo.startSync(jobId, fromAnalysis = true)
                     nav.replaceTop(Screen.EnCours(jobId))
                 },
             )
@@ -257,6 +258,7 @@ private fun AnalysisList(
     sourceSide: ConflictSide,
     destSide: ConflictSide,
     destName: String,
+    sourceName: String,
     expanded: Long?,
     onToggle: (Long) -> Unit,
     onChoose: (Long, com.allsync.data.model.ConflictChoice) -> Unit,
@@ -271,6 +273,17 @@ private fun AnalysisList(
                 stringResource(R.string.sync_row_to_copy_sub, destName),
                 Modifier.rise(index++), height = 64, radius = 20,
             )
+            // Les suppressions sont toujours montrées avant « Synchroniser » (c'est ce qui lève le garde-fou).
+            listOf(analysis.toDeleteOnDestination to destName, analysis.toDeleteOnSource to sourceName)
+                .filter { it.first > 0 }
+                .forEach { (d, where) ->
+                    ListRowFrame(
+                        Sym.Delete, cs.errorContainer, cs.onErrorContainer,
+                        pluralStringResource(R.plurals.sync_row_to_delete, d, formatCount(d)),
+                        stringResource(R.string.sync_row_to_delete_sub, where),
+                        Modifier.rise(index++), height = 64, radius = 20,
+                    )
+                }
         }
         if (filter == AnalysisFilter.All || filter == AnalysisFilter.Conflicts) {
             if (analysis.conflicts.isEmpty() && filter == AnalysisFilter.Conflicts) {

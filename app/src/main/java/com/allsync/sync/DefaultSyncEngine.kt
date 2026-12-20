@@ -624,6 +624,8 @@ class DefaultSyncEngine(
                         on(s.dst) { s.dst.client.mkdirs(setup.destinationRoot) }
                     }
                     plan = refreshChoices(reusable)
+                    dstFiles = reusable.destinationFiles
+                    firstSync = reusable.firstSync
                 } else {
                     val r = buildPlan(s, dryRun = false, progress = progress, started = clock())
                     plan = r.plan
@@ -648,7 +650,8 @@ class DefaultSyncEngine(
             ) {
                 return failed(RunFailure.Unexpected("garde-fou : suppression en Sauvegarde"))
             }
-            val confirmed = reusable != null && request.trigger == RunTrigger.Manual
+            // Seule une synchro lancée depuis l'écran Analyse, qui a montré les suppressions, passe le garde-fou.
+            val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual
             if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
 
             // 6. Le plan dans run_items.

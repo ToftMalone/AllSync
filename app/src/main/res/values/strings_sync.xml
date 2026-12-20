@@ -125,6 +125,12 @@
         <item quantity="other">%1$s fichiers à copier</item>
     </plurals>
     <string name="sync_row_to_copy_sub">Vers %1$s</string>
+    <plurals name="sync_row_to_delete">
+        <item quantity="one">%1$s fichier à supprimer</item>
+        <item quantity="many">%1$s fichiers à supprimer</item>
+        <item quantity="other">%1$s fichiers à supprimer</item>
+    </plurals>
+    <string name="sync_row_to_delete_sub">Sur %1$s</string>
     <plurals name="sync_row_ignored">
         <item quantity="one">%1$s fichier ignoré</item>
         <item quantity="many">%1$s fichiers ignorés</item>

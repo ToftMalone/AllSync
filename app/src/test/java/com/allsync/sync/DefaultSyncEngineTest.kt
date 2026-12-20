@@ -444,7 +444,10 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(RunState.Failed, sync(id, RunTrigger.Manual).state)
         val plan = analyze(id)
         assertEquals(120, plan.toDelete)
-        val confirmed = sync(id, RunTrigger.Manual, plan)
+        // Plan gardé mais lancé ailleurs que depuis l'Analyse (bouton du Détail) : le garde-fou reste.
+        assertEquals(RunState.Failed, sync(id, RunTrigger.Manual, plan).state)
+        assertEquals(150, tree(dst, "/Backup").size)
+        val confirmed = sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true))
         assertEquals(RunState.Success, confirmed.state)
         assertEquals(30, tree(dst, "/Backup").size)
         assertEquals(120, run(confirmed.runId).deleted)
@@ -459,7 +462,9 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(RunState.Failed, sync(id).state)
         assertEquals(setOf("autre1.txt", "autre2.txt"), tree(dst, "/Backup").keys)
         val plan = analyze(id)
-        assertEquals(RunState.Success, sync(id, RunTrigger.Manual, plan).state)
+        assertEquals(2, plan.toDeleteOnDestination)
+        assertEquals(RunState.Failed, sync(id, RunTrigger.Manual, plan).state)
+        assertEquals(RunState.Success, sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true)).state)
         assertEquals(setOf("a.txt"), tree(dst, "/Backup").keys)
         assertEquals(2, versions(dst, "/Backup").size) // rien n'est perdu
     }

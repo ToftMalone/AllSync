@@ -327,6 +327,8 @@ class RealRepository(
         conflicts = conflicts,
         ignored = ignored,
         identical = identical,
+        toDeleteOnDestination = toDeleteOnDestination,
+        toDeleteOnSource = toDeleteOnSource,
     )
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
@@ -347,9 +349,10 @@ class RealRepository(
         }
     }
 
-    override fun startSync(jobId: Long): Long {
+    override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {
         runs.value[jobId]?.let { return it.runId }
         val plan = plans.remove(jobId)?.takeIf { nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
+            ?.let { if (fromAnalysis) it.copy(deletionsConfirmed = true) else it }
         _analyses.update { it - jobId }
         launcher.start(jobId, RunTrigger.Manual, plan)
         return 0

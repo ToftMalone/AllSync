@@ -54,9 +54,15 @@ data class Analysis(
     val conflicts: List<Conflict>,
     val ignored: Int,
     val identical: Int,
+    /** Fichiers qui seront supprimés côté destination (Miroir, Bidirectionnel). */
+    val toDeleteOnDestination: Int = 0,
+    /** Fichiers qui seront supprimés côté source (Bidirectionnel). */
+    val toDeleteOnSource: Int = 0,
 ) {
-    /** Fichiers que « Synchroniser N fichiers » traitera : à copier + conflits tranchés. */
-    val filesToSync: Int get() = toCopy + conflicts.count { it.choice != null }
+    val toDelete: Int get() = toDeleteOnDestination + toDeleteOnSource
+
+    /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à supprimer, conflits tranchés. */
+    val filesToSync: Int get() = toCopy + toDelete + conflicts.count { it.choice != null }
 
     val unresolvedConflicts: Int get() = conflicts.count { it.choice == null }
 }
