@@ -45,6 +45,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * - Mode passif par défaut ([Storage.passiveMode]), binaire, UTF-8 (`OPTS UTF8 ON` si annoncé).
  * - `MLSD` / `MLST` si le serveur les annonce (dates UTC à la seconde), sinon `LIST` (heure locale à la minute :
  *   tolérance 60 s). `MFMT` pour [setModified], `REST` pour reprendre une lecture, `APPE` pour reprendre un envoi.
+ * - Tampons de 256 Kio pour les données (8 Kio par défaut dans commons-net : en FTPS, un enregistrement TLS de 8 Kio
+ *   par écriture).
  * - **Un seul canal** : pendant qu'un flux de [openRead] est ouvert, toute autre opération lance
  *   [StorageError.Busy] ; sa fermeture termine le transfert (`completePendingCommand`).
  * - `/` = dossier de connexion (celui donné par `PWD` après l'identification).
@@ -449,6 +451,10 @@ class FtpStorageClient(
                 c.execPROT("P")
             }
             if (!c.setFileType(FTP.BINARY_FILE_TYPE)) throw StorageException(replyError(c.replyCode, "/", "TYPE I", c.replyString))
+            // Copie et envoi par blocs de 256 Kio (8 Kio par défaut), tampons des sockets de données à l'avenant.
+            c.bufferSize = DATA_BUFFER
+            c.sendDataSocketBufferSize = DATA_BUFFER
+            c.setReceieveDataSocketBufferSize(DATA_BUFFER) // (sic : faute dans commons-net)
             if (storage.passiveMode) c.enterLocalPassiveMode() else c.enterLocalActiveMode()
             c.setListHiddenFiles(true) // les fichiers temporaires du moteur commencent par un point
             if (c.features()) {
@@ -569,6 +575,8 @@ class FtpStorageClient(
     }
 
     companion object {
+        private const val DATA_BUFFER = 256 * 1024
+
         /** Refuse avant tout envoi un chemin qui injecterait une commande (`\r`, `\n`, NUL) sur le canal de contrôle. */
         internal fun checkName(path: String) {
             if (path.any { it == '\r' || it == '\n' || it == '\u0000' }) throw StorageException(StorageError.NameNotAllowed(path))
