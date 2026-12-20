@@ -166,8 +166,18 @@ internal object SmbPipeline {
         private var eof = false
         private var closed = false
 
+        /**
+         * Envoie la lecture suivante. L'envoi peut échouer aussitôt (partage ou connexion fermés, coupure à l'écriture
+         * sur le socket) : rien n'est alors ajouté et l'erreur est traduite comme celle d'une réponse.
+         */
         private fun send() {
-            pending.addLast(nextOffset to file.sendRead(nextOffset, chunk))
+            val p = try {
+                file.sendRead(nextOffset, chunk)
+            } catch (e: Exception) {
+                ahead = 1
+                throw if (e is StorageException) e else mapError(e)
+            }
+            pending.addLast(nextOffset to p)
             nextOffset += chunk
         }
 
@@ -199,7 +209,12 @@ internal object SmbPipeline {
             } else {
                 ahead = depth
             }
-            while (pending.size < ahead && file.canSend(chunk)) send()
+            // Un envoi d'avance qui échoue n'empêche pas de servir le bloc déjà reçu ni d'attendre les lectures déjà en
+            // vol : la lecture qui en aura besoin renverra la requête et remontera l'erreur, traduite, si elle persiste.
+            try {
+                while (pending.size < ahead && file.canSend(chunk)) send()
+            } catch (_: StorageException) {
+            }
             return true
         }
 

@@ -31,6 +31,9 @@ class SmbPipelineTest {
         /** Lecture qui renvoie ce nombre d'octets au plus, pour ce décalage. */
         var shortReadAt: Pair<Long, Int>? = null
         var failReadAt: Long? = null
+        /** Envois de lecture refusés aussitôt (exception non traduite, comme smbj), à partir de ce décalage. */
+        var failSendReadFrom: Long? = null
+        var failSendReadCount = 0
 
         private fun apply(buf: ByteArray, off: Int, length: Int, at: Long) {
             val end = (at + length).toInt()
@@ -58,6 +61,11 @@ class SmbPipelineTest {
         }
 
         override fun sendRead(fileOffset: Long, length: Int): SmbPipeline.Pending<ByteArray?> {
+            val from = failSendReadFrom
+            if (from != null && fileOffset >= from && failSendReadCount > 0) {
+                failSendReadCount--
+                throw RuntimeException("déjà fermé")
+            }
             readOffsets += fileOffset
             inFlight++
             maxInFlight = maxOf(maxInFlight, inFlight)
@@ -255,6 +263,72 @@ class SmbPipelineTest {
         }
         assertTrue(failed)
         assertArrayEquals(data, out.toByteArray())
+    }
+
+    private fun readAllRetrying(s: InputStream): Pair<ByteArray, Int> {
+        val out = ByteArrayOutputStream()
+        val b = ByteArray(500)
+        var failures = 0
+        while (true) {
+            val n = try {
+                s.read(b)
+            } catch (e: StorageException) {
+                assertTrue(e.error is StorageError.Unreachable)
+                failures++
+                if (failures > 10) throw e
+                continue
+            }
+            if (n < 0) break
+            out.write(b, 0, n)
+        }
+        return out.toByteArray() to failures
+    }
+
+    @Test
+    fun `envoi refuse des la premiere lecture - erreur traduite, reprise au meme endroit`() {
+        val f = FakeFile(data).apply {
+            failSendReadFrom = 0
+            failSendReadCount = 1
+        }
+        val (out, failures) = readAllRetrying(stream(f))
+        assertEquals(1, failures)
+        assertArrayEquals(data, out)
+    }
+
+    @Test
+    fun `envoi d'avance refuse - le bloc recu est servi, l'erreur persistante remonte traduite`() {
+        val f = FakeFile(data).apply {
+            failSendReadFrom = 3000
+            failSendReadCount = Int.MAX_VALUE
+        }
+        val s = stream(f)
+        val out = ByteArrayOutputStream()
+        val b = ByteArray(500)
+        try {
+            while (true) {
+                val n = s.read(b)
+                if (n < 0) fail("erreur attendue")
+                out.write(b, 0, n)
+            }
+        } catch (e: StorageException) {
+            assertTrue(e.error is StorageError.Unreachable)
+        }
+        assertArrayEquals(data.copyOf(3000), out.toByteArray())
+        assertEquals(0, f.inFlight)
+    }
+
+    @Test
+    fun `envoi d'avance refuse une fois - lecture complete sans erreur visible ni trou`() {
+        // 5000 : refusé alors que 2000 à 4000 sont déjà en vol, qui doivent être servis sans trou ni doublon.
+        for (from in listOf(1000L, 3000L, 5000L, 9000L)) {
+            val f = FakeFile(data).apply {
+                failSendReadFrom = from
+                failSendReadCount = 1
+            }
+            val (out, failures) = readAllRetrying(stream(f))
+            assertEquals(0, failures)
+            assertArrayEquals("refus à $from", data, out)
+        }
     }
 
     @Test
