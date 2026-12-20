@@ -1,0 +1,225 @@
+package com.allsync.data.db
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.Query
+import androidx.room3.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/*
+ * DAO d'AllSync (docs/spec/etape2.md §3). Ownership : StorageDao/JobDao → dépôt (RealRepository) ; FileStateDao,
+ * RunDao, ConflictDao → moteur (lot C) en écriture, dépôt en lecture. Ajouter une requête est permis (sans changer le
+ * schéma) ; en changer une existante demande l'accord des autres lots.
+ */
+
+@Dao
+interface StorageDao {
+    @Query("SELECT * FROM storages ORDER BY position, id")
+    fun observeAll(): Flow<List<StorageEntity>>
+
+    @Query("SELECT * FROM storages ORDER BY position, id")
+    suspend fun all(): List<StorageEntity>
+
+    @Query("SELECT * FROM storages WHERE id = :id")
+    suspend fun get(id: Long): StorageEntity?
+
+    @Insert
+    suspend fun insert(storage: StorageEntity): Long
+
+    @Upsert
+    suspend fun upsert(storage: StorageEntity): Long
+
+    @Query("DELETE FROM storages WHERE id = :id")
+    suspend fun delete(id: Long): Int
+
+    @Query("SELECT COUNT(*) FROM jobs WHERE source_storage_id = :id OR destination_storage_id = :id")
+    suspend fun jobCount(id: Long): Int
+
+    /** Le stockage a répondu : en ligne, espace mis à jour s'il est connu, alerte « ignorée » oubliée. */
+    @Query(
+        """UPDATE storages SET status = 'Online', last_seen_at = :at, last_check_at = :at, offline_since = NULL,
+           last_error = NULL, alert_ignored_at = NULL,
+           free_bytes = COALESCE(:freeBytes, free_bytes), total_bytes = COALESCE(:totalBytes, total_bytes)
+           WHERE id = :id""",
+    )
+    suspend fun markOnline(id: Long, at: Long, freeBytes: Long?, totalBytes: Long?)
+
+    /** Le stockage n'a pas répondu ([status] = Offline) ou a refusé les identifiants ([status] = AuthError). */
+    @Query(
+        """UPDATE storages SET status = :status, last_check_at = :at, last_error = :error,
+           offline_since = COALESCE(offline_since, :at) WHERE id = :id""",
+    )
+    suspend fun markFailed(id: Long, at: Long, status: String, error: String?)
+
+    @Query("UPDATE storages SET alert_ignored_at = :at WHERE id = :id")
+    suspend fun setAlertIgnored(id: Long, at: Long?)
+
+    @Query("UPDATE storages SET pinned_fingerprint = :fingerprint WHERE id = :id")
+    suspend fun setPinnedFingerprint(id: Long, fingerprint: String?)
+
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM storages")
+    suspend fun nextPosition(): Int
+}
+
+@Dao
+interface JobDao {
+    @Query("SELECT * FROM jobs ORDER BY position, id")
+    fun observeAll(): Flow<List<JobEntity>>
+
+    @Query("SELECT * FROM jobs ORDER BY position, id")
+    suspend fun all(): List<JobEntity>
+
+    @Query("SELECT * FROM jobs WHERE id = :id")
+    suspend fun get(id: Long): JobEntity?
+
+    @Insert
+    suspend fun insert(job: JobEntity): Long
+
+    @Upsert
+    suspend fun upsert(job: JobEntity): Long
+
+    @Query("DELETE FROM jobs WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE jobs SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    /** Fin d'une exécution (écrit par le moteur). [successAt] null = échec, garde la dernière réussite. */
+    @Query(
+        """UPDATE jobs SET last_run_id = :runId, last_run_at = :at,
+           last_success_at = COALESCE(:successAt, last_success_at) WHERE id = :id""",
+    )
+    suspend fun setLastRun(id: Long, runId: Long, at: Long, successAt: Long?)
+
+    /** Écrit par le planificateur (lot D). */
+    @Query("UPDATE jobs SET next_run_at = :at WHERE id = :id")
+    suspend fun setNextRunAt(id: Long, at: Long?)
+
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM jobs")
+    suspend fun nextPosition(): Int
+}
+
+@Dao
+interface FileStateDao {
+    @Query("SELECT * FROM job_file_state WHERE job_id = :jobId")
+    suspend fun forJob(jobId: Long): List<FileStateEntity>
+
+    @Query("SELECT * FROM job_file_state WHERE job_id = :jobId AND key = :key")
+    suspend fun get(jobId: Long, key: String): FileStateEntity?
+
+    @Upsert
+    suspend fun upsert(state: FileStateEntity)
+
+    @Upsert
+    suspend fun upsertAll(states: List<FileStateEntity>)
+
+    @Query("DELETE FROM job_file_state WHERE job_id = :jobId AND key = :key")
+    suspend fun delete(jobId: Long, key: String)
+
+    /** Oublie un dossier et tout ce qu'il contient ([prefix] = clé du dossier suivie de `/`). */
+    @Query("DELETE FROM job_file_state WHERE job_id = :jobId AND (key = :key OR key LIKE :prefix || '%' ESCAPE '\\')")
+    suspend fun deleteTree(jobId: Long, key: String, prefix: String)
+
+    /** Source ou destination du job changée : l'ancien état ne veut plus rien dire. */
+    @Query("DELETE FROM job_file_state WHERE job_id = :jobId")
+    suspend fun clear(jobId: Long)
+}
+
+/** Exécutions (historique et reprise) et leurs actions (`run_items`). */
+@Dao
+interface RunDao {
+    @Insert
+    suspend fun insert(run: RunEntity): Long
+
+    @Upsert
+    suspend fun upsert(run: RunEntity)
+
+    @Query("SELECT * FROM runs WHERE id = :id")
+    suspend fun get(id: Long): RunEntity?
+
+    /** Historique : exécutions terminées (ni en cours, ni interrompues, ni annulées), la plus récente en premier. */
+    @Query(
+        """SELECT * FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')
+           ORDER BY ended_at DESC, id DESC LIMIT :limit""",
+    )
+    fun observeHistory(limit: Int = 2_000): Flow<List<RunEntity>>
+
+    @Query(
+        """SELECT COUNT(*) FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')
+           AND ended_at >= :since""",
+    )
+    fun observeCountSince(since: Long): Flow<Int>
+
+    /** Exécutions à reprendre : interrompues, ou restées « en cours » après la mort du processus. */
+    @Query("SELECT * FROM runs WHERE state IN ('Running', 'Paused', 'Interrupted') ORDER BY started_at")
+    suspend fun unfinished(): List<RunEntity>
+
+    @Query("SELECT * FROM runs WHERE job_id = :jobId AND state IN ('Running', 'Paused', 'Interrupted') ORDER BY started_at DESC LIMIT 1")
+    suspend fun unfinishedForJob(jobId: Long): RunEntity?
+
+    @Query("UPDATE runs SET state = :state WHERE id = :id")
+    suspend fun setState(id: Long, state: String)
+
+    /** Conservation de l'historique (90 jours, Q37). */
+    @Query("DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < :before")
+    suspend fun deleteEndedBefore(before: Long): Int
+
+    // ---- run_items (plan et point de reprise) ----
+
+    @Insert
+    suspend fun insertItems(items: List<RunItemEntity>)
+
+    @Query("SELECT * FROM run_items WHERE run_id = :runId ORDER BY seq")
+    suspend fun items(runId: Long): List<RunItemEntity>
+
+    @Query("SELECT * FROM run_items WHERE run_id = :runId AND status = 'Pending' ORDER BY seq")
+    suspend fun pendingItems(runId: Long): List<RunItemEntity>
+
+    @Query("SELECT * FROM run_items WHERE run_id = :runId AND status = 'Failed' ORDER BY seq")
+    suspend fun failedItems(runId: Long): List<RunItemEntity>
+
+    @Query(
+        """UPDATE run_items SET status = :status, bytes_done = :bytesDone, temp_path = :tempPath,
+           error_kind = :errorKind, error_message = :errorMessage, updated_at = :at WHERE id = :id""",
+    )
+    suspend fun updateItem(
+        id: Long,
+        status: String,
+        bytesDone: Long,
+        tempPath: String?,
+        errorKind: String?,
+        errorMessage: String?,
+        at: Long,
+    )
+
+    /** Une fois l'exécution terminée, seules les erreurs restent utiles (« fichiers non copiés »). */
+    @Query("DELETE FROM run_items WHERE run_id = :runId AND status != 'Failed'")
+    suspend fun pruneItems(runId: Long)
+}
+
+@Dao
+interface ConflictDao {
+    @Query("SELECT * FROM conflicts ORDER BY job_id, path")
+    fun observeAll(): Flow<List<ConflictEntity>>
+
+    @Query("SELECT * FROM conflicts WHERE job_id = :jobId ORDER BY path")
+    suspend fun forJob(jobId: Long): List<ConflictEntity>
+
+    @Query("SELECT * FROM conflicts WHERE job_id = :jobId AND key = :key")
+    suspend fun get(jobId: Long, key: String): ConflictEntity?
+
+    @Upsert
+    suspend fun upsert(conflict: ConflictEntity): Long
+
+    @Query("UPDATE conflicts SET choice = :choice WHERE id = :id")
+    suspend fun setChoice(id: Long, choice: String?)
+
+    @Query("DELETE FROM conflicts WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM conflicts WHERE job_id = :jobId AND key = :key")
+    suspend fun deleteByKey(jobId: Long, key: String)
+
+    @Query("DELETE FROM conflicts WHERE job_id = :jobId")
+    suspend fun clear(jobId: Long)
+}
