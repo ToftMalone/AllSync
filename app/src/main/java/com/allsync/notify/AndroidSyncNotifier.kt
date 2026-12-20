@@ -1,0 +1,104 @@
+package com.allsync.notify
+
+import android.app.Notification
+import android.content.Context
+import com.allsync.R
+import com.allsync.data.AppSettings
+import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.RunEntity
+import com.allsync.data.db.enumOr
+import com.allsync.data.db.runFailureOf
+import com.allsync.data.model.NotifyWhen
+import com.allsync.data.model.RunFailure
+import com.allsync.exec.SyncNotifier
+import com.allsync.sync.RunState
+import com.allsync.sync.SyncOutcome
+import com.allsync.util.formatCount
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+
+/** Ce que la fin d'une exécution doit montrer : rien, le canal des résultats ou celui des conflits et erreurs. */
+enum class EndNotice { None, Result, Issue }
+
+/**
+ * Règle de « Notifier à la fin » (docs/spec/etape2.md §6.2), en fonction pure :
+ * - arrêtée par l'utilisateur ou interrompue (reprise prévue) : rien ;
+ * - réussie : seulement si le job dit « À chaque synchro » ;
+ * - conflits, erreurs, échec : si le job ne dit pas « Jamais » et que Réglages › « Conflits et erreurs » est actif.
+ */
+fun endNotice(state: RunState, notify: NotifyWhen, notifyIssues: Boolean): EndNotice = when (state) {
+    RunState.Success -> if (notify == NotifyWhen.Always) EndNotice.Result else EndNotice.None
+    RunState.Partial, RunState.Conflicts, RunState.Failed ->
+        if (notify != NotifyWhen.Never && notifyIssues) EndNotice.Issue else EndNotice.None
+    RunState.Running, RunState.Paused, RunState.Interrupted, RunState.Cancelled -> EndNotice.None
+}
+
+/** Notifications de fin de synchro, selon le job et les réglages. */
+class AndroidSyncNotifier(
+    private val context: Context,
+    private val db: AllSyncDatabase,
+    private val settings: Flow<AppSettings>,
+) : SyncNotifier {
+    override suspend fun onFinished(outcome: SyncOutcome) {
+        val job = db.jobs().get(outcome.jobId) ?: return
+        val notify = enumOr(job.notifyWhen, NotifyWhen.OnError)
+        val notifyIssues = runCatching { settings.first().notifyIssues }.getOrDefault(true)
+        val notice = endNotice(outcome.state, notify, notifyIssues)
+        if (notice == EndNotice.None) return
+        val run = db.runs().get(outcome.runId)
+        SyncNotifications.ensureChannels(context)
+        SyncNotifications.notify(
+            context, SyncNotifications.resultId(outcome.jobId), build(job.name, outcome, run, notice),
+        )
+    }
+
+    private fun build(jobName: String, outcome: SyncOutcome, run: RunEntity?, notice: EndNotice): Notification {
+        val title = when (outcome.state) {
+            RunState.Success -> context.getString(R.string.exec_done_success_title, jobName)
+            RunState.Partial -> context.getString(R.string.exec_done_partial_title, jobName)
+            RunState.Conflicts -> context.getString(R.string.exec_done_conflicts_title, jobName)
+            else -> context.getString(R.string.exec_done_failed_title, jobName)
+        }
+        val res = context.resources
+        val text = when (outcome.state) {
+            RunState.Failed -> failureText(
+                outcome.failure ?: run?.let { runFailureOf(it.failureKind, it.failureStorageId, it.failureDetail) },
+            )
+            RunState.Conflicts -> {
+                val n = run?.conflicts ?: 0
+                res.getQuantityString(R.plurals.exec_done_conflicts, n, formatCount(n))
+            }
+            RunState.Partial -> {
+                val n = run?.errors ?: 0
+                res.getQuantityString(R.plurals.exec_done_errors, n, formatCount(n))
+            }
+            else -> {
+                val n = (run?.sent ?: 0) + (run?.received ?: 0)
+                if (n == 0) context.getString(R.string.exec_done_nothing)
+                else res.getQuantityString(R.plurals.exec_done_files, n, formatCount(n))
+            }
+        }
+        val channel = if (notice == EndNotice.Issue) SyncNotifications.CHANNEL_ISSUES else SyncNotifications.CHANNEL_RESULTS
+        return Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_sync)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setCategory(if (notice == EndNotice.Issue) Notification.CATEGORY_ERROR else Notification.CATEGORY_STATUS)
+            .setContentIntent(SyncNotifications.openResultIntent(context, outcome.jobId, outcome.runId))
+            .build()
+    }
+
+    private fun failureText(failure: RunFailure?): String = when (failure) {
+        is RunFailure.StorageUnreachable -> context.getString(R.string.exec_fail_unreachable)
+        is RunFailure.AuthRejected -> context.getString(R.string.exec_fail_auth)
+        is RunFailure.IdentityChanged -> context.getString(R.string.exec_fail_identity)
+        // Le chemin relatif du job seulement (jamais d'hôte ni d'identifiant).
+        is RunFailure.FolderMissing -> context.getString(R.string.exec_fail_folder, failure.path)
+        is RunFailure.NoSpace -> context.getString(R.string.exec_fail_space)
+        RunFailure.AllFilesAccessMissing -> context.getString(R.string.exec_fail_all_files)
+        RunFailure.LocalNetworkDenied -> context.getString(R.string.exec_fail_local_network)
+        RunFailure.Interrupted -> context.getString(R.string.exec_fail_interrupted)
+        is RunFailure.Unexpected, null -> context.getString(R.string.exec_fail_other)
+    }
+}
