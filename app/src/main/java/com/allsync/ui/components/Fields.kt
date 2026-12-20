@@ -66,7 +66,8 @@ fun FieldLabel(text: String, modifier: Modifier = Modifier) {
 /**
  * Champ de saisie « plein » des maquettes (pas d'OutlinedTextField M3) : fond `surfaceContainerHigh`, sans bord au
  * repos, bord 2 dp `primary` quand il a le focus (fondu de 200 ms), libellé [label] au-dessus. [trailing] se place
- * au bout du champ, dans une zone de 48 dp à 4 dp du bord (l'œil du mot de passe).
+ * au bout du champ, dans une zone de 48 dp à 4 dp du bord (l'œil du mot de passe). [containerColor] : un autre fond
+ * quand le champ est posé sur `surfaceContainerHigh` (dans un dialogue).
  */
 @Composable
 fun FilledField(
@@ -81,6 +82,7 @@ fun FilledField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
+    containerColor: Color = cs.surfaceContainerHigh,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -113,7 +115,7 @@ fun FilledField(
                         .fillMaxWidth()
                         .height(size.height)
                         .clip(shape)
-                        .background(cs.surfaceContainerHigh)
+                        .background(containerColor)
                         .border(2.dp, edge, shape),
                     contentAlignment = Alignment.CenterStart,
                 ) {
