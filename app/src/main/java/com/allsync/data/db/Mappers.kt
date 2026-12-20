@@ -124,7 +124,7 @@ fun JobEntity.toModel(
     method = enumOr(method, SyncMethod.SendOnly),
     triggers = Triggers(
         scheduled = scheduled,
-        interval = SyncInterval.entries.firstOrNull { it.minutes == intervalMinutes } ?: SyncInterval.Hourly,
+        interval = SyncInterval.of(intervalMinutes),
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         onNewFile = onNewFile,

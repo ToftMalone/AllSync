@@ -22,7 +22,7 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Modes (Q27) | Miroir avertit (bandeau) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
 | Conflits (Q28) | Me demander / Le plus récent gagne / Téléphone gagne (source) / Stockage gagne (destination) / Garder les deux ; « Les deux » = `nom (conflit AAAA-MM-JJ HHmm).ext`. |
 | Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). |
-| Planification (Q30) | 15 min / 1 h / 6 h / 1 jour ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
+| Planification (Q30) | 15 min / 1 h / 6 h / 1 jour, ou « Personnalisé… » (nombre entier en minutes, heures ou jours, de 15 min à 30 jours ; validé par Thomas le 20/12/2026) ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
 | Filtres (Q31) | glob, `/` final = dossier, inclusion vide = tout. |
 | Versions (Q32) | 0–10, dossier `.allsync/` côté destination. |
 | Notifier (Q33) | Jamais / En cas d'erreur / Toujours. |
@@ -115,7 +115,7 @@ téléphone), et une **méthode** parmi 7 (§5.3).
 pas), `remote_path`, `local_path`, `method` (`SyncMethod` : TwoWay, SendOnly, SendThenDelete, SendMirror,
 ReceiveOnly, ReceiveThenDelete, ReceiveMirror ; défaut d'un nouveau job : SendOnly), `invalid_reason` (null, ou
 `JobInvalidReason` BothOnPhone / BothRemote : job v0.1 aux deux dossiers du même genre, gardé mais **désactivé**, à
-recréer ; le moteur refuse de l'exécuter, `RunFailure.Unexpected("job-invalid")`), `enabled`, `scheduled`, `interval_minutes`, `wifi_only`,
+recréer ; le moteur refuse de l'exécuter, `RunFailure.Unexpected("job-invalid")`), `enabled`, `scheduled`, `interval_minutes` (n'importe quelle valeur de 15 à 43 200 : `SyncInterval`, choix rapides ou personnalisée ; colonne inchangée depuis le schéma v1), `wifi_only`,
 `charging_only`, `on_new_file`, `include_globs`/`exclude_globs` (un motif par ligne), `conflict_policy`,
 `keep_versions` (0–10), `compare_by_hash`, `notify_when`, `position`, `created_at`, `last_run_id`, `last_run_at`,
 `last_success_at`, `next_run_at` (écrit par le planificateur). Changer le dossier distant ou local d'un job **vide son

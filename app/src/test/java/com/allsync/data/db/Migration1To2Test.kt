@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.JobInvalidReason
+import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -57,12 +58,15 @@ class Migration1To2Test {
            VALUES ($id, '$type', 'S$id', 0, 0, 1, 'None', 'Online', $id, 0)""",
     )
 
-    private fun SQLiteConnection.job(id: Long, src: Long, srcPath: String, dst: Long, dstPath: String, mode: String, policy: String = "Ask") =
+    private fun SQLiteConnection.job(
+        id: Long, src: Long, srcPath: String, dst: Long, dstPath: String, mode: String, policy: String = "Ask",
+        interval: Long = 60,
+    ) =
         execSQL(
             """INSERT INTO jobs (id, name, source_storage_id, source_path, destination_storage_id, destination_path, mode,
                  enabled, scheduled, interval_minutes, wifi_only, charging_only, on_new_file, include_globs, exclude_globs,
                  conflict_policy, keep_versions, compare_by_hash, notify_when, position, created_at, next_run_at)
-               VALUES ($id, 'J$id', $src, '$srcPath', $dst, '$dstPath', '$mode', 1, 1, 60, 1, 0, 0, '', '', '$policy', 5, 0,
+               VALUES ($id, 'J$id', $src, '$srcPath', $dst, '$dstPath', '$mode', 1, 1, $interval, 1, 0, 0, '', '', '$policy', 5, 0,
                  'OnError', $id, 0, 5000)""",
         )
 
@@ -106,11 +110,11 @@ class Migration1To2Test {
             storage(1, "PHONE")
             storage(2, "SMB")
             storage(3, "FTP")
-            job(1, 1, "/DCIM", 2, "/Photos", "Bidirectionnel", "SourceWins")
+            job(1, 1, "/DCIM", 2, "/Photos", "Bidirectionnel", "SourceWins", interval = 15)
             job(2, 2, "/Docs", 1, "/Documents", "Bidirectionnel", "SourceWins")
-            job(3, 1, "/DCIM", 2, "/Sauvegarde", "Sauvegarde", "DestinationWins")
+            job(3, 1, "/DCIM", 2, "/Sauvegarde", "Sauvegarde", "DestinationWins", interval = 360)
             job(4, 2, "/musique", 1, "/Music", "Sauvegarde", "DestinationWins")
-            job(5, 1, "/Pictures", 3, "/miroir", "Miroir", "NewestWins")
+            job(5, 1, "/Pictures", 3, "/miroir", "Miroir", "NewestWins", interval = 1440)
             job(6, 3, "/films", 1, "/Movies", "Miroir", "KeepBoth")
             job(7, 1, "/DCIM", 1, "/Copie", "Sauvegarde")
             job(8, 2, "/a", 3, "/b", "Miroir")
@@ -232,6 +236,11 @@ class Migration1To2Test {
             assertEquals(ConflictChoice.Remote, db.conflicts().forJob(4).first { it.choice != null }.toModel().choice)
             assertEquals(1, db.fileStates().forJob(4).size)
             assertNull(db.runs().unfinishedForJob(3))
+            // Les quatre intervalles de la v0.1 (en minutes, colonne inchangée) gardent leur valeur.
+            assertEquals(SyncInterval.Every15Minutes, jobs.getValue(1).toModel().triggers.interval)
+            assertEquals(SyncInterval.Hourly, music.triggers.interval)
+            assertEquals(SyncInterval.Every6Hours, jobs.getValue(3).toModel().triggers.interval)
+            assertEquals(SyncInterval.Daily, jobs.getValue(5).toModel().triggers.interval)
             // Les jobs qui utilisent le téléphone, d'un côté ou de l'autre.
             assertEquals(7, db.storages().jobCount(1))
         } finally {

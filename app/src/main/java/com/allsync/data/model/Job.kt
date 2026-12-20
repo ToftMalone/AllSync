@@ -87,12 +87,107 @@ enum class JobInvalidReason {
     BothRemote,
 }
 
-/** Intervalle d'une synchro planifiée (minimum 15 min, limite de WorkManager). */
-enum class SyncInterval(val minutes: Long) {
-    Every15Minutes(15),
-    Hourly(60),
-    Every6Hours(360),
-    Daily(1440),
+/**
+ * Intervalle d'une synchro planifiée, en minutes : un des quatre choix rapides ([presets]) ou une valeur
+ * personnalisée, de [MIN_MINUTES] (limite de WorkManager) à [MAX_MINUTES] (30 jours).
+ */
+@JvmInline
+value class SyncInterval(val minutes: Long) {
+    /** Un des quatre choix rapides de la feuille « Planifier ». */
+    val isPreset: Boolean get() = this in presets
+
+    companion object {
+        /** Minimum d'Android pour une tâche périodique (WorkManager). */
+        const val MIN_MINUTES = 15L
+
+        /** 30 jours. */
+        const val MAX_MINUTES = 30L * 24 * 60
+
+        val Every15Minutes = SyncInterval(15)
+        val Hourly = SyncInterval(60)
+        val Every6Hours = SyncInterval(360)
+        val Daily = SyncInterval(1440)
+
+        /** Les choix rapides, dans l'ordre de la feuille. */
+        val presets: List<SyncInterval> = listOf(Every15Minutes, Hourly, Every6Hours, Daily)
+
+        /** [minutes] ramené entre [MIN_MINUTES] et [MAX_MINUTES] (base ou fichier d'une autre version). */
+        fun of(minutes: Long): SyncInterval = SyncInterval(minutes.coerceIn(MIN_MINUTES, MAX_MINUTES))
+
+        /** [minutes] s'il est permis, null sinon. */
+        fun orNull(minutes: Long): SyncInterval? = if (minutes in MIN_MINUTES..MAX_MINUTES) SyncInterval(minutes) else null
+    }
+}
+
+/** Unité de saisie d'un intervalle personnalisé. */
+enum class IntervalUnit(val minutes: Long) {
+    Minutes(1),
+    Hours(60),
+    Days(24 * 60),
+    ;
+
+    companion object {
+        /** La plus grande unité qui tombe juste (« 2 h » plutôt que « 120 min »). */
+        fun bestFor(interval: SyncInterval): IntervalUnit =
+            entries.last { interval.minutes % it.minutes == 0L }
+    }
+}
+
+/** Ce que donne la saisie d'un intervalle personnalisé (nombre entier et unité). */
+sealed interface IntervalInput {
+    data class Valid(val interval: SyncInterval) : IntervalInput
+
+    /** Champ vide. */
+    data object Empty : IntervalInput
+
+    /** Pas un nombre entier positif. */
+    data object NotInteger : IntervalInput
+
+    /** Moins de 15 minutes : Android ne planifie pas plus souvent. */
+    data object TooShort : IntervalInput
+
+    /** Plus de 30 jours. */
+    data object TooLong : IntervalInput
+
+    companion object {
+        fun parse(text: String, unit: IntervalUnit): IntervalInput {
+            val t = text.trim()
+            if (t.isEmpty()) return Empty
+            if (!t.all { it in '0'..'9' }) return NotInteger
+            // Au-delà de 9 chiffres, c'est de toute façon trop long (et ça évite tout débordement).
+            if (t.trimStart('0').length > 9) return TooLong
+            val minutes = t.toLong() * unit.minutes
+            return when {
+                minutes < SyncInterval.MIN_MINUTES -> TooShort
+                minutes > SyncInterval.MAX_MINUTES -> TooLong
+                else -> Valid(SyncInterval(minutes))
+            }
+        }
+    }
+}
+
+/**
+ * La forme d'un intervalle à dire (« Toutes les 15 min », « Toutes les heures », « Toutes les 1 h 30 », « Chaque
+ * jour », « Tous les 3 jours ») : jours entiers, sinon heures entières, sinon minutes sous une heure, sinon heures
+ * et minutes.
+ */
+sealed interface IntervalWording {
+    data class Minutes(val minutes: Int) : IntervalWording
+    data class Hours(val hours: Int) : IntervalWording
+    data class HoursMinutes(val hours: Int, val minutes: Int) : IntervalWording
+    data class Days(val days: Int) : IntervalWording
+
+    companion object {
+        fun of(interval: SyncInterval): IntervalWording {
+            val m = interval.minutes
+            return when {
+                m % (24 * 60) == 0L -> Days((m / (24 * 60)).toInt())
+                m % 60 == 0L -> Hours((m / 60).toInt())
+                m < 60 -> Minutes(m.toInt())
+                else -> HoursMinutes((m / 60).toInt(), (m % 60).toInt())
+            }
+        }
+    }
 }
 
 /** Quand synchroniser (Nouveau job, étape 2). */

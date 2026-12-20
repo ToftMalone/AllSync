@@ -64,11 +64,12 @@ class WorkSyncSchedulerTest {
         onNewFile: Boolean = false,
         wifiOnly: Boolean = true,
         method: String = "SendOnly",
+        interval: Long = 60,
     ): Long = db.jobs().insert(
         JobEntity(
             name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas,
             remotePath = "/Photos", method = method, enabled = enabled, scheduled = scheduled,
-            intervalMinutes = 60, onNewFile = onNewFile, wifiOnly = wifiOnly,
+            intervalMinutes = interval, onNewFile = onNewFile, wifiOnly = wifiOnly,
         ),
     )
 
@@ -84,6 +85,22 @@ class WorkSyncSchedulerTest {
         assertTrue(info.constraints.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
         assertTrue(info.constraints.requiresBatteryNotLow())
         assertEquals(nextRunAt(now, null, 60), db.jobs().get(id)!!.nextRunAt)
+    }
+
+    @Test
+    fun periodic_work_repeats_at_the_exact_custom_interval_and_follows_an_edit() = runBlocking {
+        val id = insertJob(interval = 90)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val first = infos(WorkSyncScheduler.periodicName(id)).single()
+        assertEquals(90 * 60_000L, first.periodicityInfo!!.repeatIntervalMillis)
+        assertEquals(nextRunAt(now, null, 90), db.jobs().get(id)!!.nextRunAt)
+
+        // Modifié en « Tous les 3 jours » : le même travail unique, mis à jour.
+        db.jobs().upsert(db.jobs().get(id)!!.copy(intervalMinutes = 3 * 1440))
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val updated = infos(WorkSyncScheduler.periodicName(id)).single()
+        assertEquals(first.id, updated.id)
+        assertEquals(3 * 1440 * 60_000L, updated.periodicityInfo!!.repeatIntervalMillis)
     }
 
     @Test

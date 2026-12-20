@@ -134,6 +134,13 @@ class JsonConfigTransferTest {
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
                "jobs":[{"name":"J","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s9","path":"/b"},"mode":"Sauvegarde"}]}""",
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"USB","name":"Clé"}],"jobs":[]}""",
+            // Intervalle hors limites : moins de 15 min, plus de 30 jours.
+            """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/a"},"method":"SendOnly",
+               "triggers":{"intervalMinutes":10}}]}""",
+            """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/a"},"method":"SendOnly",
+               "triggers":{"intervalMinutes":43201}}]}""",
             // Réglage illisible : refusé avant d'écrire le stockage et le job (sinon un nouvel essai les doublerait).
             """{"format":"allsync-config","version":1,"settings":{"dynamicColor":"oui"},
                "storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
@@ -224,6 +231,27 @@ class JsonConfigTransferTest {
         assertEquals("/musique", copy.remotePath)
         assertEquals("RemoteWins", copy.conflictPolicy)
         assertTrue(copy.enabled)
+    }
+
+    @Test
+    fun `un intervalle personnalise s'exporte en minutes et se reimporte, les anciens fichiers se lisent encore`() = runBlocking {
+        db.jobs().insert(
+            JobEntity(
+                name = "Notes", localStorageId = phoneId, localPath = "/Notes", remoteStorageId = nasId,
+                remotePath = "/notes", method = "SendOnly", intervalMinutes = 90,
+            ),
+        )
+        val json = transfer.export()
+        assertTrue(Regex("\"intervalMinutes\"\\s*:\\s*90\\b").containsMatchIn(json))
+        transfer.import(json)
+        assertEquals(90L, db.jobs().all().first { it.name == "Notes (2)" }.intervalMinutes)
+        // Un export de la v0.1 (version 1) avec « Tous les jours ».
+        transfer.import(
+            """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"Serveur","auth":"Password"}],
+               "jobs":[{"name":"Ancien","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s1","path":"/b"},
+               "mode":"Sauvegarde","triggers":{"intervalMinutes":1440}}]}""",
+        )
+        assertEquals(1440L, db.jobs().all().first { it.name == "Ancien" }.intervalMinutes)
     }
 
     @Test

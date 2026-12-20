@@ -35,6 +35,7 @@ import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.storageRef
+import com.allsync.ui.screens.sync.intervalText
 import com.allsync.ui.screens.sync.rememberLast
 import com.allsync.util.NameForm
 import androidx.compose.ui.semantics.heading
@@ -72,6 +73,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
     val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = editing && !recreate)
     val haptics = AllSyncTheme.haptics
     var intervalSheet by rememberSaveable { mutableStateOf(false) }
+    var customDialog by rememberSaveable { mutableStateOf(false) }
     val triggers = draft.triggers
     val storages by vm.repository.storages.collectAsStateWithLifecycle()
     // « À chaque nouveau fichier » ne vaut que pour une méthode qui envoie depuis le téléphone (on n'observe pas un
@@ -141,7 +143,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
             GroupedRow(
                 index = 0, count = whenCount,
                 title = stringResource(R.string.create_schedule),
-                subtitle = if (triggers.scheduled) stringResource(triggers.interval.label()) else stringResource(R.string.create_schedule_off),
+                subtitle = if (triggers.scheduled) intervalText(triggers.interval) else stringResource(R.string.create_schedule_off),
                 leading = { GroupedRowIcon(Sym.Schedule) },
                 trailing = {
                     Switch(triggers.scheduled, onCheckedChange = { on ->
@@ -180,11 +182,12 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
     if (intervalSheet) {
         ChoiceSheet(stringResource(R.string.create_schedule), onDismiss = { intervalSheet = false }) { dismiss ->
             GroupedList(Modifier.selectableGroup()) {
-                val all = SyncInterval.entries
-                all.forEachIndexed { i, interval ->
+                val presets = SyncInterval.presets
+                val count = presets.size + 1
+                presets.forEachIndexed { i, interval ->
                     GroupedRadioRow(
-                        index = i, count = all.size, icon = Sym.Schedule,
-                        title = stringResource(interval.label()),
+                        index = i, count = count, icon = Sym.Schedule,
+                        title = intervalText(interval),
                         selected = triggers.scheduled && triggers.interval == interval,
                         onSelect = {
                             vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval)) }
@@ -192,16 +195,32 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                         },
                     )
                 }
+                // « Personnalisé… » : la valeur choisie en sous-titre quand elle n'est pas un des choix rapides.
+                val custom = triggers.scheduled && !triggers.interval.isPreset
+                GroupedRadioRow(
+                    index = presets.size, count = count, icon = Sym.Edit,
+                    title = stringResource(R.string.create_interval_custom),
+                    subtitle = if (custom) intervalText(triggers.interval) else null,
+                    selected = custom,
+                    onSelect = {
+                        dismiss()
+                        customDialog = true
+                    },
+                )
             }
         }
     }
-}
 
-private fun SyncInterval.label(): Int = when (this) {
-    SyncInterval.Every15Minutes -> R.string.create_interval_15
-    SyncInterval.Hourly -> R.string.create_interval_60
-    SyncInterval.Every6Hours -> R.string.create_interval_360
-    SyncInterval.Daily -> R.string.create_interval_1440
+    if (customDialog) {
+        CustomIntervalDialog(
+            initial = triggers.interval,
+            onConfirm = { interval ->
+                customDialog = false
+                vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval)) }
+            },
+            onDismiss = { customDialog = false },
+        )
+    }
 }
 
 /** « Double sens », « Envoi », « Réception » au-dessus de chaque groupe de méthodes. */

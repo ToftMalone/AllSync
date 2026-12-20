@@ -281,7 +281,8 @@ class JsonConfigTransfer(
         val f = o.optJSONObject("filters") ?: JSONObject()
         val opt = o.optJSONObject("options") ?: JSONObject()
         val interval = t.optLong("intervalMinutes", SyncInterval.Hourly.minutes)
-        require(SyncInterval.entries.any { it.minutes == interval }) { "Intervalle inconnu : $interval" }
+        // Les choix rapides des formats v1 et v2, ou un intervalle personnalisé (en minutes) depuis la v0.2.
+        require(SyncInterval.orNull(interval) != null) { "Intervalle invalide : $interval" }
         val sendsFromPhone = enumValue<SyncMethod>(method).sendsFromPhone
         return JobEntity(
             name = name(o),

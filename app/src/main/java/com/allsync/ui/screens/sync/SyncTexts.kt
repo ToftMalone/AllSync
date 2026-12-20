@@ -1,5 +1,6 @@
 package com.allsync.ui.screens.sync
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +35,7 @@ import com.allsync.R
 import com.allsync.data.model.FileKind
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.IntervalWording
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
@@ -127,15 +131,24 @@ internal fun protocolName(storage: Storage): String? = when (storage.type) {
     StorageType.FTP -> stringResource(if (storage.secure) R.string.sync_proto_ftps else R.string.sync_proto_ftp)
 }
 
+/**
+ * « Toutes les 15 min », « Toutes les heures », « Toutes les 2 h », « Toutes les 1 h 30 », « Chaque jour », « Tous les
+ * 3 jours » (règle : [IntervalWording]).
+ */
 @Composable
-internal fun intervalText(interval: SyncInterval): String = stringResource(
-    when (interval) {
-        SyncInterval.Every15Minutes -> R.string.sync_interval_15
-        SyncInterval.Hourly -> R.string.sync_interval_hourly
-        SyncInterval.Every6Hours -> R.string.sync_interval_6h
-        SyncInterval.Daily -> R.string.sync_interval_daily
-    },
-)
+internal fun intervalText(interval: SyncInterval): String = LocalResources.current.intervalText(interval)
+
+/** [intervalText] hors composition (et pour les tests). */
+internal fun Resources.intervalText(interval: SyncInterval): String = when (val w = IntervalWording.of(interval)) {
+    is IntervalWording.Minutes -> getQuantityString(R.plurals.sync_interval_minutes, w.minutes, w.minutes)
+    is IntervalWording.Hours ->
+        if (w.hours == 1) getString(R.string.sync_interval_hourly)
+        else getQuantityString(R.plurals.sync_interval_hours, w.hours, w.hours)
+    is IntervalWording.HoursMinutes -> getString(R.string.sync_interval_hours_minutes, w.hours, w.minutes)
+    is IntervalWording.Days ->
+        if (w.days == 1) getString(R.string.sync_interval_daily)
+        else getQuantityString(R.plurals.sync_interval_days, w.days, w.days)
+}
 
 /** « 6 s », « 1 min 12 s », « 1 h 5 min ». */
 @Composable
