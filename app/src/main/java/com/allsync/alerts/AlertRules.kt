@@ -59,21 +59,7 @@ object AlertRules {
             alerts += Alert.PermissionRevoked(AppPermission.LocalNetwork, lanJobs.map { it.id })
         }
 
-        for (job in jobs) {
-            if (job.pendingConflicts > 0) alerts += Alert.Conflicts(job.id, job.pendingConflicts)
-            if (job.id in running) continue
-            val last = lastRuns[job.id]
-            if (last != null && last.runId == job.lastRunId) {
-                when {
-                    last.outcome == RunOutcome.Failed && !coveredByStorageAlert(last.failure, byId) ->
-                        alerts += Alert.RunFailed(job.id, last.runId, last.failure, last.at)
-                    last.outcome != RunOutcome.Failed && last.errors > 0 ->
-                        alerts += Alert.FilesNotCopied(job.id, last.runId, last.errors, last.mainErrorKind)
-                }
-            }
-            missedRuns(now, job)?.let { alerts += it }
-        }
-
+        // Les alertes des stockages d'abord : un échec n'est caché que si l'une d'elles le dit déjà.
         for (s in storages) {
             val users = usedBy(s.id)
             when (s.status) {
@@ -99,13 +85,31 @@ object AlertRules {
                 alerts += Alert.LowSpace(s.id, free, total)
             }
         }
+        for (job in jobs) {
+            if (job.pendingConflicts > 0) alerts += Alert.Conflicts(job.id, job.pendingConflicts)
+            if (job.id in running) continue
+            val last = lastRuns[job.id]
+            if (last != null && last.runId == job.lastRunId) {
+                when {
+                    last.outcome == RunOutcome.Failed && !coveredByStorageAlert(last.failure, alerts) ->
+                        alerts += Alert.RunFailed(job.id, last.runId, last.failure, last.at)
+                    last.outcome != RunOutcome.Failed && last.errors > 0 ->
+                        alerts += Alert.FilesNotCopied(job.id, last.runId, last.errors, last.mainErrorKind)
+                }
+            }
+            missedRuns(now, job)?.let { alerts += it }
+        }
+
         return alerts.sortedWith(compareBy<Alert> { it.priority }.thenBy { it.key })
     }
 
-    /** Un échec dû à un stockage injoignable ou refusant l'identification est déjà dit par l'alerte du stockage. */
-    private fun coveredByStorageAlert(failure: RunFailure?, storages: Map<Long, Storage>): Boolean = when (failure) {
-        is RunFailure.StorageUnreachable -> storages[failure.storageId]?.status == StorageStatus.Offline
-        is RunFailure.AuthRejected -> storages[failure.storageId]?.status == StorageStatus.AuthError
+    /**
+     * Un échec dû à un stockage injoignable ou refusant l'identification est déjà dit par l'alerte du stockage, si
+     * elle est bien affichée (pas ignorée, et ses conditions remplies).
+     */
+    private fun coveredByStorageAlert(failure: RunFailure?, alerts: List<Alert>): Boolean = when (failure) {
+        is RunFailure.StorageUnreachable -> alerts.any { it is Alert.StorageUnreachable && it.storageId == failure.storageId }
+        is RunFailure.AuthRejected -> alerts.any { it is Alert.StorageAuth && it.storageId == failure.storageId }
         else -> false
     }
 

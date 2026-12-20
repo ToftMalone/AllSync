@@ -70,8 +70,18 @@ class AlertRulesTest {
         assertTrue(AlertRules.compute(now, jobs, listOf(phone, off), emptyMap(), PermissionState()).isEmpty())
         val needed = mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(3)))
         assertEquals(listOf("storage-offline:3"), AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, off), needed, PermissionState()).map { it.key })
+        // Alerte du stockage ignorée : l'échec de la synchro n'est plus dit par elle, il reste donc affiché.
         val ignored = off.copy(alertIgnoredAt = now)
-        assertTrue(AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, ignored), needed, PermissionState()).isEmpty())
+        assertEquals(listOf("failed:4"), AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, ignored), needed, PermissionState()).map { it.key })
+    }
+
+    @Test
+    fun `l'echec d'un job desactive n'est pas cache par une alerte de stockage absente`() {
+        val off = ftp.copy(status = StorageStatus.Offline, offlineSince = now.minusHours(2))
+        val disabled = job(4, off, lastRunId = 40).copy(enabled = false)
+        val failed = mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(3)))
+        val alerts = AlertRules.compute(now, listOf(disabled), listOf(phone, off), failed, PermissionState())
+        assertEquals(listOf("failed:4"), alerts.map { it.key })
     }
 
     @Test
