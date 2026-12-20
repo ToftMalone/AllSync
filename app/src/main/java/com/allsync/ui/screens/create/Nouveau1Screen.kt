@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.model.Side
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.DashedAddTile
@@ -28,10 +29,12 @@ import com.allsync.ui.components.rise
 import com.allsync.ui.theme.Sym
 
 /**
- * Nouveau job, étape 1 (maquette `Nouveau1.dc.html`) : nom, source, destination. Parcourir → Dossier ; Inverser ;
- * Ajouter un stockage → Ajouter un stockage ; Suivant → étape 2 (une fois le nom, la source et la destination
- * donnés) ; X / Annuler → ferme l'assistant (après « Abandonner ce job ? » si quelque chose a changé). [editJobId]
- * non nul : modification du job (Annuler / Enregistrer).
+ * Nouveau job, étape 1 (maquette `Nouveau1.dc.html`, modèle v2) : nom, dossier distant en haut (un stockage réseau),
+ * dossier local en dessous (le téléphone). Pas de bouton d'inversion : le sens vient de la méthode, à l'étape 2.
+ * Parcourir → Dossier (restreint au bon genre de stockage) ; Ajouter un stockage → Ajouter un stockage ; Suivant →
+ * étape 2 (une fois le nom et les deux dossiers donnés) ; X / Annuler → ferme l'assistant (après « Abandonner ce
+ * job ? » si quelque chose a changé). [editJobId] non nul : modification du job (Annuler / Enregistrer), dont
+ * « Recréer » d'un job v0.1 à refaire.
  */
 @Composable
 fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
@@ -40,6 +43,10 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     val editing = editJobId != null
     val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = true)
     val focus = LocalFocusManager.current
+    val remote = endpointInfo(storages, draft.remote?.storageId, draft.remote?.path, Side.Remote)
+    val local = endpointInfo(storages, draft.local?.storageId, draft.local?.path, Side.Local)
+    // Un nom et deux dossiers, chacun du bon côté (le distant sur un stockage réseau, le local sur le téléphone).
+    val ready = draft.name.isNotBlank() && remote != null && local != null
 
     WizardPage(
         step = 1,
@@ -50,12 +57,12 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             if (editing) {
                 PillButton(
                     stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
-                    icon = Sym.Check, enabled = draft.isComplete,
+                    icon = Sym.Check, enabled = ready,
                 )
             } else {
                 PillButton(
                     stringResource(R.string.action_next), { nav.open(Screen.Nouveau2()) }, Modifier.weight(2f),
-                    icon = Sym.ArrowForward, iconAfter = true, enabled = draft.isComplete,
+                    icon = Sym.ArrowForward, iconAfter = true, enabled = ready,
                 )
             }
         },
@@ -70,14 +77,11 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         )
         EndpointPair(
-            // Ordre provisoire (local puis distant) : l'écran sera refait pour la v2 (distant en haut, local dessous).
-            source = endpointInfo(storages, draft.local?.storageId, draft.local?.path),
-            dest = endpointInfo(storages, draft.remote?.storageId, draft.remote?.path),
+            remote = remote,
+            local = local,
             direction = draft.method.pairDirection(),
             layout = PairLayout.Vertical,
             modifier = Modifier.padding(top = 20.dp).rise(1),
-            // Plus d'inversion : le sens vient de la méthode (Nouveau job 2).
-            onSwap = null,
             onBrowse = { side ->
                 focus.clearFocus()
                 nav.open(Screen.Dossier(side))

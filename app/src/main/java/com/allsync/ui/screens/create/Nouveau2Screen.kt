@@ -32,7 +32,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.SyncInterval
+import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
+import com.allsync.ui.components.storageRef
+import com.allsync.ui.screens.sync.rememberLast
+import com.allsync.util.NameForm
+import androidx.compose.ui.semantics.heading
 import com.allsync.ui.screens.sync.methodDetail
 import com.allsync.ui.screens.sync.methodIcon
 import com.allsync.ui.screens.sync.methodName
@@ -53,9 +58,11 @@ import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
 
 /**
- * Nouveau job, étape 2 (maquette `Nouveau2.dc.html`) : mode et quand synchroniser. Toucher « Planifier » ouvre le
- * choix de l'intervalle (15 min, 1 h, 6 h, 1 jour), son interrupteur l'active ou non ; choisir Miroir montre un
- * avertissement. Retour → étape 1 ; Suivant → étape 3. [editJobId] non nul : modification du job depuis son Détail
+ * Nouveau job, étape 2 (maquette `Nouveau2.dc.html`, modèle v2) : méthode, en trois groupes « Double sens », « Envoi »,
+ * « Réception » de lignes radio, et quand synchroniser. Toucher « Planifier » ouvre le choix de l'intervalle (15 min,
+ * 1 h, 6 h, 1 jour), son interrupteur l'active ou non ; une méthode qui supprime (miroir, « … puis supprimer ») montre
+ * un avertissement sous son groupe ; « À chaque nouvelle photo » n'est proposé que si la méthode envoie depuis le
+ * téléphone. Retour → étape 1 ; Suivant → étape 3. [editJobId] non nul : modification du job depuis son Détail
  * (Annuler / Enregistrer).
  */
 @Composable
@@ -96,28 +103,36 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             }
         },
     ) {
-        WizardSection(stringResource(R.string.create_mode), Modifier.padding(top = 20.dp).rise(0))
-        val modeGroup = stringResource(R.string.create_mode_group)
-        GroupedList(Modifier.padding(top = 8.dp).rise(1).semantics { contentDescription = modeGroup }.selectableGroup()) {
-            // Liste provisoire des 7 méthodes ; les groupes « Double sens », « Envoi », « Réception » viennent avec l'écran v2.
-            val methods = SyncMethod.entries
-            methods.forEachIndexed { i, method ->
-                GroupedRadioRow(
-                    index = i, count = methods.size, icon = methodIcon(method),
-                    title = methodName(method), subtitle = methodDetail(method),
-                    selected = draft.method == method,
-                    onSelect = { vm.updateDraft { it.withMethod(method) } },
-                )
+        WizardSection(stringResource(R.string.create_method), Modifier.padding(top = 20.dp).rise(0))
+        val methodGroup = stringResource(R.string.create_method_group)
+        val remoteName = storages.firstOrNull { it.id == draft.remote?.storageId && !it.isPhone }?.name
+        Column(Modifier.rise(1).semantics { contentDescription = methodGroup }.selectableGroup()) {
+            SyncDirection.entries.forEach { direction ->
+                val methods = SyncMethod.of(direction)
+                MethodGroupLabel(stringResource(direction.groupLabel()), Modifier.padding(top = 12.dp))
+                GroupedList(Modifier.padding(top = 6.dp)) {
+                    methods.forEachIndexed { i, method ->
+                        GroupedRadioRow(
+                            index = i, count = methods.size, icon = methodIcon(method),
+                            title = methodName(method), subtitle = methodDetail(method),
+                            selected = draft.method == method,
+                            onSelect = { vm.updateDraft { it.withMethod(method) } },
+                        )
+                    }
+                }
+                // Avertissement sous le groupe de la méthode choisie quand elle supprime des fichiers (miroir, ou
+                // « … puis supprimer ») : apparaît comme les sections d'ART (déroulé + fondu).
+                val warned = draft.method.takeIf { it.direction == direction && it.direction != SyncDirection.TwoWay && it.canDelete }
+                val shown = rememberLast(warned)
+                AnimatedVisibility(
+                    warned != null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) { if (shown != null) DeletionWarning(deletionWarning(shown, remoteName), Modifier.padding(top = 8.dp)) }
             }
         }
-        // Avertissement Miroir (SPEC 10.B Q27) : apparaît comme les sections d'ART (déroulé + fondu).
-        AnimatedVisibility(
-            draft.method.isMirror,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) { MirrorWarning(Modifier.padding(top = 8.dp)) }
 
-        WizardSection(stringResource(R.string.create_when), Modifier.padding(top = 20.dp).rise(2))
+        WizardSection(stringResource(R.string.create_when), Modifier.padding(top = 24.dp).rise(2))
         GroupedList(Modifier.padding(top = 8.dp).rise(3)) {
             GroupedRow(
                 index = 0, count = whenCount,
@@ -185,9 +200,41 @@ private fun SyncInterval.label(): Int = when (this) {
     SyncInterval.Daily -> R.string.create_interval_1440
 }
 
-/** Bandeau sous les modes quand Miroir est choisi : `errorContainer`, rayon 20, `warning` 20 à 12 dp d'un texte 13/18. */
+/** « Double sens », « Envoi », « Réception » au-dessus de chaque groupe de méthodes. */
+private fun SyncDirection.groupLabel(): Int = when (this) {
+    SyncDirection.TwoWay -> R.string.sync_method_group_two_way
+    SyncDirection.Send -> R.string.sync_method_group_send
+    SyncDirection.Receive -> R.string.sync_method_group_receive
+}
+
+/** Titre d'un groupe de méthodes : 13/20/600 `primary`, 4 dp de marge (comme les en-têtes de section d'ART). */
 @Composable
-private fun MirrorWarning(modifier: Modifier = Modifier) {
+private fun MethodGroupLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.padding(horizontal = 4.dp).semantics { heading() }, style = rf(13, 20, 600), color = cs.primary)
+}
+
+/**
+ * Ce que supprime [method] : le côté qui reçoit perd ce qui n'est pas de l'autre côté (miroir), ou le côté qui envoie
+ * perd chaque fichier une fois sa copie vérifiée (« … puis supprimer »). [remoteName] : nom du stockage distant choisi.
+ */
+@Composable
+private fun deletionWarning(method: SyncMethod, remoteName: String?): String {
+    val plain = remoteName?.let { storageRef(it) } ?: stringResource(R.string.create_remote_plain)
+    val de = remoteName?.let { storageRef(it, NameForm.De) } ?: stringResource(R.string.create_remote_de)
+    return when (method) {
+        SyncMethod.SendMirror -> stringResource(R.string.create_warning_send_mirror, de)
+        SyncMethod.ReceiveMirror -> stringResource(R.string.create_warning_receive_mirror, plain)
+        SyncMethod.SendThenDelete -> stringResource(R.string.create_warning_send_then_delete, plain)
+        SyncMethod.ReceiveThenDelete -> stringResource(R.string.create_warning_receive_then_delete, de)
+        else -> ""
+    }
+}
+
+/**
+ * Bandeau sous les méthodes qui suppriment : `errorContainer`, rayon 20, `warning` 20 à 12 dp d'un texte 13/18.
+ */
+@Composable
+private fun DeletionWarning(text: String, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
@@ -198,8 +245,6 @@ private fun MirrorWarning(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Symbol(Sym.Warning, size = 20.dp, filled = true, tint = cs.onErrorContainer, description = null)
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.create_mode_mirror_warning), style = rf(13, 18), color = cs.onErrorContainer)
-        }
+        Text(text, Modifier.weight(1f), style = rf(13, 18), color = cs.onErrorContainer)
     }
 }

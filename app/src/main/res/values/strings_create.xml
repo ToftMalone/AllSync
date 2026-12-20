@@ -24,15 +24,19 @@
     <string name="create_add_storage_detail">NAS, serveur SFTP, WebDAV, FTP…</string>
 
     <!-- Nouveau job 2 -->
-    <string name="create_mode">Mode</string>
-    <string name="create_mode_group">Mode de synchronisation</string>
-    <string name="create_mode_mirror">Miroir</string>
-    <string name="create_mode_mirror_detail">La destination devient une copie exacte</string>
-    <string name="create_mode_two_way">Bidirectionnel</string>
-    <string name="create_mode_two_way_detail">Les changements vont dans les deux sens</string>
-    <string name="create_mode_backup">Sauvegarde</string>
-    <string name="create_mode_backup_detail">Copie seulement, rien n’est jamais supprimé</string>
-    <string name="create_mode_mirror_warning">Ce qui n’est pas dans la source sera supprimé de la destination.</string>
+    <string name="create_method">Méthode</string>
+    <string name="create_method_group">Méthode de synchronisation</string>
+    <!-- Repli quand aucun dossier distant n'est encore choisi. -->
+    <string name="create_remote_plain">le dossier distant</string>
+    <string name="create_remote_de">du dossier distant</string>
+    <!-- %1$s = « du NAS » -->
+    <string name="create_warning_send_mirror">Ce qui n’est pas sur le téléphone sera supprimé %1$s. Les anciennes versions restent dans .allsync/.</string>
+    <!-- %1$s = « le NAS » -->
+    <string name="create_warning_receive_mirror">Ce qui n’est pas sur %1$s sera supprimé du téléphone. Les anciennes versions restent dans .allsync/.</string>
+    <!-- %1$s = « le NAS » -->
+    <string name="create_warning_send_then_delete">Chaque fichier est supprimé du téléphone une fois sa copie sur %1$s vérifiée. S’il y en a déjà une autre version, rien n’est supprimé.</string>
+    <!-- %1$s = « du NAS » -->
+    <string name="create_warning_receive_then_delete">Chaque fichier est supprimé %1$s une fois sa copie sur le téléphone vérifiée. S’il y en a déjà une autre version, rien n’est supprimé.</string>
     <string name="create_when">Quand synchroniser</string>
     <string name="create_schedule">Planifier</string>
     <string name="create_schedule_off">Désactivé</string>
@@ -46,7 +50,7 @@
     <string name="create_charging_only_detail">Pour ménager la batterie</string>
     <string name="create_new_photo">À chaque nouvelle photo</string>
     <string name="create_new_file">À chaque nouveau fichier</string>
-    <string name="create_new_file_detail">Surveille le dossier source</string>
+    <string name="create_new_file_detail">Surveille le dossier local</string>
 
     <!-- Nouveau job 3 -->
     <string name="create_include">Fichiers à inclure</string>
@@ -58,8 +62,8 @@
     <string name="create_conflict_ask">Me demander</string>
     <string name="create_conflict_newest">Le plus récent gagne</string>
     <string name="create_conflict_side_wins">%1$s gagne</string>
-    <string name="create_conflict_source_wins">La source gagne</string>
-    <string name="create_conflict_destination_wins">La destination gagne</string>
+    <string name="create_conflict_local_wins">Le téléphone gagne</string>
+    <string name="create_conflict_remote_wins">Le dossier distant gagne</string>
     <string name="create_conflict_keep_both">Garder les deux</string>
     <string name="create_versions">Garder les anciennes versions</string>
     <string name="create_versions_none">Aucune ancienne version</string>
@@ -68,7 +72,10 @@
         <item quantity="many">%1$d\u00A0versions dans .allsync/</item>
         <item quantity="other">%1$d\u00A0versions dans .allsync/</item>
     </plurals>
-    <string name="create_versions_where">Dans le dossier .allsync/ de la destination</string>
+    <!-- %1$s = « du NAS » -->
+    <string name="create_versions_where_remote">Dans le dossier .allsync/ %1$s</string>
+    <string name="create_versions_where_phone">Dans le dossier .allsync/ du téléphone</string>
+    <string name="create_versions_where_both">Dans le dossier .allsync/ de chaque côté</string>
     <string name="create_hash">Comparer par empreinte</string>
     <string name="create_hash_detail">SHA-256, plus lent mais exact</string>
     <string name="create_notify">Notifier à la fin</string>
@@ -77,10 +84,11 @@
     <string name="create_notify_always">À chaque synchro</string>
 
     <!-- Dossier -->
-    <string name="create_folder_subtitle_source">Source du job %1$s</string>
-    <string name="create_folder_subtitle_destination">Destination du job %1$s</string>
-    <string name="create_folder_subtitle_source_new">Source du nouveau job</string>
-    <string name="create_folder_subtitle_destination_new">Destination du nouveau job</string>
+    <string name="create_folder_subtitle_local">Dossier local du job %1$s</string>
+    <string name="create_folder_subtitle_remote">Dossier distant du job %1$s</string>
+    <string name="create_folder_subtitle_local_new">Dossier local du nouveau job</string>
+    <string name="create_folder_subtitle_remote_new">Dossier distant du nouveau job</string>
+    <string name="create_folder_no_remote">Le dossier distant se trouve sur un NAS ou un serveur. Ajoute d’abord un stockage.</string>
     <string name="create_folder_storages">Stockage</string>
     <!-- %1$s = « du NAS », « de Nextcloud » (storageRef, forme De). -->
     <string name="create_folder_root">Racine %1$s</string>

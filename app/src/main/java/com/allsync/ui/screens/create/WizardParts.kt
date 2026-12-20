@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.JobDraft
+import com.allsync.data.model.Side
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Navigator
@@ -150,9 +151,15 @@ internal fun storageTitle(storage: Storage): String {
     return stringResource(R.string.create_storage_title, storage.name, stringResource(type))
 }
 
-/** La carte d'un bout du brouillon, null tant qu'aucun dossier n'est choisi (ou que son stockage a disparu). */
+/**
+ * La carte d'un côté du brouillon, null tant qu'aucun dossier n'est choisi, que son stockage a disparu, ou qu'il n'est
+ * pas du bon genre pour [side] (un job v0.1 à recréer : le téléphone côté distant, ou un serveur côté local).
+ */
 @Composable
-internal fun endpointInfo(storages: List<Storage>, storageId: Long?, path: String?): EndpointInfo? {
-    val storage = storages.firstOrNull { it.id == storageId } ?: return null
+internal fun endpointInfo(storages: List<Storage>, storageId: Long?, path: String?, side: Side): EndpointInfo? {
+    val storage = storages.firstOrNull { it.id == storageId }?.takeIf { it.fits(side) } ?: return null
     return EndpointInfo(storage.type, storageTitle(storage), path ?: "/")
 }
+
+/** Un stockage peut servir de [side] : le téléphone pour le dossier local, un stockage réseau pour le distant. */
+internal fun Storage.fits(side: Side): Boolean = if (side == Side.Local) isPhone else !isPhone

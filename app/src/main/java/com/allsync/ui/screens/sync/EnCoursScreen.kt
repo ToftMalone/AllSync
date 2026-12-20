@@ -65,15 +65,14 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val runs by repo.runs.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
-    val source = storageList.firstOrNull { it.id == job.sender.storageId } ?: return
-    val dest = storageList.firstOrNull { it.id == job.receiver.storageId } ?: return
+    val local = storageList.firstOrNull { it.id == job.local.storageId } ?: return
+    val remote = storageList.firstOrNull { it.id == job.remote.storageId } ?: return
     val live = runs[jobId]
     // Synchro finie ou arrêtée pendant la sortie de l'écran : on garde le dernier état affiché.
     val run = rememberLast(live)
     val haptics = AllSyncTheme.haptics
     var menu by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
-    val remote = if (source.isPhone) dest else source
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = BarPageBottom) {
@@ -90,9 +89,10 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 }
             }
 
+            // « Source » du moteur = dossier local (téléphone), « destination » = dossier distant.
             EndpointPair(
-                source = EndpointInfo(source.type, source.name, job.sender.path, run?.let { sourceDetail(it) }),
-                dest = EndpointInfo(dest.type, dest.name, job.receiver.path, run?.let { destDetail(dest, it) }),
+                remote = EndpointInfo(remote.type, remote.name, job.remote.path, run?.let { remoteDetail(remote, it) }),
+                local = EndpointInfo(local.type, local.name, job.local.path, run?.let { localDetail(it) }),
                 direction = job.method.pairDirection(),
                 layout = PairLayout.Horizontal,
                 modifier = Modifier.padding(top = 16.dp),
@@ -109,7 +109,9 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     Text(stringResource(R.string.sync_starting), style = rf(14, 20), color = cs.onSurfaceVariant)
                 }
             } else {
-                SyncProgressCard(run, Modifier.padding(top = 12.dp), remaining = remember(run) { estimateRemaining(run) })
+                SyncProgressCard(
+                    run, Modifier.padding(top = 12.dp), remaining = remember(run) { estimateRemaining(run) }, method = job.method,
+                )
                 if (run.activity.isNotEmpty()) {
                     SectionTitle(stringResource(R.string.sync_activity), Modifier.padding(top = 20.dp))
                     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -157,16 +159,16 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     }
 }
 
-/** « 1 248 fichiers · 3,4 Go ». */
+/** « 1 248 fichiers · 3,4 Go » (le dossier local). */
 @Composable
-private fun sourceDetail(run: SyncRun): String =
+private fun localDetail(run: SyncRun): String =
     pluralStringResource(R.plurals.sync_files_size, run.sourceFiles, formatCount(run.sourceFiles), formatBytes(run.sourceBytes))
 
-/** « WebDAV · 3,3 Go » (ou la taille seule côté téléphone). */
+/** « WebDAV · 3,3 Go » (le dossier distant). */
 @Composable
-private fun destDetail(dest: Storage, run: SyncRun): String {
+private fun remoteDetail(remote: Storage, run: SyncRun): String {
     val size = formatBytes(run.destinationBytes)
-    return protocolName(dest)?.let { stringResource(R.string.sync_two_parts, it, size) } ?: size
+    return protocolName(remote)?.let { stringResource(R.string.sync_two_parts, it, size) } ?: size
 }
 
 /**

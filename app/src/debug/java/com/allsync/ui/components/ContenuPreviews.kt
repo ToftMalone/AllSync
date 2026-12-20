@@ -50,9 +50,9 @@ private fun ShapedIconPreview() = AllSyncTheme(AppSettings(dynamicColor = false)
 private fun JobCardPreview() = AllSyncTheme(AppSettings(dynamicColor = false)) {
     data class Sample(val name: String, val description: String, val type: StorageType, val status: JobCardStatus)
     val jobs = listOf(
-        Sample("Photos", "DCIM → NAS · SMB\nSauvegarde", StorageType.SMB, JobCardStatus.Done("il y a 8 min")),
-        Sample("Documents", "Téléphone ⇄ Nextcloud\nBidirectionnel", StorageType.WEBDAV, JobCardStatus.Running(62)),
-        Sample("Musique", "Serveur → Téléphone\nMiroir · SFTP", StorageType.SFTP, JobCardStatus.Done("hier, 23:10")),
+        Sample("Photos", "Téléphone → NAS\nEnvoyer uniquement · SMB", StorageType.SMB, JobCardStatus.Done("il y a 8 min")),
+        Sample("Documents", "Téléphone ⇄ Nextcloud\nÀ double sens · WebDAV", StorageType.WEBDAV, JobCardStatus.Running(62)),
+        Sample("Musique", "Serveur → Téléphone\nRéception miroir · SFTP", StorageType.SFTP, JobCardStatus.Done("hier, 23:10")),
         Sample("Sauvegardes", "Documents → Serveur FTP\nChaque nuit", StorageType.FTP, JobCardStatus.Conflicts(2)),
     )
     Surface {
@@ -68,19 +68,19 @@ private fun EndpointPairPreview() = AllSyncTheme(AppSettings(dynamicColor = fals
     Surface {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             EndpointPair(
-                EndpointInfo(StorageType.PHONE, "Téléphone", "/DCIM/Camera"),
-                EndpointInfo(StorageType.SMB, "NAS · SMB", "/photos/Pixel"),
-                PairDirection.OneWay, PairLayout.Horizontal,
+                remote = EndpointInfo(StorageType.SMB, "NAS · SMB", "/photos/Pixel"),
+                local = EndpointInfo(StorageType.PHONE, "Téléphone", "/DCIM/Camera"),
+                direction = PairDirection.Send, layout = PairLayout.Horizontal,
             )
             EndpointPair(
-                EndpointInfo(StorageType.PHONE, "Téléphone", "/Documents", "1 248 fichiers · 3,4 Go"),
-                EndpointInfo(StorageType.WEBDAV, "Nextcloud", "/Documents", "WebDAV · 3,3 Go"),
-                PairDirection.TwoWay, PairLayout.Horizontal,
+                remote = EndpointInfo(StorageType.WEBDAV, "Nextcloud", "/Documents", "WebDAV · 3,3 Go"),
+                local = EndpointInfo(StorageType.PHONE, "Téléphone", "/Documents", "1 248 fichiers · 3,4 Go"),
+                direction = PairDirection.TwoWay, layout = PairLayout.Horizontal,
             )
             EndpointPair(
-                EndpointInfo(StorageType.PHONE, "Téléphone", "/DCIM/Camera"),
-                EndpointInfo(StorageType.SMB, "NAS · SMB", "/photos/Pixel"),
-                PairDirection.OneWay, PairLayout.Vertical, onSwap = {}, onBrowse = {},
+                remote = EndpointInfo(StorageType.SMB, "NAS · SMB", "/photos/Pixel"),
+                local = null,
+                direction = PairDirection.Send, layout = PairLayout.Vertical, onBrowse = {},
             )
         }
     }
@@ -92,7 +92,7 @@ private fun GroupedListPreview() = AllSyncTheme(AppSettings(dynamicColor = false
     Surface {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             GroupedList {
-                GroupedRow(0, 3, "Sauvegarde", subtitle = "Copie vers le NAS, rien n’est supprimé",
+                GroupedRow(0, 3, "Envoyer uniquement", subtitle = "Copie du téléphone vers le distant, rien n’est supprimé",
                     leading = { GroupedRowIcon(Sym.Download) }, trailing = { RowChevron() }, onClick = {})
                 GroupedRow(1, 3, "Toutes les heures", subtitle = "Wi-Fi uniquement · en charge",
                     leading = { GroupedRowIcon(Sym.Schedule) }, trailing = { RowChevron() }, onClick = {})
@@ -101,9 +101,9 @@ private fun GroupedListPreview() = AllSyncTheme(AppSettings(dynamicColor = false
             var mode by remember { mutableIntStateOf(2) }
             GroupedList {
                 listOf(
-                    Triple(Sym.ArrowForward, "Miroir", "La destination devient une copie exacte"),
-                    Triple(Sym.SyncAlt, "Bidirectionnel", "Les changements vont dans les deux sens"),
-                    Triple(Sym.Download, "Sauvegarde", "Copie seulement, rien n’est jamais supprimé"),
+                    Triple(Sym.Flip, "Envoi miroir", "Le distant devient une copie exacte du téléphone"),
+                    Triple(Sym.SyncAlt, "À double sens", "Les changements vont dans les deux sens"),
+                    Triple(Sym.Upload, "Envoyer uniquement", "Copie du téléphone vers le distant, rien n’est supprimé"),
                 ).forEachIndexed { i, (icon, title, sub) ->
                     GroupedRadioRow(i, 3, icon, title, selected = mode == i, onSelect = { mode = i }, subtitle = sub)
                 }

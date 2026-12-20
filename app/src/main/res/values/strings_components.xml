@@ -17,13 +17,17 @@
         <item quantity="many">%1$d\u00A0conflits</item>
         <item quantity="other">%1$d\u00A0conflits</item>
     </plurals>
-    <string name="contenu_endpoint_source">Source</string>
-    <string name="contenu_endpoint_destination">Destination</string>
+    <string name="contenu_endpoint_remote">Dossier distant</string>
+    <string name="contenu_endpoint_local">Dossier local</string>
     <string name="contenu_endpoint_none">Aucun dossier choisi</string>
+    <string name="contenu_endpoint_remote_hint">Sur ton NAS ou un serveur</string>
+    <string name="contenu_endpoint_local_hint">Sur ce téléphone</string>
     <string name="contenu_endpoint_browse">Parcourir</string>
-    <string name="contenu_endpoint_swap">Inverser source et destination</string>
-    <string name="contenu_endpoint_one_way">Vers la destination</string>
-    <string name="contenu_endpoint_two_way">Bidirectionnel</string>
+    <string name="contenu_endpoint_browse_remote">Choisir le dossier distant</string>
+    <string name="contenu_endpoint_browse_local">Choisir le dossier local</string>
+    <string name="contenu_endpoint_send">Du téléphone vers le dossier distant</string>
+    <string name="contenu_endpoint_receive">Du dossier distant vers le téléphone</string>
+    <string name="contenu_endpoint_two_way">À double sens</string>
     <string name="contenu_conflict_modified_both">Modifié des deux côtés depuis la dernière synchro</string>
     <string name="contenu_conflict_renamed">Renommé sur %1$s</string>
     <string name="contenu_conflict_deleted">Supprimé d’un côté, modifié de l’autre</string>
@@ -56,6 +60,16 @@
         <item quantity="one">%1$s\u00A0envoyé</item>
         <item quantity="many">%1$s\u00A0envoyés</item>
         <item quantity="other">%1$s\u00A0envoyés</item>
+    </plurals>
+    <plurals name="contenu_sent_then_deleted">
+        <item quantity="one">%1$s\u00A0envoyé puis supprimé</item>
+        <item quantity="many">%1$s\u00A0envoyés puis supprimés</item>
+        <item quantity="other">%1$s\u00A0envoyés puis supprimés</item>
+    </plurals>
+    <plurals name="contenu_received_then_deleted">
+        <item quantity="one">%1$s\u00A0reçu puis supprimé</item>
+        <item quantity="many">%1$s\u00A0reçus puis supprimés</item>
+        <item quantity="other">%1$s\u00A0reçus puis supprimés</item>
     </plurals>
     <plurals name="contenu_received">
         <item quantity="one">%1$s\u00A0reçu</item>

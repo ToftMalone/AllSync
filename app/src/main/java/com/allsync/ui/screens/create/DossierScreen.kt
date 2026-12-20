@@ -56,6 +56,7 @@ import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.Side
 import com.allsync.data.model.Storage
 import com.allsync.nav.Navigator
+import com.allsync.nav.Screen
 import com.allsync.ui.components.BarButton
 import com.allsync.ui.components.BarCaption
 import com.allsync.ui.components.Breadcrumb
@@ -110,7 +111,8 @@ private data class Listing(
 )
 
 /**
- * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`) : puces des stockages, fil
+ * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`) : puces des stockages
+ * possibles pour ce côté (le téléphone pour le dossier local, les stockages réseau pour le dossier distant), fil
  * d'Ariane, contenu du dossier par `repository.listFolder` sans ses fichiers cachés (les dossiers s'ouvrent, les fichiers
  * restent grisés), « Nouveau dossier ici », et la barre « Dossier choisi » / « Choisir », qui écrit le dossier dans
  * `vm.draft` puis revient à l'étape 1. La descente dans les dossiers passe par `ToolBack` : le retour remonte d'un dossier.
@@ -118,21 +120,22 @@ private data class Listing(
 @Composable
 fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val draft by vm.draft.collectAsStateWithLifecycle()
-    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    val allStorages by vm.repository.storages.collectAsStateWithLifecycle()
+    // Seulement les stockages de ce côté : le téléphone pour le dossier local, un stockage réseau pour le distant.
+    val storages = remember(allStorages, side) { allStorages.filter { it.fits(side) } }
     val toolBack = LocalToolBack.current
 
-    // Départ : le dossier déjà choisi pour ce côté ; sinon le téléphone pour la source, le premier stockage distant
-    // pour la destination, à la racine.
-    val start = remember { draft.endpoint(side) }
-    var storageId by rememberSaveable {
-        mutableLongStateOf(
-            start?.storageId ?: (
-                if (side == Side.Local) storages.firstOrNull { it.isPhone } else storages.firstOrNull { !it.isPhone }
-                ?: storages.firstOrNull()
-            )?.id ?: -1L,
-        )
-    }
+    // Départ : le dossier déjà choisi pour ce côté (s'il est du bon genre) ; sinon le téléphone pour le dossier local,
+    // le premier stockage réseau pour le distant, à la racine.
+    val start = remember { draft.endpoint(side)?.takeIf { e -> storages.any { it.id == e.storageId } } }
+    var storageId by rememberSaveable { mutableLongStateOf(start?.storageId ?: storages.firstOrNull()?.id ?: -1L) }
     var path by rememberSaveable { mutableStateOf(start?.path ?: "/") }
+    // Le premier stockage réseau vient d'être ajouté (« Ajouter un stockage » depuis la page vide) : on le choisit.
+    LaunchedEffect(storages.isNotEmpty()) {
+        if (storages.none { it.id == storageId }) {
+            storages.firstOrNull()?.let { storageId = it.id; path = "/" }
+        }
+    }
     val storage = storages.firstOrNull { it.id == storageId }
     val segments = path.split('/').filter { it.isNotEmpty() }
 
@@ -142,6 +145,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(storageId, path, attempt) {
         slow = false
+        if (storageId < 0) return@LaunchedEffect
         listing = try {
             Listing(storageId, path, vm.repository.listFolder(storageId, path))
         } catch (e: CancellationException) {
@@ -184,12 +188,21 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
                 title = stringResource(R.string.screen_dossier),
                 onBack = { if (!toolBack.pop()) nav.back() },
                 subtitle = when {
-                    side == Side.Local && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_source, name)
-                    side == Side.Local -> stringResource(R.string.create_folder_subtitle_source_new)
-                    name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_destination, name)
-                    else -> stringResource(R.string.create_folder_subtitle_destination_new)
+                    side == Side.Local && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_local, name)
+                    side == Side.Local -> stringResource(R.string.create_folder_subtitle_local_new)
+                    name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_remote, name)
+                    else -> stringResource(R.string.create_folder_subtitle_remote_new)
                 },
             )
+
+            if (storages.isEmpty()) {
+                // Aucun stockage réseau encore : le dossier distant ne peut pas se choisir sans en ajouter un.
+                NoRemoteStorage(
+                    onAdd = { nav.open(Screen.AjoutStockage()) },
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                return@PageColumn
+            }
 
             StorageChips(
                 storages = storages,
@@ -254,7 +267,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             )
         }
 
-        FloatingActionBar(
+        if (storages.isNotEmpty()) FloatingActionBar(
             Modifier.align(Alignment.BottomCenter),
             contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
             spacing = 12.dp,
@@ -307,6 +320,23 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             },
             confirmButton = { TextButton({ createError = null }) { Text(stringResource(R.string.action_ok)) } },
         )
+    }
+}
+
+/** Le dossier distant se choisit sur un stockage réseau, et il n'y en a aucun : « Ajouter un stockage ». */
+@Composable
+private fun NoRemoteStorage(onAdd: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.create_folder_no_remote), style = rf(14, 20), color = cs.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        TextPillButton(stringResource(R.string.create_add_storage), onClick = onAdd, icon = Sym.Add)
     }
 }
 

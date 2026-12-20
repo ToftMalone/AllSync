@@ -50,6 +50,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.ConflictPolicy
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
+import com.allsync.ui.components.storageRef
+import com.allsync.util.NameForm
 import com.allsync.data.model.NotifyWhen
 import com.allsync.data.model.Storage
 import com.allsync.nav.Navigator
@@ -103,9 +107,9 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    // « source » = téléphone (dossier local), « destination » = stockage distant, pour « … gagne ».
-    val source = storages.firstOrNull { it.id == draft.local?.storageId }
-    val destination = storages.firstOrNull { it.id == draft.remote?.storageId }
+    // « Téléphone gagne » / « NAS gagne » : le stockage du dossier local et celui du dossier distant.
+    val local = storages.firstOrNull { it.id == draft.local?.storageId }
+    val remote = storages.firstOrNull { it.id == draft.remote?.storageId }
 
     WizardPage(
         step = 3,
@@ -149,7 +153,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             GroupedRow(
                 index = 0, count = 4, height = 60.dp,
                 title = stringResource(R.string.create_conflicts),
-                subtitle = conflictLabel(options.conflictPolicy, source, destination),
+                subtitle = conflictLabel(options.conflictPolicy, local, remote),
                 leading = { GroupedRowIcon(Sym.Warning) },
                 trailing = { RowChevron() },
                 onClick = { sheet = OptionSheet.Conflicts },
@@ -193,8 +197,8 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             GroupedList(Modifier.selectableGroup()) {
                 all.forEachIndexed { i, policy ->
                     GroupedRadioRow(
-                        index = i, count = all.size, icon = policy.icon(source, destination),
-                        title = conflictLabel(policy, source, destination),
+                        index = i, count = all.size, icon = policy.icon(local, remote),
+                        title = conflictLabel(policy, local, remote),
                         selected = options.conflictPolicy == policy,
                         onSelect = {
                             vm.updateDraft { it.copy(options = it.options.copy(conflictPolicy = policy)) }
@@ -211,7 +215,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             ) {
                 Text(versionsLabel(options.keepVersions), style = gs(22, 28, 500, tnum = true), color = cs.onSurface)
                 Text(
-                    stringResource(R.string.create_versions_where), Modifier.padding(top = 2.dp),
+                    versionsWhere(draft.method, remote), Modifier.padding(top = 2.dp),
                     style = rf(13, 18), color = cs.onSurfaceVariant,
                 )
                 val slider = remember { SliderState(options.keepVersions.toFloat(), MAX_VERSIONS - 1, 0f..MAX_VERSIONS.toFloat()) }
@@ -257,22 +261,36 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
 private fun draftVersions(vm: MainViewModel): Int = vm.draft.value.options.keepVersions
 
 @Composable
-private fun conflictLabel(policy: ConflictPolicy, source: Storage?, destination: Storage?): String = when (policy) {
+private fun conflictLabel(policy: ConflictPolicy, local: Storage?, remote: Storage?): String = when (policy) {
     ConflictPolicy.Ask -> stringResource(R.string.create_conflict_ask)
     ConflictPolicy.NewestWins -> stringResource(R.string.create_conflict_newest)
-    ConflictPolicy.LocalWins -> source?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
-        ?: stringResource(R.string.create_conflict_source_wins)
-    ConflictPolicy.RemoteWins -> destination?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
-        ?: stringResource(R.string.create_conflict_destination_wins)
+    ConflictPolicy.LocalWins -> local?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
+        ?: stringResource(R.string.create_conflict_local_wins)
+    ConflictPolicy.RemoteWins -> remote?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
+        ?: stringResource(R.string.create_conflict_remote_wins)
     ConflictPolicy.KeepBoth -> stringResource(R.string.create_conflict_keep_both)
 }
 
-private fun ConflictPolicy.icon(source: Storage?, destination: Storage?): String = when (this) {
+private fun ConflictPolicy.icon(local: Storage?, remote: Storage?): String = when (this) {
     ConflictPolicy.Ask -> Sym.Warning
     ConflictPolicy.NewestWins -> Sym.Schedule
-    ConflictPolicy.LocalWins -> source?.type?.shapeSpec()?.icon ?: Sym.Upload
-    ConflictPolicy.RemoteWins -> destination?.type?.shapeSpec()?.icon ?: Sym.Download
+    ConflictPolicy.LocalWins -> local?.type?.shapeSpec()?.icon ?: Sym.Smartphone
+    ConflictPolicy.RemoteWins -> remote?.type?.shapeSpec()?.icon ?: Sym.Dns
     ConflictPolicy.KeepBoth -> Sym.ContentCopy
+}
+
+/**
+ * Où vont les anciennes versions : dans `.allsync/` du côté écrit, donc du distant pour un envoi, du téléphone pour une
+ * réception, des deux à double sens.
+ */
+@Composable
+private fun versionsWhere(method: SyncMethod, remote: Storage?): String {
+    val de = remote?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.create_remote_de)
+    return when (method.direction) {
+        SyncDirection.Send -> stringResource(R.string.create_versions_where_remote, de)
+        SyncDirection.Receive -> stringResource(R.string.create_versions_where_phone)
+        SyncDirection.TwoWay -> stringResource(R.string.create_versions_where_both)
+    }
 }
 
 @Composable

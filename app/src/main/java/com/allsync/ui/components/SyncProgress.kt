@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.allsync.R
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.SyncRun
 import com.allsync.sync.SyncPhase
 import androidx.compose.foundation.horizontalScroll
@@ -79,12 +80,15 @@ fun SyncProgress(
  *
  * @param remaining temps restant estimé par l'écran, omis s'il est inconnu. Débit et temps restant sont masqués
  *   pendant une pause.
+ * @param method méthode du job : seules les puces de son sens sont montrées (« envoyés » pour un envoi, « reçus » pour
+ *   une réception), et « … puis supprimer » dit que les fichiers transférés ont quitté le côté qui envoie. Null : toutes.
  */
 @Composable
 fun SyncProgressCard(
     run: SyncRun,
     modifier: Modifier = Modifier,
     remaining: Duration? = null,
+    method: SyncMethod? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Column(
@@ -127,8 +131,25 @@ fun SyncProgressCard(
             Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CountChip(Sym.ArrowUpward, pluralStringResource(R.plurals.contenu_sent, run.sentFiles, formatCount(run.sentFiles)))
-            CountChip(Sym.ArrowDownward, pluralStringResource(R.plurals.contenu_received, run.receivedFiles, formatCount(run.receivedFiles)))
+            val moves = method?.deletesAfterTransfer == true
+            if (method == null || method.sendsFromPhone) {
+                CountChip(
+                    if (moves) Sym.MoveUp else Sym.ArrowUpward,
+                    pluralStringResource(
+                        if (moves) R.plurals.contenu_sent_then_deleted else R.plurals.contenu_sent,
+                        run.sentFiles, formatCount(run.sentFiles),
+                    ),
+                )
+            }
+            if (method == null || method.receivesOnPhone) {
+                CountChip(
+                    if (moves) Sym.MoveDown else Sym.ArrowDownward,
+                    pluralStringResource(
+                        if (moves) R.plurals.contenu_received_then_deleted else R.plurals.contenu_received,
+                        run.receivedFiles, formatCount(run.receivedFiles),
+                    ),
+                )
+            }
             CountChip(null, pluralStringResource(R.plurals.contenu_conflicts, run.conflicts, run.conflicts))
             if (run.deletedFiles > 0) {
                 CountChip(Sym.Delete, pluralStringResource(R.plurals.contenu_deleted, run.deletedFiles, formatCount(run.deletedFiles)))
