@@ -162,4 +162,24 @@ class SyncExecutionTest {
         assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
         assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
     }
+
+    @Test
+    fun runs_added_while_the_queue_job_finishes_get_a_new_job() = runBlocking {
+        val phone = db.storages().all().first().id
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        fun nasJob(n: String) = JobEntity(
+            name = n, sourceStorageId = phone, sourcePath = "/$n", destinationStorageId = nas, destinationPath = "/", mode = "Sauvegarde",
+        )
+        val x = db.jobs().insert(nasJob("x"))
+        val y = db.jobs().insert(nasJob("y"))
+        val js = app.getSystemService(JobScheduler::class.java)
+        // Le job de file de x, que JobScheduler liste encore alors que son exécutant vient de finir…
+        launcher.startAll(listOf(x))
+        waitUntil { js.getPendingJob(AndroidSyncLauncher.UIDT_QUEUE_ID) != null }
+        // … et y, ajoutée à la file juste avant la fin.
+        launcher.enqueueForService(listOf(QueuedRun(y, RunTrigger.Manual)))
+        launcher.redispatchQueued()
+        waitUntil { !launcher.hasQueued() && js.getPendingJob(AndroidSyncLauncher.UIDT_QUEUE_ID)?.extras
+            ?.getLongArray(SyncTransferJobService.EXTRA_JOB_IDS)?.toList() == listOf(x, y) }
+    }
 }

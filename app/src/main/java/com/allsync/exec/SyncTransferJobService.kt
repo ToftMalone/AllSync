@@ -49,12 +49,11 @@ class SyncTransferJobService : JobService() {
             try {
                 execution.runAll(runs, drainLauncherQueue = queue)
             } finally {
-                if (queue) {
-                    launcher.queueExecutorRunning = false
-                    launcher.redispatchQueued()
-                }
                 running.remove(params.jobId)
+                if (queue) launcher.queueExecutorRunning = false
+                // jobFinished d'abord : une synchro ajoutée entre-temps est confiée à un nouvel exécutant.
                 jobFinished(params, false)
+                if (queue) launcher.redispatchQueued()
             }
         }
         running[params.jobId] = job to execution

@@ -9,6 +9,7 @@ import android.os.PersistableBundle
 import android.util.Log
 import androidx.annotation.RequiresApi
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.enumOr
 import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.StorageType
 import com.allsync.sync.StopReason
@@ -117,7 +118,9 @@ class AndroidSyncLauncher(
     fun redispatchQueued() {
         val runs = synchronized(queue) { queue.toList().also { queue.clear() } }
         if (runs.isEmpty()) return
-        scope.launch { dispatch(runs, single = false, estimatedBytes = null) }
+        // Appelé par l'exécutant de file qui se termine : son job UIDT peut encore paraître « prévu » à JobScheduler, ce
+        // qui ne prouve plus qu'un exécutant viendra vider la file.
+        scope.launch { dispatch(runs, single = false, estimatedBytes = null, queueJobFinished = true) }
     }
 
     fun hasQueued(): Boolean = synchronized(queue) { queue.isNotEmpty() }
@@ -147,9 +150,14 @@ class AndroidSyncLauncher(
 
     // ---- Choix de l'exécutant ---------------------------------------------------------------------------------------
 
-    private suspend fun dispatch(runs: List<QueuedRun>, single: Boolean, estimatedBytes: Long?) {
+    private suspend fun dispatch(
+        runs: List<QueuedRun>,
+        single: Boolean,
+        estimatedBytes: Long?,
+        queueJobFinished: Boolean = false,
+    ) {
         val needsNetwork = runs.any { needsNetwork(it.jobId) }
-        if (Build.VERSION.SDK_INT >= 34 && needsNetwork && scheduleUidt(runs, single, estimatedBytes)) return
+        if (Build.VERSION.SDK_INT >= 34 && needsNetwork && scheduleUidt(runs, single, estimatedBytes, queueJobFinished)) return
         if (SyncForegroundService.start(context, runs)) return
         // Dernier recours : WorkManager (accéléré si possible). La synchro partira dès que les contraintes le permettent.
         Log.w(SyncExecution.TAG, "Ni job UIDT ni service au premier plan : passage par WorkManager")
@@ -166,9 +174,26 @@ class AndroidSyncLauncher(
     }
 
     @RequiresApi(34)
-    private fun scheduleUidt(runs: List<QueuedRun>, single: Boolean, estimatedBytes: Long?): Boolean {
+    private fun scheduleUidt(
+        runs: List<QueuedRun>,
+        single: Boolean,
+        estimatedBytes: Long?,
+        queueJobFinished: Boolean = false,
+    ): Boolean {
         val js = context.getSystemService(JobScheduler::class.java) ?: return false
         val id = if (single) uidtJobId(runs.first().jobId) else UIDT_QUEUE_ID
+        var runs = runs
+        // Le job de file vient de finir (jobFinished déjà appelé) : s'il est encore listé, ce n'est plus la preuve qu'un
+        // exécutant viendra. On le remplace par un job neuf qui reprend ses synchros prévues et les nôtres.
+        if (!single && queueJobFinished && !queueExecutorRunning) {
+            js.getPendingJob(id)?.let { pending ->
+                val ids = pending.extras.getLongArray(SyncTransferJobService.EXTRA_JOB_IDS) ?: LongArray(0)
+                val triggers = pending.extras.getStringArray(SyncTransferJobService.EXTRA_TRIGGERS).orEmpty()
+                val planned = ids.mapIndexed { i, jobId -> QueuedRun(jobId, enumOr(triggers.getOrNull(i), RunTrigger.Manual)) }
+                runs = (planned + runs).distinctBy { it.jobId }
+                js.cancel(id)
+            }
+        }
         if (js.getPendingJob(id) != null) {
             // Même job déjà prévu ou en cours : pour une file, on complète sa file en mémoire.
             if (!single) synchronized(queue) { queue.addAll(runs) }
