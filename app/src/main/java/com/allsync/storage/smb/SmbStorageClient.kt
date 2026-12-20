@@ -21,7 +21,6 @@ import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2Dialect
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.mssmb2.SMBApiException
-import com.hierynomus.security.bc.BCSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
@@ -533,7 +532,7 @@ class SmbStorageClient(
     internal companion object {
         /** [signing] : exigée pour le repli sans chiffrement (une session non chiffrée reste au moins intègre). */
         internal fun config(encrypt: Boolean, signing: Boolean): SmbConfig = SmbConfig.builder()
-            .withSecurityProvider(BCSecurityProvider())
+            .withSecurityProvider(SmbSecurityProvider())
             .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
             .withEncryptData(encrypt)
             .withSigningRequired(signing)
