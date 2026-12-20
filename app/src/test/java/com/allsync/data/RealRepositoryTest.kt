@@ -161,6 +161,7 @@ class RealRepositoryTest {
 
     @Test
     fun `tester une modification pas enregistree ne remet pas le stockage en ligne`() = runBlocking {
+        await { repo.storages.first { it.isNotEmpty() } } // le téléphone d'abord : le NAS doit avoir l'id 2
         val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
         db.storages().markFailed(nasId, 1, "Offline", "Unreachable")
         val saved = db.storages().get(nasId)!!.toModel()
