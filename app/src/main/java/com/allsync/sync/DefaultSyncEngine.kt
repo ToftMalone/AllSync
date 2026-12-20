@@ -350,8 +350,8 @@ class DefaultSyncEngine(
             conflicts = conflicts,
             compared = compared,
             identical = identical,
-            ignored = (srcItems.ignored + dstScan.ignored).size + srcItems.duplicates.size + dstScan.duplicates.size +
-                hiddenCount,
+            // Les doublons de casse et les dossiers illisibles sont signalés comme erreurs de fichier (§12, Q18-19).
+            ignored = (srcItems.ignored + dstScan.ignored).size + hiddenCount,
             sourceFiles = srcItems.fileCount,
             sourceBytes = srcItems.bytes,
             destinationBytes = dstScan.bytes,
@@ -611,6 +611,7 @@ class DefaultSyncEngine(
             var srcHashes: Map<String, String> = emptyMap()
             var dstHashes: Map<String, String> = emptyMap()
             var leftovers: List<Pair<Side, ScanItem>> = emptyList()
+            var notes: List<Triple<String, FileErrorKind, String>> = emptyList()
             val plan: SyncPlan
             var dstFiles = -1
             var firstSync = false
@@ -640,6 +641,7 @@ class DefaultSyncEngine(
                     // Restes à nettoyer : seulement du côté que ce job écrit.
                     val srcLeft = if (setup.mode == SyncMode.Bidirectionnel) r.srcScan.leftovers else emptyList()
                     leftovers = srcLeft.map { s.src to it } + r.dstScan.leftovers.map { s.dst to it }
+                    notes = scanNotes(r.srcScan, s.src) + scanNotes(r.dstScan, s.dst)
                 }
             } catch (e: PlanFailure) {
                 return failed(e.failure)
@@ -665,6 +667,7 @@ class DefaultSyncEngine(
             }
             db.runs().insertItems(work.mapIndexed { i, a -> itemOf(a, i) })
             val items = db.runs().items(run.id)
+            reportNotes(notes, work.size)
             val conflicts = plan.actions.count { it.type == ActionType.Conflict }
             progress.baseBytes(run.doneBytes)
             run = run.copy(
@@ -702,6 +705,32 @@ class DefaultSyncEngine(
             pruneVersions()
             cleanLeftovers(leftovers)
             return finished()
+        }
+
+        // -- ce que le parcours n'a pas pu prendre --
+
+        /** Doublons de casse et sous-dossiers illisibles d'un côté : (chemin, type d'erreur, message). */
+        private fun scanNotes(scan: SideScan, side: Side): List<Triple<String, FileErrorKind, String>> {
+            val where = side.storage.name
+            return scan.duplicates.map {
+                Triple(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
+            } + scan.unreadable.map { Triple(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") }
+        }
+
+        /** Les écrit comme erreurs de fichier de l'exécution (bilan « Synchro terminée avec des erreurs »). */
+        private suspend fun reportNotes(notes: List<Triple<String, FileErrorKind, String>>, firstSeq: Int) {
+            if (notes.isEmpty()) return
+            val now = clock()
+            db.runs().insertItems(
+                notes.mapIndexed { i, (path, kind, message) ->
+                    RunItemEntity(
+                        runId = run.id, seq = firstSeq + i, path = path, action = ActionType.Conflict.name,
+                        status = ItemStatus.Failed.name, errorKind = kind.name, errorMessage = message, updatedAt = now,
+                    )
+                },
+            )
+            notes.forEach { (_, kind, _) -> errorKinds[kind] = (errorKinds[kind] ?: 0) + 1 }
+            run = run.copy(errors = run.errors + notes.size)
         }
 
         // -- garde-fous --

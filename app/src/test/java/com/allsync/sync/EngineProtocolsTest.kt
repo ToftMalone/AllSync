@@ -1,8 +1,10 @@
 package com.allsync.sync
 
+import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.SyncMode
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageError
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,15 +77,19 @@ class EngineCaseInsensitiveTest : EngineTestBase() {
     }
 
     @Test
-    fun `deux noms qui ne different que par la casse - un seul synchronise, l'autre ignore`() {
+    fun `deux noms qui ne different que par la casse - un seul synchronise, l'autre en erreur de fichier`() {
         src.write("/Photos/a.txt", "1", T1)
         src.write("/Photos/A.txt", "22", T1)
         val id = job(SyncMode.Sauvegarde)
         val plan = analyze(id)
         assertEquals(1, plan.toCopy)
-        assertEquals(1, plan.ignored)
-        assertEquals(RunState.Success, sync(id).state)
+        assertEquals(0, plan.ignored)
+        val out = sync(id)
+        assertEquals(RunState.Partial, out.state)
         assertEquals(1, tree(dst, "/backup").size)
+        val error = runBlocking { db.runs().failedItems(out.runId) }.single()
+        assertEquals("a.txt", error.path)
+        assertEquals(FileErrorKind.NameNotAllowed.name, error.errorKind)
     }
 }
 
@@ -99,7 +105,7 @@ class EngineMiscTest : EngineTestBase() {
         src.files.remove("/Photos/a.txt")
         src.write("/Photos/b.txt", "B", T2)
         val out = sync(id)
-        assertEquals(RunState.Success, out.state)
+        assertEquals(RunState.Partial, out.state) // le dossier illisible est signalé dans le bilan
         assertEquals("P", dst.read("/Backup/prive/p.txt"))
         assertTrue(states(id).any { it.key == "prive/p.txt" })
         assertFalse(dst.files.containsKey("/Backup/a.txt"))

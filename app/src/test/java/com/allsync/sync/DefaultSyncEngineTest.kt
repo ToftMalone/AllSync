@@ -861,5 +861,17 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals("v2", dst.read("/Backup/.allsync/versions/" + kept.single()))
     }
 
+    @Test
+    fun `sous-dossier illisible signale comme erreur de fichier`() {
+        src.write("/Photos/a.txt", "A", t1)
+        src.write("/Photos/prive/b.txt", "B", t1)
+        src.failNext["/Photos/prive"] = StorageError.AccessDenied("/Photos/prive")
+        val id = job(SyncMode.Sauvegarde)
+        val out = sync(id)
+        assertEquals(RunState.Partial, out.state)
+        val errors = runBlocking { db.runs().failedItems(out.runId) }
+        assertEquals(listOf("prive"), errors.map { it.path })
+        assertEquals(FileErrorKind.AccessDenied.name, errors.single().errorKind)
+    }
 
 }
