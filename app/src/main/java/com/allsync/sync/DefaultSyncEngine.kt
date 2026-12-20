@@ -1529,7 +1529,17 @@ class DefaultSyncEngine(
                 }
             }
 
-            // 4. Vérification.
+            // 4. Date, posée avant la vérification : le `stat` du temporaire donne alors à la fois sa taille et la date
+            // que le serveur a réellement enregistrée (arrondie, ou refusée), celle que l'état doit retenir.
+            if (to.caps.setModified && src.modifiedAt != null) {
+                try {
+                    to.client.setModified(tempPath, src.modifiedAt)
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) throw e
+                }
+            }
+
+            // 5. Vérification.
             val temp = to.client.stat(tempPath) ?: throw StorageException(StorageError.Io("temporaire absent"))
             if (temp.size != src.size) {
                 runCatching { to.client.delete(tempPath) }
@@ -1545,40 +1555,47 @@ class DefaultSyncEngine(
                 }
             }
 
-            // 5. Date.
-            if (to.caps.setModified && src.modifiedAt != null) {
-                try {
-                    to.client.setModified(tempPath, src.modifiedAt)
-                } catch (e: StorageException) {
-                    if (e.error.connectionLevel) throw e
-                }
-            }
-
             // 6-7. Remplacement. Un fichier déjà là est d'abord mis de côté sous `.allsync-swap-*` dans le même
             // dossier (sauf remplacement atomique sans version à garder) : une coupure à ce moment laisse l'original
             // retrouvable, et la prochaine exécution le remet en place avant de comparer (recoverSwaps).
-            val current = to.client.stat(finalPath)
-            when {
-                current == null -> to.client.rename(tempPath, finalPath, replace = false)
-                current.isDirectory -> return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
-                setup.keepVersions == 0 && to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
-                else -> {
-                    val swapPath = swapReplace(to, tempPath, finalPath, parentRel, name)
-                    try {
-                        if (setup.keepVersions > 0) {
-                            moveToVersions(to, toRel, current.copy(path = swapPath))
-                        } else {
-                            to.client.delete(swapPath)
+            // Rien à la destination au début de la copie : on tente directement le renommage sans écrasement, qui
+            // échoue si un fichier est apparu pendant l'envoi ; on le revoit alors et on le traite comme avant.
+            var current = if (existing == null) null else to.client.stat(finalPath)
+            var placed = false
+            if (current == null) {
+                try {
+                    to.client.rename(tempPath, finalPath, replace = false)
+                    placed = true
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) throw e
+                    current = to.client.stat(finalPath) ?: throw e
+                }
+            }
+            if (!placed) {
+                val there = current!!
+                when {
+                    there.isDirectory -> return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
+                    setup.keepVersions == 0 && to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
+                    else -> {
+                        val swapPath = swapReplace(to, tempPath, finalPath, parentRel, name)
+                        try {
+                            if (setup.keepVersions > 0) {
+                                moveToVersions(to, toRel, there.copy(path = swapPath))
+                            } else {
+                                to.client.delete(swapPath)
+                            }
+                        } catch (e: StorageException) {
+                            // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
+                            if (e.error.connectionLevel) throw e
                         }
-                    } catch (e: StorageException) {
-                        // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
-                        if (e.error.connectionLevel) throw e
                     }
                 }
             }
 
-            // 8. État.
-            val written = to.client.stat(finalPath) ?: throw StorageException(StorageError.Io("fichier final absent"))
+            // 8. État. Un renommage garde la taille et la date : le `stat` du temporaire suffit. Sauf en WebDAV
+            // (ETag connu), où l'ETag peut changer avec le déplacement : on relit le fichier final.
+            val written = if (temp.etag == null) temp.copy(path = finalPath) else
+                to.client.stat(finalPath) ?: throw StorageException(StorageError.Io("fichier final absent"))
             return CopyResult.Copied(src, written, fromRel, toRel, hash)
         }
 

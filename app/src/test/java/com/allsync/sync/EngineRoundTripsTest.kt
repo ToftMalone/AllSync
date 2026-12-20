@@ -30,7 +30,7 @@ class EngineRoundTripsTest : EngineTestBase() {
     }
 
     @Test
-    fun `nouveaux fichiers dans un dossier existant - aucun mkdirs`() {
+    fun `nouveaux fichiers dans un dossier existant - aucun mkdirs, deux stat par fichier`() {
         mkdir(dst, "/Backup/2025")
         for (i in 1..5) src.write("/Photos/2025/p$i.jpg", "photo $i", t1)
         val id = job(SyncMethod.SendOnly)
@@ -42,6 +42,65 @@ class EngineRoundTripsTest : EngineTestBase() {
         // Avant : 1 mkdirs par fichier ; le dossier a été vu au parcours.
         assertEquals(0, count(2, "mkdirs"))
         assertEquals(5, count(2, "upload"))
+        // Avant : 4 stat par fichier (destination, temporaire, destination revue, fichier final).
+        // Après : 2 (destination revue avant la copie ; temporaire, qui donne taille et date enregistrée).
+        val rootStat = 1 // racine du job, à l'analyse
+        assertEquals(rootStat + 5 * 2, count(2, "stat"))
+        assertEquals(5, count(2, "rename"))
+        assertEquals(5, count(2, "setModified"))
+        // La date posée est bien celle de la source, et l'état enregistré la reprend.
+        assertEquals(t1, mtime(dst, "/Backup/2025/p3.jpg"))
+        val st = states(id).single { it.key == "2025/p3.jpg" }
+        assertEquals(t1, st.dstModified)
+        assertEquals(7L, st.dstSize)
+    }
+
+    @Test
+    fun `fichier remplace - la destination est revue juste avant la mise en place`() {
+        src.write("/Photos/a.txt", "v1", t1)
+        val id = job(SyncMethod.SendOnly, keepVersions = 0)
+        sync(id)
+        src.write("/Photos/a.txt", "v2", t1 + 3_600_000)
+        counted()
+        calls.clear()
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("v2", dst.read("/Backup/a.txt"))
+        // Avant : 1 + 4 stat ; après : 1 + 3 (destination avant la copie, temporaire, destination juste avant le
+        // remplacement : l'échange et les versions en dépendent).
+        assertEquals(1 + 3, count(2, "stat"))
+        assertEquals(1, count(2, "rename"))
+        assertEquals(t1 + 3_600_000, states(id).single().dstModified)
+    }
+
+    @Test
+    fun `fichier apparu a destination pendant l'envoi - mis de cote en version, jamais ecrase`() {
+        src.write("/Photos/a.txt", "source", t1)
+        val id = job(SyncMethod.SendOnly, keepVersions = 5)
+        hooks.upload = { c, path, stream, _, _ ->
+            dst.write("/Backup/a.txt", "apparu", t1 + 1) // créé par quelqu'un d'autre pendant l'envoi
+            c.upload(path, stream)
+        }
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("source", dst.read("/Backup/a.txt"))
+        val kept = versions(dst, "/Backup")
+        assertEquals(1, kept.size)
+        assertEquals("apparu", dst.files["/Backup/.allsync/versions/" + kept.single()]!!.bytes.decodeToString())
+        assertTrue(dst.files.keys.none { it.endsWith(".allsync-part") || "allsync-swap" in it })
+    }
+
+    @Test
+    fun `dossier apparu a la place du fichier pendant l'envoi - rien n'est ecrase`() {
+        src.write("/Photos/a.txt", "source", t1)
+        val id = job(SyncMethod.SendOnly)
+        hooks.upload = { c, path, stream, _, _ ->
+            mkdir(dst, "/Backup/a.txt")
+            c.upload(path, stream)
+        }
+        val out = sync(id)
+        assertTrue("/Backup/a.txt" in dst.dirs)
+        assertEquals(0, run(out.runId).sent)
     }
 
     @Test
