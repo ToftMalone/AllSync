@@ -144,6 +144,22 @@ class SftpRoundTripsTest {
     }
 
     @Test
+    fun `ancetre connu supprime par un autre - toute la branche recreee`() = runBlocking {
+        val c = client()
+        c.mkdirs("/A/B")
+        File(root, "A").deleteRecursively()
+        // L'envoi recrée /A puis /A/B, au lieu de s'arrêter sur /A, connu mais disparu.
+        c.upload("/A/B/x", ByteArrayInputStream(byteArrayOf(3)))
+        assertArrayEquals(byteArrayOf(3), File(root, "A/B/x").readBytes())
+        File(root, "A").deleteRecursively()
+        // Même chose pour un sous-dossier neuf sous l'ancêtre disparu.
+        c.mkdirs("/A/B/C")
+        assertTrue(File(root, "A/B/C").isDirectory)
+        c.upload("/A/B/C/y", ByteArrayInputStream(byteArrayOf(4)))
+        assertArrayEquals(byteArrayOf(4), File(root, "A/B/C/y").readBytes())
+    }
+
+    @Test
     fun `dossier supprime par le client puis recree`() = runBlocking {
         val c = client()
         c.mkdirs("/x/y")

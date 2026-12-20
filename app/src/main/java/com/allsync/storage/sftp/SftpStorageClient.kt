@@ -472,6 +472,7 @@ class SftpStorageClient(
     private fun makeDirs(c: ChannelSftp, p: String) {
         val missing = ArrayDeque<String>()
         var current = p
+        var verified: String? = null // ancêtre relu à l'instant, par opposition à un dossier connu non relu
         while (current != StoragePaths.ROOT && current !in knownDirs) {
             val a = try {
                 statOrNull(c, remote(current))
@@ -485,9 +486,19 @@ class SftpStorageClient(
             }
             if (!a.isDir) throw StorageException(StorageError.NotADirectory(current))
             knownDirs += current
+            verified = current
             break
         }
-        for (dir in missing) mkdirOne(c, dir)
+        // Arrêt sur un dossier connu, donc non relu : s'il a été supprimé par un autre depuis, la création échoue. On
+        // l'oublie (lui et ce qu'il contient) et on reprend depuis la racine, qui recrée chaque niveau manquant.
+        val trusted = current.takeIf { verified != it && it != StoragePaths.ROOT && missing.isNotEmpty() }
+        try {
+            for (dir in missing) mkdirOne(c, dir)
+        } catch (e: StorageException) {
+            if (trusted == null) throw e
+            forgetDirs(trusted)
+            makeDirsFromRoot(c, p)
+        }
     }
 
     private fun makeDirsFromRoot(c: ChannelSftp, p: String) {
