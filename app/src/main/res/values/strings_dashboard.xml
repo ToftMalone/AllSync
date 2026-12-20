@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tableau de bord (onglet Accueil, maquettes A2), onglet Jobs, et textes des erreurs communs à plusieurs écrans. -->
+<resources>
+    <string name="dash_two_parts">%1$s · %2$s</string>
+
+    <!-- En-tête et hero -->
+    <plurals name="dash_jobs_up_to_date">
+        <item quantity="one">%1$s job sur %2$s à jour</item>
+        <item quantity="many">%1$s jobs sur %2$s à jour</item>
+        <item quantity="other">%1$s jobs sur %2$s à jour</item>
+    </plurals>
+    <string name="dash_hero_ok">Tout est à jour</string>
+    <string name="dash_hero_ok_sub">Rien à vérifier.</string>
+    <plurals name="dash_hero_attention">
+        <item quantity="one">%1$s chose à vérifier</item>
+        <item quantity="many">%1$s choses à vérifier</item>
+        <item quantity="other">%1$s choses à vérifier</item>
+    </plurals>
+    <string name="dash_hero_rest_ok">Le reste est à jour.</string>
+    <string name="dash_hero_no_job">Aucun job pour l’instant.</string>
+    <string name="dash_last_sync">Dernière synchro %1$s.</string>
+    <string name="dash_no_sync_yet">Aucune synchro pour l’instant.</string>
+
+    <!-- Synchros en cours -->
+    <plurals name="dash_runs_title">
+        <item quantity="one">%1$d synchro en cours</item>
+        <item quantity="many">%1$d synchros en cours</item>
+        <item quantity="other">%1$d synchros en cours</item>
+    </plurals>
+    <string name="dash_runs_sub">Voir les jobs</string>
+    <string name="dash_run_paused">en pause</string>
+    <string name="dash_phase_connecting">connexion…</string>
+    <string name="dash_phase_scanning">lecture des dossiers…</string>
+    <string name="dash_phase_comparing">comparaison…</string>
+    <string name="dash_phase_finalizing">finalisation…</string>
+
+    <!-- À vérifier -->
+    <string name="dash_to_check">À vérifier</string>
+    <string name="dash_decide">Trancher</string>
+    <string name="dash_allow">Autoriser</string>
+    <plurals name="dash_alert_conflicts">
+        <item quantity="one">%1$s conflit à trancher</item>
+        <item quantity="many">%1$s conflits à trancher</item>
+        <item quantity="other">%1$s conflits à trancher</item>
+    </plurals>
+    <string name="dash_alert_failed">Échec · %1$s</string>
+    <plurals name="dash_not_copied">
+        <item quantity="one">%1$s fichier non copié</item>
+        <item quantity="many">%1$s fichiers non copiés</item>
+        <item quantity="other">%1$s fichiers non copiés</item>
+    </plurals>
+    <plurals name="dash_not_copied_short">
+        <item quantity="one">%1$d non copié</item>
+        <item quantity="many">%1$d non copiés</item>
+        <item quantity="other">%1$d non copiés</item>
+    </plurals>
+    <string name="dash_alert_unreachable">%1$s injoignable</string>
+    <string name="dash_seen">Vu %1$s</string>
+    <plurals name="dash_waiting">
+        <item quantity="one">%1$s en attente</item>
+        <item quantity="many">%1$s en attente</item>
+        <item quantity="other">%1$s en attente</item>
+    </plurals>
+    <string name="dash_alert_auth">%1$s refuse l’identification</string>
+    <string name="dash_alert_auth_sub">Mot de passe ou clé à vérifier</string>
+    <string name="dash_alert_perm_files">Accès aux fichiers retiré</string>
+    <string name="dash_alert_perm_network">Accès au réseau local retiré</string>
+    <string name="dash_alert_perm_notifications">Notifications coupées</string>
+    <plurals name="dash_alert_perm_sub">
+        <item quantity="one">%1$s job ne peut plus se synchroniser</item>
+        <item quantity="many">%1$s jobs ne peuvent plus se synchroniser</item>
+        <item quantity="other">%1$s jobs ne peuvent plus se synchroniser</item>
+    </plurals>
+    <string name="dash_alert_low_space">%1$s presque plein</string>
+    <string name="dash_alert_low_space_sub">%1$d %% libre · %2$s</string>
+    <plurals name="dash_alert_missed">
+        <item quantity="one">%1$s synchro planifiée manquée</item>
+        <item quantity="many">%1$s synchros planifiées manquées</item>
+        <item quantity="other">%1$s synchros planifiées manquées</item>
+    </plurals>
+    <string name="dash_alert_missed_battery">optimisation de batterie active</string>
+
+    <!-- « Serveur FTP injoignable » touché -->
+    <plurals name="dash_offline_waiting">
+        <item quantity="one">Ce job l’attend\u202F: %1$s.</item>
+        <item quantity="many">Ces jobs l’attendent\u202F: %1$s.</item>
+        <item quantity="other">Ces jobs l’attendent\u202F: %1$s.</item>
+    </plurals>
+    <string name="dash_offline_ignore_hint">« Ignorer » masque cette alerte jusqu’à ce que le stockage réponde de nouveau.</string>
+    <string name="dash_retry">Réessayer</string>
+    <string name="dash_edit_storage">Modifier</string>
+    <string name="dash_ignore">Ignorer</string>
+
+    <!-- Stockages -->
+    <string name="dash_see_all">Tout voir</string>
+    <string name="dash_free">%1$s libres</string>
+    <string name="dash_auth_error">Identification refusée</string>
+
+    <!-- Activité récente -->
+    <string name="dash_recent">Activité récente</string>
+    <string name="dash_recent_empty">Aucune synchro pour l’instant.</string>
+    <plurals name="dash_recent_partial">
+        <item quantity="one">%1$s fichier copié, %2$s non copiés</item>
+        <item quantity="many">%1$s fichiers copiés, %2$s non copiés</item>
+        <item quantity="other">%1$s fichiers copiés, %2$s non copiés</item>
+    </plurals>
+    <string name="dash_partial">Fichiers non copiés</string>
+
+    <!-- Prochaine synchro -->
+    <string name="dash_next_today">Prochaine synchro\u202F: %1$s à %2$s</string>
+    <string name="dash_next_tomorrow">Prochaine synchro\u202F: %1$s demain à %2$s</string>
+    <string name="dash_next_date">Prochaine synchro\u202F: %1$s le %2$s à %3$s</string>
+
+    <!-- Onglet Jobs -->
+    <plurals name="dash_jobs_count">
+        <item quantity="one">%1$s job</item>
+        <item quantity="many">%1$s jobs</item>
+        <item quantity="other">%1$s jobs</item>
+    </plurals>
+    <string name="dash_jobs_to_check">%1$d à vérifier</string>
+    <string name="dash_job_disabled">Désactivé</string>
+
+    <!-- Causes d'échec d'une synchro (les deux premières sont dans strings_config.xml) -->
+    <string name="dash_failure_identity">L’identité de %1$s a changé\u202F: rien n’a été transféré</string>
+    <string name="dash_failure_folder">Dossier %1$s introuvable sur %2$s</string>
+    <string name="dash_failure_no_space">Plus de place sur %1$s</string>
+    <string name="dash_failure_all_files">Accès à tous les fichiers retiré</string>
+    <string name="dash_failure_local_network">Accès au réseau local refusé</string>
+    <string name="dash_failure_interrupted">Interrompue par le système</string>
+    <string name="dash_failure_unexpected">Erreur inattendue</string>
+
+    <!-- Pourquoi un fichier n'a pas été copié -->
+    <string name="dash_file_error_access">accès refusé</string>
+    <string name="dash_file_error_not_found">fichier disparu</string>
+    <string name="dash_file_error_no_space">plus de place</string>
+    <string name="dash_file_error_name">nom refusé</string>
+    <string name="dash_file_error_too_large">fichier trop gros</string>
+    <string name="dash_file_error_changed">modifié pendant la copie</string>
+    <string name="dash_file_error_network">coupure réseau</string>
+    <string name="dash_file_error_other">erreur</string>
+
+    <!-- Erreurs d'un stockage (test, analyse, choix de dossier) ; %1$s = nom du stockage -->
+    <string name="dash_error_unreachable">%1$s ne répond pas. Vérifie l’adresse et que l’appareil est allumé sur le même réseau.</string>
+    <string name="dash_error_auth">%1$s a refusé l’identifiant ou le mot de passe.</string>
+    <string name="dash_error_secret_missing">Le mot de passe de %1$s n’est plus enregistré. Saisis-le de nouveau.</string>
+    <string name="dash_error_fingerprint_unknown">%1$s présente une identité inconnue. Teste-le pour la vérifier.</string>
+    <string name="dash_error_tls">La connexion chiffrée avec %1$s a échoué.</string>
+    <string name="dash_error_share">Le partage «\u00A0%1$s\u00A0» est introuvable sur %2$s.</string>
+    <string name="dash_error_not_found">%1$s est introuvable.</string>
+    <string name="dash_error_exists">%1$s existe déjà.</string>
+    <string name="dash_error_access">Accès refusé à %1$s.</string>
+    <string name="dash_error_not_directory">%1$s n’est pas un dossier.</string>
+    <string name="dash_error_name">Le nom %1$s n’est pas permis.</string>
+    <string name="dash_error_busy">%1$s est utilisé par une autre application.</string>
+    <string name="dash_error_unsupported">%1$s ne permet pas cette opération.</string>
+    <string name="dash_error_protocol">%1$s a répondu par une erreur.</string>
+    <string name="dash_error_other">Une erreur est survenue.</string>
+</resources>
