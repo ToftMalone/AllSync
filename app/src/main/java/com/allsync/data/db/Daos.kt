@@ -160,6 +160,10 @@ interface RunDao {
     @Query("UPDATE runs SET state = :state WHERE id = :id")
     suspend fun setState(id: Long, state: String)
 
+    /** Nouvel essai automatique prévu après un échec passager (écrit par le lot D, `SyncWorker`). */
+    @Query("UPDATE runs SET retry_at = :at WHERE id = :id")
+    suspend fun setRetryAt(id: Long, at: Long?)
+
     /** Conservation de l'historique (90 jours, Q37). */
     @Query("DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < :before")
     suspend fun deleteEndedBefore(before: Long): Int
@@ -191,6 +195,10 @@ interface RunDao {
         errorMessage: String?,
         at: Long,
     )
+
+    /** Reprise : l'ancien plan est remplacé par celui de la nouvelle comparaison (lot C). */
+    @Query("DELETE FROM run_items WHERE run_id = :runId")
+    suspend fun deleteItems(runId: Long)
 
     /** Une fois l'exécution terminée, seules les erreurs restent utiles (« fichiers non copiés »). */
     @Query("DELETE FROM run_items WHERE run_id = :runId AND status != 'Failed'")
