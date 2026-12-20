@@ -45,6 +45,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * - Mode passif par défaut ([Storage.passiveMode]), binaire, UTF-8 (`OPTS UTF8 ON` si annoncé).
  * - `MLSD` / `MLST` si le serveur les annonce (dates UTC à la seconde), sinon `LIST` (heure locale à la minute :
  *   tolérance 60 s). `MFMT` pour [setModified], `REST` pour reprendre une lecture, `APPE` pour reprendre un envoi.
+ *   Sans `MLST`, le stat d'un fichier passe par `SIZE` + `MDTM` (canal de commande seul) quand le serveur les a, au
+ *   lieu de lister tout le dossier parent pour chaque fichier.
  * - Tampons de 256 Kio pour les données (8 Kio par défaut dans commons-net : en FTPS, un enregistrement TLS de 8 Kio
  *   par écriture).
  * - **Un seul canal** : pendant qu'un flux de [openRead] est ouvert, toute autre opération lance
@@ -83,6 +85,10 @@ class FtpStorageClient(
     private var mfmt = false
     private var avbl = false
     private var mdtm = false
+    private var size = false
+
+    /** Dossier courant du serveur (chemin serveur) tel que nos CWD l'ont laissé, null si inconnu. */
+    private var cwd: String? = null
 
     /** MLSD montre-t-il les fichiers cachés ? null tant qu'on ne sait pas. */
     private var mlsdShowsDotfiles: Boolean? = null
@@ -160,17 +166,26 @@ class FtpStorageClient(
     override suspend fun mkdirs(path: String) = withFtp("mkdirs", path) { c ->
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) return@withFtp
-        statWith(c, p)?.let { if (it.isDirectory) return@withFtp else throw StorageException(StorageError.NotADirectory(p)) }
-        var current = StoragePaths.ROOT
-        for (seg in p.split('/').filter { it.isNotEmpty() }) {
-            current = StoragePaths.join(current, seg)
-            if (c.makeDirectory(abs(current))) continue
+        // Du plus profond vers la racine : seuls les niveaux manquants et le premier qui existe sont revus.
+        val missing = ArrayDeque<String>()
+        var current = p
+        while (current != StoragePaths.ROOT) {
+            val e = statWith(c, current)
+            if (e != null) {
+                if (!e.isDirectory) throw StorageException(StorageError.NotADirectory(current))
+                break
+            }
+            missing.addFirst(current)
+            current = StoragePaths.parent(current)
+        }
+        for (dir in missing) {
+            if (c.makeDirectory(abs(dir))) continue
             val code = c.replyCode
             val reply = c.replyString
-            val e = statWith(c, current)
+            val e = statWith(c, dir) // créé entre-temps par un autre ?
             when {
-                e == null -> throw StorageException(if (code == 550) StorageError.AccessDenied(current) else replyError(code, current, "MKD", reply))
-                !e.isDirectory -> throw StorageException(StorageError.NotADirectory(current))
+                e == null -> throw StorageException(if (code == 550) StorageError.AccessDenied(dir) else replyError(code, dir, "MKD", reply))
+                !e.isDirectory -> throw StorageException(StorageError.NotADirectory(dir))
             }
         }
     }
@@ -180,7 +195,7 @@ class FtpStorageClient(
         if (p == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied(p))
         val e = statWith(c, p) ?: return@withFtp
         if (e.isDirectory) {
-            c.changeWorkingDirectory(home) // un serveur refuse de supprimer son dossier courant (laissé là par LIST)
+            goHome(c) // un serveur refuse de supprimer son dossier courant (laissé là par LIST)
             if (c.removeDirectory(abs(p))) return@withFtp
             val code = c.replyCode
             val reply = c.replyString
@@ -201,12 +216,14 @@ class FtpStorageClient(
         val t = StoragePaths.normalize(to)
         checkName(t)
         if (f == t) return@withFtp
-        statWith(c, f) ?: throw StorageException(StorageError.NotFound(f))
         // RNTO écrase la cible sur la plupart des serveurs : on vérifie avant, et on ne remplace jamais.
         if (statWith(c, t) != null) {
+            // Source absente : l'erreur la plus juste, comme avant. Sinon la source n'est revue qu'en cas d'échec (RNFR
+            // la refuse si elle n'existe pas).
+            statWith(c, f) ?: throw StorageException(StorageError.NotFound(f))
             throw StorageException(if (replace) StorageError.Unsupported("FTP : remplacement atomique") else StorageError.AlreadyExists(t))
         }
-        c.changeWorkingDirectory(home) // ne pas renommer le dossier courant du serveur
+        goHome(c) // ne pas renommer le dossier courant du serveur
         if (c.rename(abs(f), abs(t))) return@withFtp
         val code = c.replyCode
         val reply = c.replyString
@@ -258,6 +275,7 @@ class FtpStorageClient(
             if (f.isSymbolicLink) return resolveLink(c, p)
             return RemoteEntry(p, f.isDirectory, if (f.isDirectory) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis)
         }
+        fileBySizeAndTime(c, p)?.let { return it }
         val parent = StoragePaths.parent(p)
         val name = StoragePaths.name(p)
         val siblings = listByList(c, parent) ?: return null
@@ -267,12 +285,37 @@ class FtpStorageClient(
         return RemoteEntry(p, false, f.size.coerceAtLeast(0), fileTime(c, p, f))
     }
 
+    /**
+     * Sans MLST : un fichier par `SIZE` + `MDTM`, sur le canal de commande, au lieu d'un LIST de tout le dossier parent
+     * (une connexion de données, et en FTPS une poignée de main TLS) à chaque stat. `CWD` d'abord : s'il réussit, c'est
+     * un dossier (certains serveurs donnent une taille aux dossiers). Null dès que la réponse n'est pas nette (dossier,
+     * absent, lien cassé, commande refusée) : l'appelant reprend alors par LIST, comme avant.
+     */
+    private fun fileBySizeAndTime(c: FTPClient, p: String): RemoteEntry? {
+        if (!size || !mdtm) return null
+        val a = abs(p)
+        if (c.changeWorkingDirectory(a)) {
+            cwd = a
+            return null
+        }
+        val length = c.getSize(a)?.trim()?.toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val mtime = c.getModificationTime(a)?.let(::parseMdtm) ?: return null
+        return RemoteEntry(p, false, length, mtime)
+    }
+
+    /** Remet le serveur dans le dossier de connexion, si un CWD l'en a sorti. */
+    private fun goHome(c: FTPClient) {
+        if (cwd == home) return
+        cwd = if (c.changeWorkingDirectory(home)) home else null
+    }
+
     /** Un lien symbolique : son fichier cible (taille, date par SIZE/MDTM), ou null si c'est un dossier ou illisible. */
     private fun resolveLink(c: FTPClient, p: String): RemoteEntry? {
         val a = abs(p)
-        val cwd = c.printWorkingDirectory()
+        val before = cwd ?: c.printWorkingDirectory()
         if (c.changeWorkingDirectory(a)) {
-            cwd?.let { c.changeWorkingDirectory(it) }
+            cwd = a
+            if (before != null && c.changeWorkingDirectory(before)) cwd = before
             return null
         }
         val size = c.getSize(a)?.trim()?.toLongOrNull()
@@ -314,6 +357,7 @@ class FtpStorageClient(
     /** LIST -a dans le dossier (CWD d'abord : certains serveurs comprennent mal un chemin avec espaces), null si refusé. */
     private fun listByList(c: FTPClient, p: String): List<FTPFile>? {
         if (!c.changeWorkingDirectory(abs(p))) return null
+        cwd = abs(p)
         val files = c.listFiles()
         if (isTlsReuseRequired(c.replyCode, c.replyString) && trust != null) throw StorageException(replyError(c.replyCode, p, "LIST", c.replyString))
         if (!FTPReply.isPositiveCompletion(c.replyCode)) return null
@@ -462,11 +506,13 @@ class FtpStorageClient(
                 mfmt = c.hasFeature("MFMT")
                 avbl = c.hasFeature("AVBL")
                 mdtm = c.hasFeature("MDTM")
+                size = c.hasFeature("SIZE")
                 if (c.hasFeature("UTF8")) c.sendCommand("OPTS UTF8 ON")
             } else {
-                mlst = false; mfmt = false; avbl = false; mdtm = false
+                mlst = false; mfmt = false; avbl = false; mdtm = false; size = false
             }
             home = c.printWorkingDirectory()?.let { StoragePaths.normalize(it) } ?: "/"
+            cwd = home
             caps = caps.copy(mtimeToleranceMs = if (mlst || mdtm) 2_000 else 60_000, setModified = mfmt)
             ftp = c
             return c

@@ -5,6 +5,10 @@ import org.apache.ftpserver.FtpServer
 import org.apache.ftpserver.FtpServerFactory
 import org.apache.ftpserver.filesystem.nativefs.NativeFileSystemFactory
 import org.apache.ftpserver.ftplet.Authority
+import org.apache.ftpserver.ftplet.DefaultFtplet
+import org.apache.ftpserver.ftplet.FtpRequest
+import org.apache.ftpserver.ftplet.FtpSession
+import org.apache.ftpserver.ftplet.FtpletResult
 import org.apache.ftpserver.listener.ListenerFactory
 import org.apache.ftpserver.ssl.SslConfigurationFactory
 import org.apache.ftpserver.usermanager.ClearTextPasswordEncryptor
@@ -22,6 +26,9 @@ class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.k
     val root: File = Files.createTempDirectory("allsync-ftp").toFile()
     val port: Int = ServerSocket(0).use { it.localPort }
     private val server: FtpServer
+
+    /** Commandes reçues (verbe seul : `STOR`, `MLST`…), pour compter les allers-retours. */
+    val commands: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     init {
         val factory = FtpServerFactory()
@@ -52,6 +59,14 @@ class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.k
             },
         )
         factory.userManager = users
+        factory.ftplets = linkedMapOf(
+            "compte" to object : DefaultFtplet() {
+                override fun beforeCommand(session: FtpSession?, request: FtpRequest): FtpletResult? {
+                    commands += request.command.uppercase()
+                    return super.beforeCommand(session, request)
+                }
+            },
+        )
         factory.fileSystem = NativeFileSystemFactory().apply { isCreateHome = true }
         server = factory.createServer()
         server.start()
