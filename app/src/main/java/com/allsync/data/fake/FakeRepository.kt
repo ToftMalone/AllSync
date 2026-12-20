@@ -69,18 +69,23 @@ class FakeRepository(
     private val clock: () -> LocalDateTime = AppClock::now,
     private val tickMillis: Long = 1_000L,
     startDocumentsRun: Boolean = true,
+    scenario: FakeScenario = FakeScenario.Step1,
 ) : AllSyncRepository {
     private val ids = AtomicLong(1_000)
     private val runIds = AtomicLong(FakeIds.RUN_DOCUMENTS_EN_COURS + 1)
     private val random = Random(42)
 
-    private val _storages = MutableStateFlow(FakeData.storages(clock()))
+    private val initial = clock().let { now ->
+        FakeData.forScenario(scenario, now, FakeData.storages(now), FakeData.jobs(now), FakeData.history(now))
+    }
+
+    private val _storages = MutableStateFlow(initial.first)
     override val storages: StateFlow<List<Storage>> = _storages.asStateFlow()
 
-    private val _jobs = MutableStateFlow(FakeData.jobs(clock()))
+    private val _jobs = MutableStateFlow(initial.second)
     override val jobs: StateFlow<List<Job>> = _jobs.asStateFlow()
 
-    private val _history = MutableStateFlow(FakeData.history(clock()))
+    private val _history = MutableStateFlow(initial.third)
     override val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
 
     private val _runsThisMonth = MutableStateFlow(FakeData.RUNS_THIS_MONTH)
@@ -122,7 +127,7 @@ class FakeRepository(
     init {
         // Les analyses de la maquette sont prêtes pour les jobs qui en montrent une.
         _analyses.value = listOf(FakeIds.JOB_PHOTOS, FakeIds.JOB_SAUVEGARDES).associateWith { FakeData.analysis(it, clock()) }
-        if (startDocumentsRun) {
+        if (startDocumentsRun && scenario != FakeScenario.AllGood) {
             val run = FakeData.documentsRun(clock())
             begin(run, FakeData.documentsPlan)
         }

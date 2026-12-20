@@ -34,6 +34,15 @@
     <string name="contenu_conflict_choice_group">Version à garder</string>
     <string name="contenu_progress_running">Synchronisation en cours</string>
     <string name="contenu_progress_paused">Synchronisation en pause</string>
+    <string name="contenu_phase_connecting">Connexion…</string>
+    <string name="contenu_phase_scanning">Lecture des dossiers…</string>
+    <string name="contenu_phase_comparing">Comparaison…</string>
+    <string name="contenu_phase_finalizing">Finalisation…</string>
+    <plurals name="contenu_deleted">
+        <item quantity="one">%1$s supprimé</item>
+        <item quantity="many">%1$s supprimés</item>
+        <item quantity="other">%1$s supprimés</item>
+    </plurals>
     <plurals name="contenu_progress_files">
         <item quantity="one">%1$s\u00A0/ %2$s\u00A0fichier</item>
         <item quantity="many">%1$s\u00A0/ %2$s\u00A0fichiers</item>

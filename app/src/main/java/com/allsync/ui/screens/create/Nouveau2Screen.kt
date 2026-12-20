@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,6 +63,13 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     val haptics = AllSyncTheme.haptics
     var intervalSheet by rememberSaveable { mutableStateOf(false) }
     val triggers = draft.triggers
+    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    // « À chaque nouveau fichier » ne vaut que pour une source sur le téléphone (on n'observe pas un serveur).
+    val sourceOnPhone = storages.firstOrNull { it.id == draft.source?.storageId }?.isPhone == true
+    LaunchedEffect(storages.isNotEmpty(), sourceOnPhone, triggers.onNewFile) {
+        if (storages.isNotEmpty() && !sourceOnPhone && triggers.onNewFile) vm.updateDraft { it.copy(triggers = it.triggers.copy(onNewFile = false)) }
+    }
+    val whenCount = if (sourceOnPhone) 4 else 3
 
     WizardPage(
         step = 2,
@@ -110,7 +118,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         WizardSection(stringResource(R.string.create_when), Modifier.padding(top = 20.dp).rise(2))
         GroupedList(Modifier.padding(top = 8.dp).rise(3)) {
             GroupedRow(
-                index = 0, count = 4,
+                index = 0, count = whenCount,
                 title = stringResource(R.string.create_schedule),
                 subtitle = if (triggers.scheduled) stringResource(triggers.interval.label()) else stringResource(R.string.create_schedule_off),
                 leading = { GroupedRowIcon(Sym.Schedule) },
@@ -123,26 +131,28 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 onClick = { intervalSheet = true },
             )
             GroupedSwitchRow(
-                index = 1, count = 4, icon = Sym.Wifi,
+                index = 1, count = whenCount, icon = Sym.Wifi,
                 title = stringResource(R.string.create_wifi_only), subtitle = stringResource(R.string.create_wifi_only_detail),
                 checked = triggers.wifiOnly,
                 onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(wifiOnly = on)) } },
             )
             GroupedSwitchRow(
-                index = 2, count = 4, icon = Sym.Bolt,
+                index = 2, count = whenCount, icon = Sym.Bolt,
                 title = stringResource(R.string.create_charging_only), subtitle = stringResource(R.string.create_charging_only_detail),
                 checked = triggers.chargingOnly,
                 onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(chargingOnly = on)) } },
             )
             // « À chaque nouvelle photo » quand la source est l'appareil photo (DCIM), sinon le libellé générique (Q30).
             val photos = draft.source?.path?.startsWith("/DCIM", ignoreCase = true) == true
-            GroupedSwitchRow(
-                index = 3, count = 4, icon = Sym.PhotoCamera,
-                title = stringResource(if (photos) R.string.create_new_photo else R.string.create_new_file),
-                subtitle = stringResource(R.string.create_new_file_detail),
-                checked = triggers.onNewFile,
-                onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(onNewFile = on)) } },
-            )
+            if (sourceOnPhone) {
+                GroupedSwitchRow(
+                    index = 3, count = 4, icon = Sym.PhotoCamera,
+                    title = stringResource(if (photos) R.string.create_new_photo else R.string.create_new_file),
+                    subtitle = stringResource(R.string.create_new_file_detail),
+                    checked = triggers.onNewFile,
+                    onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(onNewFile = on)) } },
+                )
+            }
         }
     }
 

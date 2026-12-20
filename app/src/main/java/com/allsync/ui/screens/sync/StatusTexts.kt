@@ -1,0 +1,93 @@
+package com.allsync.ui.screens.sync
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.allsync.R
+import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.Storage
+import com.allsync.storage.StorageError
+import com.allsync.util.formatCount
+import java.time.LocalDateTime
+
+// Textes des erreurs, communs au tableau de bord, au Détail du job, à l'Historique, à Synchro terminée, à l'Analyse,
+// à Choisir un dossier et à Ajouter un stockage. Les données ne portent que des causes ; le texte vient d'ici.
+
+/**
+ * Pourquoi une synchro a échoué : « NAS injoignable, nouvel essai à 09:12 », « Le dossier /photos est introuvable sur
+ * le NAS »… [retryAt] ajoute l'heure du nouvel essai quand il y en a un.
+ */
+@Composable
+internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, retryAt: LocalDateTime? = null): String {
+    val unknown = stringResource(R.string.cfg_history_unknown_storage)
+    fun name(id: Long) = storages[id]?.name ?: unknown
+    val retry = retryAt?.format(TimeFormat)
+    return when (failure) {
+        is RunFailure.StorageUnreachable ->
+            if (retry != null) stringResource(R.string.cfg_history_unreachable_retry, name(failure.storageId), retry)
+            else stringResource(R.string.cfg_history_unreachable, name(failure.storageId))
+        is RunFailure.AuthRejected ->
+            if (retry != null) stringResource(R.string.cfg_history_auth_retry, name(failure.storageId), retry)
+            else stringResource(R.string.cfg_history_auth, name(failure.storageId))
+        is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, name(failure.storageId))
+        is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, name(failure.storageId))
+        is RunFailure.NoSpace -> stringResource(R.string.dash_failure_no_space, name(failure.storageId))
+        RunFailure.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
+        RunFailure.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
+        RunFailure.Interrupted -> stringResource(R.string.dash_failure_interrupted)
+        is RunFailure.Unexpected -> stringResource(R.string.dash_failure_unexpected)
+        null -> stringResource(R.string.cfg_history_failed)
+    }
+}
+
+/** « accès refusé », « fichier introuvable »… (après « 12 fichiers non copiés · »). */
+@Composable
+internal fun fileErrorKindText(kind: FileErrorKind): String = stringResource(
+    when (kind) {
+        FileErrorKind.AccessDenied -> R.string.dash_file_error_access
+        FileErrorKind.NotFound -> R.string.dash_file_error_not_found
+        FileErrorKind.NoSpace -> R.string.dash_file_error_no_space
+        FileErrorKind.NameNotAllowed -> R.string.dash_file_error_name
+        FileErrorKind.TooLarge -> R.string.dash_file_error_too_large
+        FileErrorKind.Changed -> R.string.dash_file_error_changed
+        FileErrorKind.Network -> R.string.dash_file_error_network
+        FileErrorKind.Other -> R.string.dash_file_error_other
+    },
+)
+
+/** « 12 fichiers non copiés · accès refusé ». */
+@Composable
+internal fun notCopiedText(count: Int, kind: FileErrorKind?): String {
+    val head = pluralStringResource(R.plurals.dash_not_copied, count, formatCount(count))
+    return if (kind == null) head else stringResource(R.string.dash_two_parts, head, fileErrorKindText(kind))
+}
+
+/**
+ * Ce que dit une erreur de stockage, pour un test de connexion, une analyse ou un dossier qu'on n'a pas pu ouvrir
+ * ([name] : le nom du stockage, avec son article dans la phrase).
+ */
+@Composable
+internal fun storageErrorText(error: StorageError, name: String): String = when (error) {
+    is StorageError.Unreachable -> stringResource(R.string.dash_error_unreachable, name)
+    StorageError.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
+    StorageError.AuthFailed -> stringResource(R.string.dash_error_auth, name)
+    StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, name)
+    is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, name)
+    is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, name)
+    is StorageError.TlsError -> stringResource(R.string.dash_error_tls, name)
+    is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), name)
+    StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
+    is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)
+    is StorageError.AlreadyExists -> stringResource(R.string.dash_error_exists, error.path)
+    is StorageError.AccessDenied -> stringResource(R.string.dash_error_access, error.path)
+    StorageError.NoSpace -> stringResource(R.string.dash_failure_no_space, name)
+    is StorageError.NotADirectory -> stringResource(R.string.dash_error_not_directory, error.path)
+    is StorageError.IsADirectory -> stringResource(R.string.dash_error_other)
+    is StorageError.DirectoryNotEmpty -> stringResource(R.string.dash_error_other)
+    is StorageError.NameNotAllowed -> stringResource(R.string.dash_error_name, error.path)
+    is StorageError.Busy -> stringResource(R.string.dash_error_busy, error.path)
+    is StorageError.Unsupported -> stringResource(R.string.dash_error_unsupported, name)
+    is StorageError.Protocol -> stringResource(R.string.dash_error_protocol, name)
+    is StorageError.Io -> stringResource(R.string.dash_error_other)
+}

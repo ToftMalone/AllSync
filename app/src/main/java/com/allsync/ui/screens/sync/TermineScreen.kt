@@ -1,5 +1,7 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.runtime.remember
+import com.allsync.ui.components.TextPillButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +66,8 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
     val entry = rememberLast(history.firstOrNull { it.runId == runId }) ?: return
     val job = rememberLast(jobs.firstOrNull { it.id == entry.jobId })
     val now = rememberNow()
+    val storageList by repo.storages.collectAsStateWithLifecycle()
+    val storages = remember(storageList) { storageList.associateBy { it.id } }
     // Fermer et Terminé ramènent à l’onglet d’origine (Historique si la synchro y a été ouverte), décision de Thomas.
     val close = { nav.closePages() }
 
@@ -74,24 +78,51 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
 
             Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val good = AllSyncTheme.storage.smb
+                // Réussie : étoile verte ; conflits ou fichiers non copiés : `errorContainer` ; échec : `error`.
+                val (icon, color, iconColor) = when {
+                    entry.outcome == RunOutcome.Failed -> Triple(Sym.Error, cs.error, cs.onError)
+                    entry.outcome == RunOutcome.Conflicts || entry.errors > 0 ->
+                        Triple(Sym.Warning, cs.errorContainer, cs.onErrorContainer)
+                    else -> Triple(Sym.Check, good.accent, good.onAccent)
+                }
                 ShapedIcon(
-                    icon = Sym.Check,
+                    icon = icon,
                     shape = IconShape.Burst.toShape(120.dp),
                     size = 120.dp,
-                    color = good.accent,
-                    iconColor = good.onAccent,
+                    color = color,
+                    iconColor = iconColor,
                     iconSize = 52.dp,
                     spinMs = 30_000,
                     modifier = Modifier.pop(),
                 )
                 Text(
-                    stringResource(R.string.sync_done_title), Modifier.padding(top = 16.dp).semantics { heading() },
+                    stringResource(
+                        when {
+                            entry.outcome == RunOutcome.Failed -> R.string.sync_done_title_failed
+                            entry.outcome == RunOutcome.Conflicts -> R.string.sync_done_title_conflicts
+                            entry.errors > 0 -> R.string.sync_done_title_partial
+                            else -> R.string.sync_done_title
+                        },
+                    ),
+                    Modifier.padding(top = 16.dp).semantics { heading() },
                     style = gs(28, 34, 500), color = cs.onSurface, textAlign = TextAlign.Center,
                 )
                 Text(
                     stringResource(R.string.sync_done_subtitle, doneDay(entry.at, now), durationText(entry.duration)),
                     Modifier.padding(top = 4.dp), style = rf(14, 20), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
+                if (entry.outcome == RunOutcome.Failed) {
+                    Text(
+                        failureText(entry.failure, storages, entry.retryAt),
+                        Modifier.padding(top = 8.dp), style = rf(14, 20, 600), color = cs.error, textAlign = TextAlign.Center,
+                    )
+                }
+                if (entry.outcome == RunOutcome.Conflicts && job != null) {
+                    TextPillButton(
+                        stringResource(R.string.sync_done_decide), onClick = { nav.open(Screen.Analyse(job.id)) },
+                        modifier = Modifier.padding(top = 8.dp), icon = Sym.Tune,
+                    )
+                }
             }
 
             StatGrid(doneTiles(entry), Modifier.padding(top = 24.dp), size = StatTileSize.Medium)
@@ -99,6 +130,10 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
             val next = entry.nextRunAt
             if (next != null && job != null && job.triggers.scheduled) {
                 NextSyncCard(job, next, now, Modifier.padding(top = 12.dp))
+            }
+
+            if (entry.errors > 0) {
+                FileErrorSection(repo, entry.runId, entry.errors, Modifier.padding(top = 20.dp))
             }
         }
 

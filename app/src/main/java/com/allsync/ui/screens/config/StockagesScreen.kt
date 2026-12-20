@@ -1,5 +1,6 @@
 package com.allsync.ui.screens.config
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +65,8 @@ fun StockagesScreen(vm: MainViewModel, nav: Navigator) {
     val haptics = AllSyncTheme.haptics
     val reachable = storages.count { it.status == StorageStatus.Online }
     val sep = stringResource(R.string.cfg_separator)
+    // À l'ouverture : joignabilité des stockages réseau et espace libre du téléphone (au plus une fois par minute).
+    LaunchedEffect(Unit) { vm.refreshStorages() }
 
     PageColumn {
         PageHeader.Tab(
@@ -170,6 +173,8 @@ private fun StorageCard(storage: Storage, modifier: Modifier, onClick: (() -> Un
                 storage.status == StorageStatus.Online ->
                     StatusBadge(stringResource(R.string.cfg_storages_online), dot = AllSyncTheme.storage.good)
                 offline -> StatusBadge(stringResource(R.string.cfg_storages_offline), offline = true)
+                storage.status == StorageStatus.AuthError ->
+                    StatusBadge(stringResource(R.string.dash_auth_error), dot = cs.error)
                 else -> StatusBadge(stringResource(R.string.cfg_storages_unknown), offline = true)
             }
         }

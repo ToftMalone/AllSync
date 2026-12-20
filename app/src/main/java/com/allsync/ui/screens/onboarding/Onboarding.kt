@@ -23,6 +23,7 @@ import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Snackbar
 import com.allsync.ui.pages.fadeThrough
 import com.allsync.ui.screens.config.AjoutStockageScreen
+import com.allsync.data.model.DiscoveredDevice
 import kotlinx.coroutines.launch
 
 /** Les actions du parcours d'accueil offertes à ses 4 écrans. */
@@ -34,7 +35,7 @@ interface OnboardingFlow {
     fun back()
 
     /** Ouvre « Ajouter un stockage » par-dessus Premier stockage, pré-rempli (appareil trouvé, tuile de type). */
-    fun addStorage(preset: StorageType? = null, host: String? = null)
+    fun addStorage(preset: StorageType? = null, device: DiscoveredDevice? = null)
 
     /** « Passer pour l’instant » : Prêt, sans stockage. */
     fun skipStorage()
@@ -66,8 +67,8 @@ fun Onboarding(vm: MainViewModel) {
         object : OnboardingFlow {
             override fun next() = go(pager.currentPage + 1)
             override fun back() = go(pager.currentPage - 1)
-            override fun addStorage(preset: StorageType?, host: String?) {
-                adding = Screen.AjoutStockage(preset = preset, host = host)
+            override fun addStorage(preset: StorageType?, device: DiscoveredDevice?) {
+                adding = device?.let(Screen.AjoutStockage::forDevice) ?: Screen.AjoutStockage(preset = preset)
             }
             override fun skipStorage() {
                 addedStorageId = null

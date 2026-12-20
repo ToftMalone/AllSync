@@ -38,23 +38,9 @@
     <!-- Accueil -->
     <string name="sync_greeting_morning">Bonjour\u202F!</string>
     <string name="sync_greeting_evening">Bonsoir\u202F!</string>
-    <plurals name="sync_home_up_to_date">
-        <item quantity="one">%1$d job à jour</item>
-        <item quantity="many">%1$d jobs à jour</item>
-        <item quantity="other">%1$d jobs à jour</item>
-    </plurals>
     <string name="sync_home_running">%1$d en cours</string>
     <string name="sync_home_subtitle">%1$s %2$s</string>
     <string name="sync_hero_title">%1$s se synchronise</string>
-    <string name="sync_hero_next">" · ensuite\u202F: %1$s %2$s"</string>
-    <plurals name="sync_hero_others">
-        <item quantity="one">" · et %1$d autre"</item>
-        <item quantity="many">" · et %1$d autres"</item>
-        <item quantity="other">" · et %1$d autres"</item>
-    </plurals>
-    <string name="sync_in_minutes">dans %1$d\u00A0min</string>
-    <string name="sync_at_time">à %1$s</string>
-    <string name="sync_my_jobs">Mes jobs</string>
     <string name="sync_start_all">Tout lancer</string>
     <string name="sync_no_jobs">Aucun job pour l’instant. Touche + pour en créer un.</string>
     <string name="sync_card_line">%1$s %2$s %3$s</string>
@@ -89,6 +75,15 @@
     <string name="sync_analyze">Analyser</string>
     <string name="sync_menu_duplicate">Dupliquer</string>
     <string name="sync_menu_disable">Désactiver</string>
+    <string name="sync_menu_enable">Réactiver</string>
+    <string name="sync_job_enabled_toast">Job réactivé</string>
+    <string name="sync_job_disabled_toast">Job désactivé\u202F: il ne se lance plus tout seul</string>
+    <string name="sync_job_disabled_hint">Désactivé\u202F: ni planification ni déclencheur. « Synchroniser » le lance quand même.</string>
+    <plurals name="sync_file_errors_more">
+        <item quantity="one">et %1$s autre</item>
+        <item quantity="many">et %1$s autres</item>
+        <item quantity="other">et %1$s autres</item>
+    </plurals>
     <string name="sync_menu_delete">Supprimer</string>
     <string name="sync_copy_name">%1$s (copie)</string>
     <string name="sync_duplicated">«\u00A0%1$s\u00A0» créé</string>
@@ -138,6 +133,13 @@
     <string name="sync_row_ignored_sub">Exclus par les filtres du job</string>
     <string name="sync_no_conflict">Aucun conflit</string>
     <string name="sync_rule_all_conflicts">Règle pour tous les conflits</string>
+    <string name="sync_rule_keep">Garder la version %1$s</string>
+    <string name="sync_done_title_failed">Synchro échouée</string>
+    <string name="sync_done_title_conflicts">Conflits à trancher</string>
+    <string name="sync_done_title_partial">Synchro incomplète</string>
+    <string name="sync_done_decide">Trancher les conflits</string>
+    <string name="sync_starting">Démarrage de la synchro…</string>
+    <string name="sync_rule_both">Garder les deux versions</string>
     <plurals name="sync_sync_files">
         <item quantity="one">Synchroniser %1$s fichier</item>
         <item quantity="many">Synchroniser %1$s fichiers</item>
@@ -153,7 +155,6 @@
     <string name="sync_stop_text">Les fichiers déjà copiés restent en place.</string>
     <string name="sync_stop_keep">Continuer</string>
     <string name="sync_stop_confirm">Arrêter</string>
-    <string name="sync_no_run">Aucune synchro en cours pour ce job.</string>
     <string name="sync_activity_sent">Envoi vers %1$s · %2$s</string>
     <string name="sync_activity_received">Reçu depuis %1$s · %2$s</string>
     <string name="sync_activity_unchanged">Identique · ignoré</string>

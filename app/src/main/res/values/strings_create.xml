@@ -95,6 +95,8 @@
     <string name="create_folder_loading">Chargement du dossier</string>
     <string name="create_folder_new">Nouveau dossier ici</string>
     <string name="create_folder_chosen">Dossier choisi</string>
+    <string name="create_folder_dir">Dossier</string>
+    <string name="create_folder_new_failed">Dossier non créé</string>
     <string name="create_folder_new_title">Nouveau dossier</string>
     <string name="create_folder_new_label">Nom du dossier</string>
     <string name="create_folder_new_create">Créer</string>

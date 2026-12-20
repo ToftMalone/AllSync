@@ -91,6 +91,8 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     var confirmDelete by remember { mutableStateOf(false) }
     val copyName = stringResource(R.string.sync_copy_name, job.name)
     val duplicatedText = stringResource(R.string.sync_duplicated, copyName)
+    val enabledText = stringResource(R.string.sync_job_enabled_toast)
+    val disabledText = stringResource(R.string.sync_job_disabled_toast)
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = BarPageBottom) {
@@ -112,8 +114,15 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                                 }
                                 toaster.show(duplicatedText)
                             },
-                            // Le modèle n'a pas encore d'état « désactivé » : entrée visible mais inactive.
-                            MenuEntry(Sym.Block, stringResource(R.string.sync_menu_disable), enabled = false) {},
+                            // Désactivé : plus de planification ni de déclencheur, « Synchroniser » reste possible.
+                            MenuEntry(
+                                if (job.enabled) Sym.Block else Sym.PlayArrow,
+                                stringResource(if (job.enabled) R.string.sync_menu_disable else R.string.sync_menu_enable),
+                            ) {
+                                val enable = !job.enabled
+                                scope.launch { repo.setJobEnabled(jobId, enable) }
+                                toaster.show(if (enable) enabledText else disabledText)
+                            },
                             MenuEntry(Sym.Delete, stringResource(R.string.sync_menu_delete)) { confirmDelete = true },
                         ),
                     )
@@ -127,6 +136,14 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 layout = PairLayout.Horizontal,
                 modifier = Modifier.padding(top = 16.dp),
             )
+
+            if (!job.enabled) {
+                Text(
+                    stringResource(R.string.sync_job_disabled_hint),
+                    Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+                    style = rf(13, 18), color = cs.onSurfaceVariant,
+                )
+            }
 
             SectionTitle(stringResource(R.string.sync_job_settings), Modifier.padding(top = 20.dp))
             GroupedList(Modifier.padding(top = 8.dp)) {
@@ -159,12 +176,17 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 SectionTitle(stringResource(R.string.sync_last_sync), Modifier.padding(top = 20.dp))
                 LastSyncCard(
                     lastRun, rememberNow(), Modifier.padding(top = 8.dp),
+                    failure = if (lastRun.outcome == RunOutcome.Failed) failureText(lastRun.failure, storages, lastRun.retryAt) else null,
+                    notCopied = if (lastRun.errors > 0) notCopiedText(lastRun.errors, lastRun.mainErrorKind) else null,
                     onClick = when (lastRun.outcome) {
                         RunOutcome.Success -> ({ nav.open(Screen.Termine(lastRun.runId)) })
                         RunOutcome.Conflicts -> ({ nav.open(Screen.Analyse(jobId)) })
                         RunOutcome.Failed -> null
                     },
                 )
+                if (lastRun.errors > 0) {
+                    FileErrorSection(repo, lastRun.runId, lastRun.errors, Modifier.padding(top = 20.dp))
+                }
             }
         }
 
@@ -251,7 +273,14 @@ private fun filtersSummary(filters: Filters): String {
  * une page.
  */
 @Composable
-private fun LastSyncCard(entry: HistoryEntry, now: LocalDateTime, modifier: Modifier, onClick: (() -> Unit)?) {
+private fun LastSyncCard(
+    entry: HistoryEntry,
+    now: LocalDateTime,
+    modifier: Modifier,
+    failure: String?,
+    notCopied: String?,
+    onClick: (() -> Unit)?,
+) {
     val good = AllSyncTheme.storage.smb
     val (icon, bg, fg) = when (entry.outcome) {
         RunOutcome.Success -> Triple(Sym.Check, good.accent, good.onAccent)
@@ -272,9 +301,10 @@ private fun LastSyncCard(entry: HistoryEntry, now: LocalDateTime, modifier: Modi
         },
         day,
     )
-    val detail = listOf(
+    val detail = failure ?: listOfNotNull(
         pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes)),
         durationText(entry.duration),
+        notCopied,
     ).joinToString(" · ")
     Row(
         modifier

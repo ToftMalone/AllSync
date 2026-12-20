@@ -62,8 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.StorageAuth
-import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
 import com.allsync.ui.components.AllSyncFilterChip
@@ -88,7 +89,8 @@ import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
 import com.allsync.util.NameForm
-import kotlinx.coroutines.delay
+import com.allsync.util.formatBytes
+import com.allsync.ui.screens.sync.storageErrorText
 import kotlinx.coroutines.launch
 
 /**
@@ -107,16 +109,31 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     val existing = remember(args) { args.editStorageId?.let(repo::storage) }
     val names = defaultNames()
     val form = rememberSaveable(args, saver = StorageForm.Saver) {
-        if (existing != null) StorageForm.from(existing) else StorageForm.new(args.preset, args.host) { names.getValue(it) }
+        when {
+            existing != null -> StorageForm.from(existing)
+            args.preset != null && args.host != null -> StorageForm.new(args.preset, null) { names.getValue(it) }.apply {
+                val device = DiscoveredDevice(
+                    args.deviceName ?: names.getValue(args.preset), args.preset, args.host, args.port, args.path, args.secure,
+                )
+                applyDevice(device) { names.getValue(it) }
+            }
+            else -> StorageForm.new(args.preset, args.host) { names.getValue(it) }
+        }
     }
     val haptics = AllSyncTheme.haptics
     val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    var keyError by rememberSaveable { mutableStateOf(false) }
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) form.updateKey(displayName(context, uri) ?: uri.lastPathSegment)
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = readKey(context, uri)
+        keyError = bytes == null
+        form.updateKey(if (bytes != null) displayName(context, uri) ?: uri.lastPathSegment else null, bytes)
     }
+    // Empreinte présentée par le serveur au premier contact (ou différente de celle acceptée) : à confirmer.
+    var fingerprint by remember { mutableStateOf<StorageTestResult.ConfirmFingerprint?>(null) }
 
     fun runTest() {
         if (form.test == TestState.Testing) return
@@ -126,14 +143,19 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             return
         }
         form.test = TestState.Testing
-        val target = form.target
+        val storage = form.toStorage(existing)
+        val secret = form.secret()
         scope.launch {
-            // Pas encore de vrai moteur : un stockage connu hors ligne échoue, les autres répondent.
-            delay(1_200)
+            val result = repo.testStorage(storage, secret)
             if (form.test != TestState.Testing) return@launch
-            val known = repo.storages.value.firstOrNull { it.host == target && it.id != existing?.id }
-                ?: existing?.takeIf { it.host == target }
-            form.test = if (known?.status == StorageStatus.Offline) TestState.Failed(incomplete = false) else TestState.Ok
+            form.test = when (result) {
+                is StorageTestResult.Ok -> TestState.Ok(result.freeBytes)
+                is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
+                is StorageTestResult.ConfirmFingerprint -> {
+                    fingerprint = result
+                    TestState.Idle
+                }
+            }
         }
     }
 
@@ -169,12 +191,45 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                 stringResource(R.string.cfg_add_save),
                 onClick = {
                     haptics.confirm()
-                    scope.launch { onClose(repo.saveStorage(form.toStorage(existing))) }
+                    scope.launch { onClose(repo.saveStorage(form.toStorage(existing), form.secret())) }
                 },
                 modifier = Modifier.weight(2f),
                 enabled = form.canSave,
             )
         }
+    }
+
+    fingerprint?.let { fp ->
+        val name = storageRef(form.name.ifBlank { form.target.orEmpty() }, NameForm.Capital)
+        AlertDialog(
+            onDismissRequest = { fingerprint = null },
+            title = { Text(stringResource(if (fp.changed) R.string.cfg_fp_changed_title else R.string.cfg_fp_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(if (fp.changed) R.string.cfg_fp_changed_text else R.string.cfg_fp_text, name),
+                        style = rf(14, 20), color = if (fp.changed) cs.error else cs.onSurfaceVariant,
+                    )
+                    Text(fp.fingerprint, style = rf(13, 18, 600), color = cs.onSurface)
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    fingerprint = null
+                    form.pinnedFingerprint = fp.fingerprint
+                    runTest()
+                }) { Text(stringResource(R.string.cfg_fp_accept), color = if (fp.changed) cs.error else cs.primary) }
+            },
+            dismissButton = { TextButton({ fingerprint = null }) { Text(stringResource(R.string.cfg_cancel)) } },
+        )
+    }
+
+    if (keyError) {
+        InfoDialog(
+            title = stringResource(R.string.cfg_add_key),
+            text = stringResource(R.string.cfg_add_key_unreadable),
+            onDismiss = { keyError = false },
+        )
     }
 
     if (searching) {
@@ -321,6 +376,12 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
             )
         }
+        Appear(type == StorageType.SMB) {
+            FilledField(
+                form.domain, form::updateDomain, label = stringResource(R.string.cfg_add_domain),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        }
         Appear(type == StorageType.FTP) {
             ChoiceChips(
                 label = stringResource(R.string.cfg_add_ftp_security),
@@ -331,6 +392,17 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                 ),
                 selected = form.ftp,
                 onSelect = form::updateFtp,
+            )
+        }
+        Appear(type == StorageType.FTP) {
+            ChoiceChips(
+                label = stringResource(R.string.cfg_add_ftp_mode),
+                options = listOf(
+                    true to stringResource(R.string.cfg_add_ftp_passive),
+                    false to stringResource(R.string.cfg_add_ftp_active),
+                ),
+                selected = form.passive,
+                onSelect = form::updatePassive,
             )
         }
         Spacer12()
@@ -358,6 +430,11 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                         ?: stringResource(R.string.cfg_add_key_choose),
                     onClick = onPickKey,
                     icon = Sym.Key,
+                )
+                Box(Modifier.height(12.dp))
+                PasswordField(
+                    form.passphrase, form::updatePassphrase, label = stringResource(R.string.cfg_add_passphrase),
+                    placeholder = stringResource(R.string.cfg_add_password_hint),
                 )
             }
         }
@@ -406,9 +483,15 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
     val state = form.test
     val target = form.target.orEmpty()
     val text = when (state) {
-        TestState.Ok -> stringResource(R.string.cfg_add_test_ok_detail, target)
-        is TestState.Failed -> if (state.incomplete) stringResource(R.string.cfg_add_test_incomplete)
-        else stringResource(R.string.cfg_add_test_failed_detail, target)
+        is TestState.Ok -> {
+            val ok = stringResource(R.string.cfg_add_test_ok_detail, target)
+            state.freeBytes?.let { stringResource(R.string.dash_two_parts, ok, stringResource(R.string.dash_free, formatBytes(it))) } ?: ok
+        }
+        is TestState.Failed -> when {
+            state.incomplete -> stringResource(R.string.cfg_add_test_incomplete)
+            state.error != null -> storageErrorText(state.error, storageRef(form.name.ifBlank { target }, NameForm.Capital))
+            else -> stringResource(R.string.cfg_add_test_failed_detail, target)
+        }
         else -> null
     }
     AnimatedVisibility(text != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -416,7 +499,7 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
             text.orEmpty(),
             Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
             style = rf(13, 18),
-            color = if (state == TestState.Ok) AllSyncTheme.storage.good else cs.error,
+            color = if (state is TestState.Ok) AllSyncTheme.storage.good else cs.error,
         )
     }
 }
@@ -431,7 +514,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
     val spec = tween<Color>(250, easing = Motion.Emphasized)
     val bg by animateColorAsState(
         when (state) {
-            TestState.Ok -> good.container
+            is TestState.Ok -> good.container
             is TestState.Failed -> cs.errorContainer
             else -> cs.primaryContainer
         },
@@ -439,7 +522,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
     )
     val fg by animateColorAsState(
         when (state) {
-            TestState.Ok -> good.onContainer
+            is TestState.Ok -> good.onContainer
             is TestState.Failed -> cs.onErrorContainer
             else -> cs.onPrimaryContainer
         },
@@ -463,7 +546,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
                 when (s) {
                     TestState.Idle -> Unit
                     TestState.Testing -> CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
-                    TestState.Ok -> Symbol(Sym.Check, Modifier.pop(), size = 20.dp, tint = fg, description = null)
+                    is TestState.Ok -> Symbol(Sym.Check, Modifier.pop(), size = 20.dp, tint = fg, description = null)
                     is TestState.Failed -> Symbol(Sym.Error, Modifier.pop(), size = 20.dp, tint = fg, description = null)
                 }
                 TestLabel(s, fg)
@@ -479,12 +562,33 @@ private fun RowScope.TestLabel(state: TestState, color: Color) {
             when (state) {
                 TestState.Idle -> R.string.cfg_add_test
                 TestState.Testing -> R.string.cfg_add_testing
-                TestState.Ok -> R.string.cfg_add_test_ok
+                is TestState.Ok -> R.string.cfg_add_test_ok
                 is TestState.Failed -> R.string.cfg_add_test_failed
             },
         ),
         style = rf(15, 20, 600), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
+}
+
+/** Contenu d'un fichier de clé privée (64 Kio au plus), null s'il est illisible ou trop gros. */
+private fun readKey(context: Context, uri: Uri): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val bytes = input.readNBytesCompat(MAX_KEY_BYTES + 1)
+        bytes.takeIf { it.isNotEmpty() && it.size <= MAX_KEY_BYTES }
+    }
+}.getOrNull()
+
+private const val MAX_KEY_BYTES = 64 * 1024
+
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    while (out.size() < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }
 
 /** Nom affichable d'un fichier choisi dans le sélecteur du système. */

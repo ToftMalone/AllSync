@@ -1,6 +1,15 @@
 package com.allsync.ui.screens.config
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.allsync.update.UpdateState
+import kotlinx.coroutines.launch
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -90,7 +99,13 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
         MobileDataUse.SmallFiles -> stringResource(R.string.cfg_settings_mobile_small_short)
         MobileDataUse.Always -> stringResource(R.string.cfg_settings_mobile_always)
     }
-    val checkSoon = stringResource(R.string.cfg_settings_check_soon)
+    val updater = vm.container.updater
+    val update by updater.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val exportConfig = rememberConfigExport(vm)
+    val importConfig = rememberConfigImport(vm)
+    // Notifications allumées sans l'autorisation d'Android 13+ : on la demande.
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     PageColumn {
         PageHeader.Detail(stringResource(R.string.cfg_settings_title), onBack = { nav.back() })
@@ -117,7 +132,7 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
         GroupedList(Modifier.padding(top = 8.dp)) {
             GroupedSwitchRow(
                 0, 3, Sym.Sync, stringResource(R.string.cfg_settings_background), checked = s.backgroundSync,
-                onCheckedChange = { v -> vm.updateSettings { setBackgroundSync(v) } },
+                onCheckedChange = { v -> vm.setBackgroundSync(v) },
                 subtitle = stringResource(R.string.cfg_settings_background_sub), height = ROW,
             )
             GroupedRow(
@@ -143,15 +158,57 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
         GroupedList(Modifier.padding(top = 8.dp)) {
             GroupedSwitchRow(
                 0, 1, Sym.Notifications, stringResource(R.string.cfg_settings_notify), checked = s.notifyIssues,
-                onCheckedChange = { v -> vm.updateSettings { setNotifyIssues(v) } },
+                onCheckedChange = { v ->
+                    vm.updateSettings { setNotifyIssues(v) }
+                    if (v && Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
                 subtitle = stringResource(R.string.cfg_settings_notify_sub), height = ROW,
             )
         }
 
+        Section(stringResource(R.string.cfg_settings_config))
+        GroupedList(Modifier.padding(top = 8.dp)) {
+            GroupedRow(
+                0, 2, stringResource(R.string.cfg_settings_export), height = ROW,
+                subtitle = stringResource(R.string.cfg_settings_export_sub),
+                leading = { GroupedRowIcon(Sym.Upload) },
+                trailing = { RowChevron() },
+                onClick = exportConfig,
+            )
+            GroupedRow(
+                1, 2, stringResource(R.string.cfg_settings_import), height = ROW,
+                subtitle = stringResource(R.string.cfg_settings_import_sub),
+                leading = { GroupedRowIcon(Sym.Download) },
+                trailing = { RowChevron() },
+                onClick = importConfig,
+            )
+        }
+
         Section(stringResource(R.string.cfg_settings_about))
+        val (updateText, updateAction) = updateRow(update)
         AboutCard(
+            status = updateText,
+            action = updateAction?.first,
             onOpen = { dialog = SettingsDialog.About },
-            onCheck = { toaster.show(checkSoon) },
+            onAction = {
+                val st = update
+                scope.launch {
+                    when (st) {
+                        is UpdateState.Available -> updater.download(st.info)
+                        is UpdateState.NeedsPermission -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()),
+                                )
+                            }
+                        }
+                        is UpdateState.Failed -> st.info?.let { updater.download(it) } ?: updater.check()
+                        else -> updater.check()
+                    }
+                }
+            },
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -194,7 +251,7 @@ private fun Section(title: String) = ConfigSectionTitle(title, cs.primary, top =
  * ouvre les mentions légales.
  */
 @Composable
-private fun AboutCard(onOpen: () -> Unit, onCheck: () -> Unit, modifier: Modifier) {
+private fun AboutCard(status: String, action: String?, onOpen: () -> Unit, onAction: () -> Unit, modifier: Modifier) {
     val haptics = AllSyncTheme.haptics
     Row(
         modifier
@@ -218,21 +275,42 @@ private fun AboutCard(onOpen: () -> Unit, onCheck: () -> Unit, modifier: Modifie
                 style = rf(14, 20, 600), color = cs.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
-                stringResource(R.string.cfg_settings_up_to_date),
+                status,
                 style = rf(12, 16), color = cs.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(
-            Modifier
-                .height(40.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(cs.surfaceContainerLowest)
-                .clickable(role = Role.Button) { haptics.tick(); onCheck() }
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(stringResource(R.string.cfg_settings_check), style = rf(13, 18, 600), color = cs.onPrimaryContainer)
+        if (action != null) {
+            Box(
+                Modifier
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cs.surfaceContainerLowest)
+                    .clickable(role = Role.Button) { haptics.tick(); onAction() }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action, style = rf(13, 18, 600), color = cs.onPrimaryContainer)
+            }
         }
+    }
+}
+
+/** Ce que dit la carte « À propos » de la mise à jour, et le libellé de son bouton (aucun pendant une étape en cours). */
+@Composable
+private fun updateRow(state: UpdateState): Pair<String, Pair<String, Unit>?> {
+    val check = stringResource(R.string.cfg_settings_check)
+    return when (state) {
+        UpdateState.Idle -> stringResource(R.string.cfg_settings_up_to_date) to (check to Unit)
+        UpdateState.Checking -> stringResource(R.string.cfg_update_checking) to null
+        is UpdateState.UpToDate -> stringResource(R.string.cfg_update_up_to_date) to (check to Unit)
+        is UpdateState.Available ->
+            stringResource(R.string.cfg_update_available, state.info.version) to (stringResource(R.string.cfg_update_download) to Unit)
+        is UpdateState.Downloading ->
+            stringResource(R.string.cfg_update_downloading, (state.progress * 100).toInt().coerceIn(0, 100)) to null
+        is UpdateState.NeedsPermission ->
+            stringResource(R.string.cfg_update_permission) to (stringResource(R.string.cfg_update_allow) to Unit)
+        is UpdateState.Installing -> stringResource(R.string.cfg_update_installing) to null
+        is UpdateState.Failed -> stringResource(R.string.cfg_update_failed) to (stringResource(R.string.dash_retry) to Unit)
     }
 }
 

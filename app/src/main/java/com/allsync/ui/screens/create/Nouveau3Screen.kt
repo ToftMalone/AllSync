@@ -1,5 +1,11 @@
 package com.allsync.ui.screens.create
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +95,14 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     val haptics = AllSyncTheme.haptics
     var sheet by rememberSaveable { mutableStateOf<OptionSheet?>(null) }
     val options = draft.options
+    val context = LocalContext.current
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Choisir d'être notifié demande l'autorisation des notifications (Android 13+) si elle manque.
+    fun askNotify(notify: NotifyWhen) {
+        if (notify != NotifyWhen.Never && Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     val source = storages.firstOrNull { it.id == draft.source?.storageId }
     val destination = storages.firstOrNull { it.id == draft.destination?.storageId }
 
@@ -164,6 +178,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                         haptics.segment()
                         val notify = if (on) NotifyWhen.OnError else NotifyWhen.Never
                         vm.updateDraft { it.copy(options = it.options.copy(notify = notify)) }
+                        askNotify(notify)
                     })
                 },
                 onClick = { sheet = OptionSheet.Notify },
@@ -227,6 +242,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                         selected = options.notify == notify,
                         onSelect = {
                             vm.updateDraft { it.copy(options = it.options.copy(notify = notify)) }
+                            askNotify(notify)
                             dismiss()
                         },
                     )

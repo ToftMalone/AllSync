@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.allsync.R
 import com.allsync.data.model.SyncRun
+import com.allsync.sync.SyncPhase
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.allsync.ui.theme.Motion
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
@@ -92,27 +95,47 @@ fun SyncProgressCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(20.dp),
     ) {
+        // Avant le plan (connexion, lecture des dossiers, comparaison), le nombre de fichiers n'est pas encore connu.
+        val planned = run.phase == SyncPhase.Transferring || run.phase == SyncPhase.Finalizing
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text(
-                stringResource(if (run.paused) R.string.contenu_progress_paused else R.string.contenu_progress_running),
+                when {
+                    run.paused -> stringResource(R.string.contenu_progress_paused)
+                    run.phase == SyncPhase.Connecting -> stringResource(R.string.contenu_phase_connecting)
+                    run.phase == SyncPhase.Scanning -> stringResource(R.string.contenu_phase_scanning)
+                    run.phase == SyncPhase.Comparing -> stringResource(R.string.contenu_phase_comparing)
+                    run.phase == SyncPhase.Finalizing -> stringResource(R.string.contenu_phase_finalizing)
+                    else -> stringResource(R.string.contenu_progress_running)
+                },
                 // Ramène la ligne de base du titre sur celle du pourcentage (44/48).
                 Modifier.weight(1f).padding(bottom = 4.dp),
                 style = rf(14, 20, 600), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             RollingText(
-                stringResource(R.string.contenu_percent, run.percent),
+                stringResource(R.string.contenu_percent, if (planned) run.percent else 0),
                 style = gs(44, 48, 500, tnum = true), color = cs.primary,
             )
         }
-        SyncProgress(run.fraction, Modifier.padding(top = 12.dp), SyncProgressVariant.Large)
-        Text(
-            detailLine(run, remaining), Modifier.padding(top = 10.dp),
-            style = rf(13, 18), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
-        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SyncProgress(if (planned) run.fraction else 0f, Modifier.padding(top = 12.dp), SyncProgressVariant.Large)
+        if (planned) {
+            Text(
+                detailLine(run, remaining), Modifier.padding(top = 10.dp),
+                style = rf(13, 18), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             CountChip(Sym.ArrowUpward, pluralStringResource(R.plurals.contenu_sent, run.sentFiles, formatCount(run.sentFiles)))
             CountChip(Sym.ArrowDownward, pluralStringResource(R.plurals.contenu_received, run.receivedFiles, formatCount(run.receivedFiles)))
             CountChip(null, pluralStringResource(R.plurals.contenu_conflicts, run.conflicts, run.conflicts))
+            if (run.deletedFiles > 0) {
+                CountChip(Sym.Delete, pluralStringResource(R.plurals.contenu_deleted, run.deletedFiles, formatCount(run.deletedFiles)))
+            }
+            if (run.errors > 0) {
+                CountChip(Sym.Warning, pluralStringResource(R.plurals.dash_not_copied_short, run.errors, run.errors))
+            }
         }
     }
 }

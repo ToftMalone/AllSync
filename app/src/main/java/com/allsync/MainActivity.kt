@@ -5,6 +5,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.SurfaceView
 import android.view.View
@@ -31,6 +32,35 @@ class MainActivity : ComponentActivity() {
         splashScreen.setOnExitAnimationListener { leaveSplashScreen(it, window.decorView) }
         enableEdgeToEdge()
         setContent { AllSyncApp(vm) }
+        if (savedInstanceState == null) openFrom(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    // Autorisations, batterie, Wi-Fi : relus à chaque retour dans l'app (l'utilisateur a pu les changer dans Réglages).
+    override fun onResume() {
+        super.onResume()
+        vm.container.systemStatus.refresh()
+    }
+
+    /** Toucher une notification de synchro : ouvre Synchro en cours ou le bilan de l'exécution (notify/SyncNotifications). */
+    private fun openFrom(intent: Intent?) {
+        val jobId = intent?.getLongExtra(EXTRA_JOB_ID, -1L)?.takeIf { it > 0 } ?: return
+        when (intent.action) {
+            ACTION_OPEN_RUN -> vm.openRun(jobId)
+            ACTION_OPEN_RESULT -> vm.openResult(jobId, intent.getLongExtra(EXTRA_RUN_ID, -1L))
+        }
+    }
+
+    private companion object {
+        // Mêmes valeurs que SyncNotifications (lot D).
+        const val ACTION_OPEN_RUN = "com.allsync.action.OPEN_RUN"
+        const val ACTION_OPEN_RESULT = "com.allsync.action.OPEN_RESULT"
+        const val EXTRA_JOB_ID = "com.allsync.extra.JOB_ID"
+        const val EXTRA_RUN_ID = "com.allsync.extra.RUN_ID"
     }
 }
 

@@ -41,7 +41,7 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
-import com.allsync.data.model.RunFailure
+import com.allsync.ui.screens.sync.failureText
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
@@ -119,27 +119,13 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
     val scope = rememberCoroutineScope()
     val exported = stringResource(R.string.cfg_history_exported)
     val exportFailed = stringResource(R.string.cfg_history_export_failed)
-    val csvHeader = stringResource(R.string.cfg_csv_header)
-    val outcomeLabels = mapOf(
-        RunOutcome.Success to stringResource(R.string.cfg_history_success),
-        RunOutcome.Conflicts to stringResource(R.string.cfg_history_filter_conflicts),
-        RunOutcome.Failed to stringResource(R.string.cfg_history_failed),
-    )
-    val yes = stringResource(R.string.cfg_csv_yes)
-    val no = stringResource(R.string.cfg_csv_no)
-    val deletedJob = stringResource(R.string.cfg_history_deleted_job)
-    // Export des lignes du filtre courant via « Enregistrer sous » du système (SPEC §10 Q37).
+    // Export des lignes du filtre courant via « Enregistrer sous » du système (SPEC §10 Q37), au format du dépôt
+    // (data/HistoryCsv.kt, BOM compris).
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val rows = visible.map { e ->
-            listOf(
-                e.at.toLocalDate().toString(), e.at.format(TimeFmt), jobsById[e.jobId]?.name ?: deletedJob,
-                outcomeLabels.getValue(e.outcome), e.sent, e.sentBytes, e.received, e.receivedBytes, e.conflicts,
-                e.errors, e.unchanged, e.duration.seconds, if (e.automatic) yes else no,
-            ).joinToString(";") { csvCell(it.toString()) }
-        }
+        val csv = vm.repository.historyCsv(visible)
         scope.launch {
-            val ok = writeCsv(context, uri, listOf(csvHeader) + rows)
+            val ok = writeCsv(context, uri, csv)
             toaster.show(if (ok) exported else exportFailed)
         }
     }
@@ -300,27 +286,12 @@ private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): St
             pluralStringResource(R.plurals.cfg_history_files, entry.files, formatCount(entry.files)),
             formatBytes(entry.bytes),
             if (entry.automatic) stringResource(R.string.cfg_history_automatic) else formatRunDuration(entry.duration),
-        ).joinToString(sep)
+        ).let { if (entry.errors > 0) it + pluralStringResource(R.plurals.dash_not_copied_short, entry.errors, entry.errors) else it }
+            .joinToString(sep)
         RunOutcome.Conflicts -> pluralStringResource(
             R.plurals.cfg_history_pending_conflicts, entry.conflicts, formatCount(entry.conflicts),
         )
-        RunOutcome.Failed -> {
-            val retry = entry.retryAt?.format(TimeFmt)
-            when (val f = entry.failure) {
-                is RunFailure.StorageUnreachable -> {
-                    val name = storages[f.storageId]?.name ?: stringResource(R.string.cfg_history_unknown_storage)
-                    if (retry != null) stringResource(R.string.cfg_history_unreachable_retry, name, retry)
-                    else stringResource(R.string.cfg_history_unreachable, name)
-                }
-                is RunFailure.AuthRejected -> {
-                    val name = storages[f.storageId]?.name ?: stringResource(R.string.cfg_history_unknown_storage)
-                    if (retry != null) stringResource(R.string.cfg_history_auth_retry, name, retry)
-                    else stringResource(R.string.cfg_history_auth, name)
-                }
-                // Les autres causes (étape 2) auront leur texte avec le tableau de bord.
-                else -> stringResource(R.string.cfg_history_failed)
-            }
-        }
+        RunOutcome.Failed -> failureText(entry.failure, storages, entry.retryAt)
     }
 }
 
@@ -345,16 +316,10 @@ private fun EmptyHistory(filtered: Boolean) {
     }
 }
 
-/** Une cellule CSV : entre guillemets si elle contient le séparateur, un guillemet ou un retour à la ligne. */
-private fun csvCell(v: String): String =
-    if (v.any { it == ';' || it == '"' || it == '\n' || it == '\r' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
-
-/** Écrit le CSV (UTF-8 avec BOM, pour que les tableurs lisent les accents) ; faux en cas d'échec. */
-private suspend fun writeCsv(context: Context, uri: Uri, lines: List<String>): Boolean = withContext(Dispatchers.IO) {
+/** Écrit le CSV tel quel en UTF-8 (il commence déjà par son BOM) ; faux en cas d'échec. */
+private suspend fun writeCsv(context: Context, uri: Uri, csv: String): Boolean = withContext(Dispatchers.IO) {
     runCatching {
-        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-            out.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
-            out.write(lines.joinToString("\r\n", postfix = "\r\n").toByteArray(Charsets.UTF_8))
-        } ?: error("flux indisponible")
+        context.contentResolver.openOutputStream(uri, "wt")?.use { out -> out.write(csv.toByteArray(Charsets.UTF_8)) }
+            ?: error("flux indisponible")
     }.isSuccess
 }

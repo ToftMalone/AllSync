@@ -1,5 +1,12 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.allsync.data.model.ConflictChoice
+import com.allsync.ui.components.TextPillButton
+import com.allsync.ui.screens.config.ChoiceDialog
+import com.allsync.util.NameForm
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +84,9 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val source = storageList.firstOrNull { it.id == job.source.storageId } ?: return
     val dest = storageList.firstOrNull { it.id == job.destination.storageId } ?: return
     val current = analyses[jobId]
+    val errors by repo.analysisErrors.collectAsStateWithLifecycle()
+    val failed = errors[jobId]
+    var ruleDialog by rememberSaveable { mutableStateOf(false) }
     val analysis = rememberLast(current)
     val haptics = AllSyncTheme.haptics
 
@@ -109,6 +119,26 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     )
                 } ?: stringResource(R.string.sync_analysis_loading),
             )
+
+            if (analysis == null && failed != null) {
+                // L'analyse a échoué (stockage injoignable, mot de passe refusé…) : la raison et « Réessayer ».
+                val blamed = if (source.isPhone || (!dest.isPhone && failed.error.connectionLevel)) dest else source
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        storageErrorText(failed.error, storageRef(blamed.name, NameForm.Capital)),
+                        style = rf(14, 20), color = cs.onErrorContainer,
+                    )
+                    TextPillButton(
+                        stringResource(R.string.dash_retry), onClick = { haptics.tick(); repo.analyze(jobId) },
+                        icon = Sym.Refresh, color = cs.onErrorContainer,
+                    )
+                }
+                return@PageColumn
+            }
 
             if (analysis == null) {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
@@ -166,8 +196,11 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         }
 
         FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
-            // Règle commune non définie (SPEC 10.B Q28) : bouton visible mais inactif.
-            IconActionButton(Sym.Tune, onClick = {}, enabled = false, label = stringResource(R.string.sync_rule_all_conflicts))
+            // Règle pour tous les conflits : une même version pour chacun (garder la source, la destination, ou les deux).
+            IconActionButton(
+                Sym.Tune, onClick = { haptics.tick(); ruleDialog = true },
+                enabled = (analysis?.conflicts?.size ?: 0) > 0, label = stringResource(R.string.sync_rule_all_conflicts),
+            )
             val count = analysis?.filesToSync ?: 0
             BarButton(
                 pluralStringResource(R.plurals.sync_sync_files, count, formatCount(count)),
@@ -181,6 +214,40 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             )
         }
     }
+
+    RuleDialogHost(
+        ruleDialog,
+        sourceName = storageRef(source.name, NameForm.De),
+        destName = storageRef(dest.name, NameForm.De),
+        onChoose = { choice ->
+            ruleDialog = false
+            haptics.confirm()
+            repo.resolveAllConflicts(jobId, choice)
+        },
+        onDismiss = { ruleDialog = false },
+    )
+}
+
+@Composable
+private fun RuleDialogHost(
+    show: Boolean,
+    sourceName: String,
+    destName: String,
+    onChoose: (ConflictChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!show) return
+    ChoiceDialog<ConflictChoice?>(
+        title = stringResource(R.string.sync_rule_all_conflicts),
+        options = listOf(
+            ConflictChoice.Source to stringResource(R.string.sync_rule_keep, sourceName),
+            ConflictChoice.Destination to stringResource(R.string.sync_rule_keep, destName),
+            ConflictChoice.Both to stringResource(R.string.sync_rule_both),
+        ),
+        selected = null,
+        onSelect = { it?.let(onChoose) },
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

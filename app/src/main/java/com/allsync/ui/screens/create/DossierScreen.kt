@@ -83,6 +83,17 @@ import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
+import com.allsync.ui.screens.sync.storageErrorText
 
 /** Place sous la liste : la barre flottante (64 dp), sa marge de 24 dp et 40 dp d'air. */
 private val DossierBottomSpace = 128.dp
@@ -91,7 +102,12 @@ private val DossierBottomSpace = 128.dp
 private const val SPINNER_DELAY_MS = 300L
 
 /** Contenu chargé d'un dossier, avec ce qu'il montre (stockage, chemin) pour ne pas confondre deux réponses. */
-private data class Listing(val storageId: Long, val path: String, val entries: List<FolderEntry>)
+private data class Listing(
+    val storageId: Long,
+    val path: String,
+    val entries: List<FolderEntry>,
+    val error: StorageError? = null,
+)
 
 /**
  * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`) : puces des stockages, fil
@@ -120,16 +136,23 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val storage = storages.firstOrNull { it.id == storageId }
     val segments = path.split('/').filter { it.isNotEmpty() }
 
-    // Dossiers créés ici (le dépôt ne sait pas encore en créer) : ajoutés à la liste du dossier parent.
-    val created = remember { mutableStateMapOf<Pair<Long, String>, List<String>>() }
     var listing by remember { mutableStateOf<Listing?>(null) }
     var slow by remember { mutableStateOf(false) }
-    LaunchedEffect(storageId, path) {
+    // « Réessayer » relance la lecture du même dossier.
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(storageId, path, attempt) {
         slow = false
-        val entries = vm.repository.listFolder(storageId, path)
-        listing = Listing(storageId, path, entries)
+        listing = try {
+            Listing(storageId, path, vm.repository.listFolder(storageId, path))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: StorageException) {
+            Listing(storageId, path, emptyList(), e.error)
+        } catch (e: Exception) {
+            Listing(storageId, path, emptyList(), StorageError.Io(e.message))
+        }
     }
-    LaunchedEffect(storageId, path) {
+    LaunchedEffect(storageId, path, attempt) {
         delay(SPINNER_DELAY_MS)
         slow = true
     }
@@ -138,7 +161,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val shown = listing
     val entries = shown?.let { l ->
         // Les fichiers cachés (`.nomedia`…) sont masqués, décision de Thomas (SPEC Q34).
-        (l.entries.filterNot { it.isHidden } + created[l.storageId to l.path].orEmpty().map { FolderEntry(it, isDirectory = true, itemCount = 0) })
+        l.entries.filterNot { it.isHidden }
             .sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }.orEmpty()
 
@@ -149,6 +172,10 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     ToolBack(enabled = path != "/") { path = parentOf(path) }
 
     var naming by rememberSaveable { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<StorageError?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val failed = ready?.error
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = DossierBottomSpace) {
@@ -190,6 +217,18 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             Box(Modifier.padding(top = 12.dp)) {
                 when {
                     ready == null && slow -> Loading()
+                    failed != null && storage != null -> FolderError(
+                        failed, storage,
+                        onRetry = { attempt++ },
+                        onSettings = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)),
+                                )
+                            }
+                            attempt++
+                        },
+                    )
                     ready != null && entries.isEmpty() -> Empty()
                     else -> key(listing?.storageId, listing?.path) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -211,7 +250,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
                 onClick = { naming = true },
                 modifier = Modifier.padding(top = 8.dp),
                 icon = Sym.CreateNewFolder,
-                enabled = storage != null,
+                enabled = storage != null && ready != null && failed == null,
             )
         }
 
@@ -227,7 +266,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
                     vm.updateDraft { it.withEndpoint(side, Endpoint(storageId, path)) }
                     nav.back()
                 },
-                enabled = storage != null,
+                enabled = storage != null && failed == null,
             )
         }
     }
@@ -238,11 +277,60 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             onDismiss = { naming = false },
             onCreate = { folder ->
                 naming = false
-                val k = storageId to path
-                created[k] = created[k].orEmpty() + folder
-                open(folder)
+                val id = storageId
+                val parent = path
+                scope.launch {
+                    try {
+                        val createdPath = vm.repository.createFolder(id, parent, folder)
+                        if (storageId == id && path == parent) path = createdPath
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: StorageException) {
+                        createError = e.error
+                    } catch (e: Exception) {
+                        createError = StorageError.Io(e.message)
+                    }
+                }
             },
         )
+    }
+
+    createError?.let { error ->
+        AlertDialog(
+            onDismissRequest = { createError = null },
+            title = { Text(stringResource(R.string.create_folder_new_failed)) },
+            text = {
+                Text(
+                    storageErrorText(error, storageRef(storage?.name.orEmpty(), NameForm.Capital)),
+                    style = rf(14, 20), color = cs.onSurfaceVariant,
+                )
+            },
+            confirmButton = { TextButton({ createError = null }) { Text(stringResource(R.string.action_ok)) } },
+        )
+    }
+}
+
+/**
+ * Le dossier n'a pas pu être lu : la raison (stockage injoignable, accès refusé…) dans la carte vide, et l'action qui
+ * peut la lever (« Réessayer », ou « Autoriser » pour l'accès à tous les fichiers).
+ */
+@Composable
+private fun FolderError(error: StorageError, storage: Storage, onRetry: () -> Unit, onSettings: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.errorContainer)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            storageErrorText(error, storageRef(storage.name, NameForm.Capital)),
+            style = rf(14, 20), color = cs.onErrorContainer, textAlign = TextAlign.Center,
+        )
+        if (error == StorageError.AllFilesAccessMissing) {
+            TextPillButton(stringResource(R.string.dash_allow), onClick = onSettings, icon = Sym.Folder)
+        } else {
+            TextPillButton(stringResource(R.string.dash_retry), onClick = onRetry, icon = Sym.Refresh)
+        }
     }
 }
 
@@ -279,7 +367,8 @@ private fun StorageChips(storages: List<Storage>, selectedId: Long, onSelect: (S
 private fun FolderRow(entry: FolderEntry, shape: androidx.compose.ui.graphics.Shape, onOpen: (() -> Unit)?, modifier: Modifier = Modifier) {
     val dir = entry.isDirectory
     val detail = if (dir) {
-        val items = pluralStringResource(R.plurals.create_folder_items, entry.itemCount ?: 0, formatCount(entry.itemCount ?: 0))
+        val items = entry.itemCount?.let { pluralStringResource(R.plurals.create_folder_items, it, formatCount(it)) }
+            ?: stringResource(R.string.create_folder_dir)
         if (entry.modifiedAt?.toLocalDate() == AppClock.now().toLocalDate()) stringResource(R.string.create_folder_modified_today, items) else items
     } else {
         stringResource(R.string.create_folder_file, formatBytes(entry.sizeBytes ?: 0))

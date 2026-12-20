@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.ui.components.rememberLocalNetworkReady
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.ui.components.GroupedRow
 import com.allsync.ui.components.RowChevron
@@ -52,7 +53,9 @@ internal fun NetworkSearchSheet(vm: MainViewModel, onPick: (DiscoveredDevice) ->
     var devices by remember { mutableStateOf(emptyList<DiscoveredDevice>()) }
     var running by remember { mutableStateOf(true) }
     val haptics = AllSyncTheme.haptics
-    LaunchedEffect(round) {
+    val networkReady = rememberLocalNetworkReady()
+    LaunchedEffect(round, networkReady) {
+        if (!networkReady) return@LaunchedEffect
         running = true
         devices = emptyList()
         vm.repository.discoverDevices().collect { devices = it }
@@ -79,7 +82,7 @@ internal fun NetworkSearchSheet(vm: MainViewModel, onPick: (DiscoveredDevice) ->
                                 index = i,
                                 count = devices.size,
                                 title = d.name,
-                                subtitle = stringResource(R.string.cfg_search_device_detail, protocolLabel(d.type, false), d.host),
+                                subtitle = stringResource(R.string.cfg_search_device_detail, protocolLabel(d.type, d.secure), d.host),
                                 modifier = Modifier.rise(i),
                                 bg = roles.container,
                                 contentColor = roles.onContainer,

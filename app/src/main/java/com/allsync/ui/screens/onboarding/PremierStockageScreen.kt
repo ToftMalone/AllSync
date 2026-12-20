@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.ui.components.rememberLocalNetworkReady
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.StorageType
 import com.allsync.ui.components.BottomActions
@@ -78,7 +79,9 @@ fun PremierStockageScreen(vm: MainViewModel, flow: OnboardingFlow) {
     val haptics = AllSyncTheme.haptics
     var devices by remember { mutableStateOf(emptyList<DiscoveredDevice>()) }
     var searching by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
+    val networkReady = rememberLocalNetworkReady()
+    LaunchedEffect(networkReady) {
+        if (!networkReady) return@LaunchedEffect
         vm.repository.discoverDevices().collect { devices = it }
         searching = false
     }
@@ -113,7 +116,7 @@ fun PremierStockageScreen(vm: MainViewModel, flow: OnboardingFlow) {
                             key(device.host) {
                                 DeviceRow(device, i, devices.size, Modifier.rise(0)) {
                                     haptics.confirm()
-                                    flow.addStorage(device.type, device.host)
+                                    flow.addStorage(device.type, device)
                                 }
                             }
                         }

@@ -53,9 +53,6 @@
     <string name="cfg_duration_min">%1$d\u00A0min</string>
     <string name="cfg_duration_h_min">%1$d\u00A0h %2$02d\u00A0min</string>
     <!-- En-tête du fichier CSV exporté (séparateur point-virgule, comme les tableurs français). -->
-    <string name="cfg_csv_header" translatable="false">Date;Heure;Job;Résultat;Fichiers envoyés;Octets envoyés;Fichiers reçus;Octets reçus;Conflits;Erreurs;Inchangés;Durée (s);Automatique</string>
-    <string name="cfg_csv_yes">oui</string>
-    <string name="cfg_csv_no">non</string>
 
     <!-- ==================== Stockages ==================== -->
     <plurals name="cfg_storages_count">
@@ -194,9 +191,57 @@
     <string name="cfg_settings_version">AllSync %1$s</string>
     <string name="cfg_settings_up_to_date">À jour · mises à jour via GitHub</string>
     <string name="cfg_settings_check">Vérifier</string>
-    <string name="cfg_settings_check_soon">La vérification des mises à jour arrive bientôt</string>
     <string name="cfg_settings_about_title">AllSync %1$s</string>
-    <string name="cfg_settings_about_text" tools:ignore="TypographyDashes">AllSync est un logiciel libre, publié sous la licence GNU GPL version 3 (GPL-3.0). Tu peux le redistribuer et le modifier selon ses termes\u202F; il est fourni sans aucune garantie.\n\nSon interface est adaptée de All Radio Tools (GPL-3.0).\n\nLicences des composants\u202F:\nRoboto Flex, Google Sans Flex · SIL Open Font License 1.1\nMaterial Symbols · Apache 2.0\nAndroidX, Jetpack Compose, Material 3 · Apache 2.0\nMaterial Components for Android · Apache 2.0\nKotlin, kotlinx.coroutines · Apache 2.0</string>
+    <string name="cfg_settings_about_text" tools:ignore="TypographyDashes">AllSync est un logiciel libre, publié sous la licence GNU GPL version 3 (GPL-3.0). Tu peux le redistribuer et le modifier selon ses termes\u202F; il est fourni sans aucune garantie.\n\nSon interface est adaptée de All Radio Tools (GPL-3.0).\n\nLicences des composants\u202F:\nRoboto Flex, Google Sans Flex · SIL Open Font License 1.1\nMaterial Symbols · Apache 2.0\nAndroidX, Jetpack Compose, Material 3 · Apache 2.0\nMaterial Components for Android · Apache 2.0\nKotlin, kotlinx.coroutines · Apache 2.0\nRoom, WorkManager, DataStore · Apache 2.0\nJSch (fork mwiede) · BSD 3-Clause\nSMBJ, ASN-One · Apache 2.0\nMBassador · MIT\nBouncy Castle · MIT (Bouncy Castle Licence)\nApache Commons Net · Apache 2.0\nOkHttp, Okio · Apache 2.0\nTink · Apache 2.0\nProtocol Buffers · BSD 3-Clause\nSLF4J · MIT</string>
     <string name="cfg_settings_source">Code source</string>
     <string name="cfg_settings_source_url" translatable="false">https://github.com/ToftMalone/AllSync</string>
+
+    <!-- Ajouter un stockage : champs propres à un type, empreinte du serveur -->
+    <string name="cfg_add_domain">Domaine (facultatif)</string>
+    <string name="cfg_add_ftp_mode">Mode de connexion</string>
+    <string name="cfg_add_ftp_passive">Passif</string>
+    <string name="cfg_add_ftp_active">Actif</string>
+    <string name="cfg_add_passphrase">Phrase secrète de la clé (facultatif)</string>
+    <string name="cfg_add_key_unreadable">Ce fichier n’a pas pu être lu comme une clé privée.</string>
+    <string name="cfg_fp_title">Reconnaître ce serveur\u202F?</string>
+    <string name="cfg_fp_text">%1$s se présente avec l’empreinte ci-dessous. Si c’est bien ton serveur, accepte-la\u202F: AllSync refusera ensuite toute autre identité.</string>
+    <string name="cfg_fp_changed_title">L’identité du serveur a changé</string>
+    <string name="cfg_fp_changed_text">%1$s ne présente plus l’empreinte acceptée. Le serveur a peut-être été réinstallé, mais quelqu’un peut aussi se faire passer pour lui. N’accepte que si tu en es sûr.</string>
+    <string name="cfg_fp_accept">Accepter</string>
+
+    <!-- Réglages : configuration et mises à jour -->
+    <string name="cfg_settings_config">Configuration</string>
+    <string name="cfg_settings_export">Exporter la configuration</string>
+    <string name="cfg_settings_export_sub">Stockages, jobs et réglages, sans mot de passe</string>
+    <string name="cfg_settings_import">Importer une configuration</string>
+    <string name="cfg_settings_import_sub">Ajoute les stockages et jobs d’un export</string>
+    <string name="cfg_export_file_name" translatable="false">allsync-config-%1$s.json</string>
+    <string name="cfg_export_done">Configuration exportée</string>
+    <string name="cfg_export_failed">L’export n’a pas pu être enregistré</string>
+    <string name="cfg_import_failed">Ce fichier n’est pas une configuration AllSync</string>
+    <string name="cfg_import_done">%1$s et %2$s ajoutés</string>
+    <plurals name="cfg_import_storages">
+        <item quantity="one">%1$d stockage</item>
+        <item quantity="many">%1$d stockages</item>
+        <item quantity="other">%1$d stockages</item>
+    </plurals>
+    <plurals name="cfg_import_jobs">
+        <item quantity="one">%1$d job</item>
+        <item quantity="many">%1$d jobs</item>
+        <item quantity="other">%1$d jobs</item>
+    </plurals>
+    <plurals name="cfg_import_needs_secret">
+        <item quantity="one">%1$d stockage demande son mot de passe</item>
+        <item quantity="many">%1$d stockages demandent leur mot de passe</item>
+        <item quantity="other">%1$d stockages demandent leur mot de passe</item>
+    </plurals>
+    <string name="cfg_update_checking">Recherche d’une mise à jour…</string>
+    <string name="cfg_update_up_to_date">À jour</string>
+    <string name="cfg_update_available">Version %1$s disponible</string>
+    <string name="cfg_update_download">Télécharger</string>
+    <string name="cfg_update_downloading">Téléchargement… %1$d\u00A0%%</string>
+    <string name="cfg_update_permission">Autorise AllSync à installer des applications</string>
+    <string name="cfg_update_allow">Autoriser</string>
+    <string name="cfg_update_installing">Installation…</string>
+    <string name="cfg_update_failed">La mise à jour a échoué</string>
 </resources>

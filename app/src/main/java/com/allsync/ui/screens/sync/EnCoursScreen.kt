@@ -1,5 +1,9 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import com.allsync.sync.SyncPhase
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,10 +98,15 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             )
 
             if (run == null) {
-                Text(
-                    stringResource(R.string.sync_no_run), Modifier.padding(top = 20.dp),
-                    style = rf(14, 20), color = cs.onSurfaceVariant,
-                )
+                // La synchro vient d'être demandée : elle attend son exécutant (ou la fin d'une autre synchro).
+                Row(
+                    Modifier.padding(top = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = cs.primary, strokeWidth = 2.dp)
+                    Text(stringResource(R.string.sync_starting), style = rf(14, 20), color = cs.onSurfaceVariant)
+                }
             } else {
                 SyncProgressCard(run, Modifier.padding(top = 12.dp), remaining = remember(run) { estimateRemaining(run) })
                 if (run.activity.isNotEmpty()) {
@@ -159,9 +168,16 @@ private fun destDetail(dest: Storage, run: SyncRun): String {
     return protocolName(dest)?.let { stringResource(R.string.sync_two_parts, it, size) } ?: size
 }
 
-/** Temps restant au rythme moyen depuis le début (inconnu avant le premier fichier). */
+/**
+ * Temps restant : au débit actuel quand il est connu (volume restant), sinon au rythme moyen des fichiers depuis le
+ * début ; inconnu avant le premier fichier.
+ */
 private fun estimateRemaining(run: SyncRun): Duration? {
-    if (run.doneFiles <= 0 || run.paused) return null
+    if (run.paused || run.phase != SyncPhase.Transferring) return null
+    if (run.totalBytes > 0 && run.bytesPerSecond > 0) {
+        return Duration.ofSeconds(((run.totalBytes - run.doneBytes).coerceAtLeast(0)) / run.bytesPerSecond)
+    }
+    if (run.doneFiles <= 0) return null
     val elapsed = Duration.between(run.startedAt, AppClock.now()).seconds.coerceAtLeast(1)
     return Duration.ofSeconds(elapsed * (run.totalFiles - run.doneFiles) / run.doneFiles)
 }

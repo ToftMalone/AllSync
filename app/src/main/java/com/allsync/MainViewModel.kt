@@ -6,11 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
 import com.allsync.data.SettingsRepository
+import com.allsync.data.config.ImportResult
+import com.allsync.di.AppContainer
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
 import com.allsync.nav.NavState
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
+import com.allsync.nav.Tab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +21,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.net.Uri
+
+/** Un export de configuration dépasse rarement quelques dizaines de Kio : au-delà de 4 Mio, ce n'en est pas un. */
+private const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
+
+private fun java.io.InputStream.readBytes(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        if (out.size() > limit) error("Fichier trop gros")
+    }
+    return out.toByteArray()
+}
 
 /** État de l'app partagé par tous les écrans : réglages, données, navigation et brouillon du job en préparation. */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -30,6 +52,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val repository: AllSyncRepository = g.repository
 
     val nav = Navigator()
+
+    /** Les objets partagés (mises à jour, état du système, planification, import / export). */
+    val container: AppContainer get() = g.container
+
+    private var lastStorageRefresh = 0L
+
+    /**
+     * Revérifie la joignabilité des stockages réseau et l'espace libre du téléphone (Tableau de bord, Stockages).
+     * Au plus une fois par minute, sauf [force] (« Réessayer »).
+     */
+    fun refreshStorages(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastStorageRefresh < 60_000) return
+        lastStorageRefresh = now
+        repository.refreshStorages()
+        val phone = repository.storages.value.firstOrNull { it.isPhone } ?: return
+        viewModelScope.launch { runCatching { repository.testStorage(phone) } }
+    }
+
+    /** Écrit l'export de la configuration (JSON, sans secret) dans [uri] choisi par « Enregistrer sous ». */
+    fun exportConfigTo(uri: Uri, onDone: (ok: Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                val json = repository.exportConfig()
+                withContext(Dispatchers.IO) {
+                    g.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        ?: error("Fichier inaccessible")
+                }
+            }.isSuccess
+            onDone(ok)
+        }
+    }
+
+    /**
+     * Ajoute la configuration lue dans [uri] (Réglages, Bienvenue) puis replanifie les jobs. [onDone] reçoit le bilan,
+     * ou null si le fichier n'est pas un export AllSync lisible.
+     */
+    fun importConfigFrom(uri: Uri, onDone: (ImportResult?) -> Unit) {
+        viewModelScope.launch {
+            val result = try {
+                val json = withContext(Dispatchers.IO) {
+                    g.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readBytes(MAX_CONFIG_BYTES)
+                        String(bytes, Charsets.UTF_8)
+                    } ?: error("Fichier inaccessible")
+                }
+                repository.importConfig(json)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (result != null) runCatching { container.scheduler.rescheduleAll() }
+            onDone(result)
+        }
+    }
+
+    /** Synchro en arrière-plan allumée ou coupée : enregistrée, puis les planifications suivent. */
+    fun setBackgroundSync(enabled: Boolean) {
+        viewModelScope.launch {
+            g.settings.setBackgroundSync(enabled)
+            runCatching { container.scheduler.rescheduleAll() }
+        }
+    }
 
     private val _draft = MutableStateFlow(JobDraft())
 
@@ -63,6 +149,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         nav.reset(NavState())
         if (then != null) nav.open(then)
         updateSettings { setOnboardingDone() }
+    }
+
+    // ---- Notifications ------------------------------------------------------------------------------------------
+
+    /** Notification « synchro en cours » : Détail du job, puis Synchro en cours (ou le Détail seul si elle est finie). */
+    fun openRun(jobId: Long) {
+        if (repository.job(jobId) == null) return
+        nav.reset(NavState(tab = Tab.Jobs))
+        nav.open(Screen.Job(jobId))
+        if (repository.runs.value.containsKey(jobId)) nav.open(Screen.EnCours(jobId))
+    }
+
+    /** Notification de fin : Détail du job, puis Synchro terminée de l'exécution [runId]. */
+    fun openResult(jobId: Long, runId: Long) {
+        if (repository.job(jobId) == null) return
+        nav.reset(NavState(tab = Tab.Jobs))
+        nav.open(Screen.Job(jobId))
+        if (runId > 0) nav.open(Screen.Termine(runId))
     }
 
     // ---- Brouillon de job ----------------------------------------------------------------------------------------
@@ -108,7 +212,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val existing = d.editJobId?.let(repository::job)
         val job = (existing ?: Job(id = 0, name = d.name, source = source, destination = destination, mode = d.mode)).copy(
             name = d.name.trim(), source = source, destination = destination, mode = d.mode,
-            triggers = d.triggers, filters = d.filters, options = d.options,
+            // Le déclencheur « nouveau fichier » n'observe que le téléphone.
+            triggers = if (repository.storage(source.storageId)?.isPhone == true) d.triggers else d.triggers.copy(onNewFile = false),
+            filters = d.filters, options = d.options,
         )
         viewModelScope.launch {
             val id = repository.saveJob(job)

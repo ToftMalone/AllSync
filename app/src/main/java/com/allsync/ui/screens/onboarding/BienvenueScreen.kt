@@ -5,6 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import com.allsync.ui.components.TextPillButton
+import com.allsync.ui.screens.config.rememberConfigImport
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -49,13 +53,14 @@ import com.allsync.ui.theme.rf
  * Bienvenue (maquette `Bienvenue.dc.html`) : l'illustration en formes expressives, le nom et la promesse d'AllSync, le
  * premier des trois points d'étape, et « Commencer » → Autorisations.
  *
- * « Importer une configuration » est masqué à l'étape 1 (SPEC 10.A, Q11). Texte : la clé USB laisse place au serveur
- * FTP (Q2).
+ * « Importer une configuration », sous « Commencer », ajoute les stockages et jobs d'un export (étape 2, §10.2) ; le
+ * parcours continue ensuite normalement. Texte : la clé USB laisse place au serveur FTP (Q2).
  */
 @Composable
 fun BienvenueScreen(vm: MainViewModel, flow: OnboardingFlow) {
+    val importConfig = rememberConfigImport(vm)
     Box(Modifier.fillMaxSize()) {
-        OnboardingColumn(horizontal = 24.dp) {
+        OnboardingColumn(horizontal = 24.dp, bottomSpace = OneButtonSpace + ImportButtonSpace) {
             WelcomeIllustration(Modifier.padding(top = 24.dp))
             Text(
                 stringResource(R.string.onb_welcome_title),
@@ -78,10 +83,17 @@ fun BienvenueScreen(vm: MainViewModel, flow: OnboardingFlow) {
             StepDots(0, Modifier.padding(top = 20.dp).align(Alignment.CenterHorizontally))
         }
         BottomActions(Modifier.align(Alignment.BottomCenter)) {
-            PillButton(
-                stringResource(R.string.onb_start), onClick = flow::next, modifier = Modifier.weight(1f),
-                icon = Sym.ArrowForward, iconAfter = true, cta = true,
-            )
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PillButton(
+                    stringResource(R.string.onb_start), onClick = flow::next, modifier = Modifier.fillMaxWidth(),
+                    icon = Sym.ArrowForward, iconAfter = true, cta = true,
+                )
+                TextPillButton(stringResource(R.string.cfg_settings_import), onClick = importConfig, icon = Sym.Download)
+            }
         }
     }
 }
@@ -118,6 +130,9 @@ private fun WelcomeIllustration(modifier: Modifier = Modifier) {
         WelcomeLogo(Modifier.align(Alignment.Center).pop(360))
     }
 }
+
+/** Hauteur ajoutée sous « Commencer » par « Importer une configuration » (écart 4 + bouton texte 48). */
+private val ImportButtonSpace = 52.dp
 
 private fun spinOf(i: Int) = 24_000 + i * 6_000
 

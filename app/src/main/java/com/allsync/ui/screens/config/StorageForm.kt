@@ -12,6 +12,8 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageSecret
 
 /** Chiffrement d'un serveur FTP : aucun (port 21), FTPS explicite (21), FTPS implicite (990). */
 internal enum class FtpSecurity { None, Explicit, Implicit }
@@ -20,10 +22,11 @@ internal enum class FtpSecurity { None, Explicit, Implicit }
 internal sealed interface TestState {
     data object Idle : TestState
     data object Testing : TestState
-    data object Ok : TestState
+    /** Réponse sans erreur ; [freeBytes] si le serveur donne son espace libre. */
+    data class Ok(val freeBytes: Long? = null) : TestState
 
-    /** [incomplete] : il manque l'adresse ; sinon le stockage n'a pas répondu. */
-    data class Failed(val incomplete: Boolean) : TestState
+    /** [incomplete] : il manque l'adresse ; sinon [error] dit pourquoi le stockage n'a pas répondu. */
+    data class Failed(val incomplete: Boolean, val error: StorageError? = null) : TestState
 }
 
 /** Les types proposés dans le formulaire (le téléphone n'en est pas un). */
@@ -32,8 +35,8 @@ internal val FormTypes = listOf(StorageType.SMB, StorageType.SFTP, StorageType.W
 /**
  * Le formulaire d'Ajouter un stockage, survivant à une rotation. Le nom suit le type tant qu'on ne l'a pas touché
  * (« NAS », « Serveur »…) ; le port suit le type et le chiffrement FTP tant qu'il vaut le port par défaut précédent.
- * Toute modification efface le résultat du dernier test. Le mot de passe et la clé ne vont pas dans [Storage] (ils
- * iront dans le Keystore) : ils ne servent ici qu'au test.
+ * Toute modification efface le résultat du dernier test. Le mot de passe et la clé ne vont pas dans [Storage] : ils
+ * passent par [secret] jusqu'au coffre chiffré, et ne survivent pas à une rotation (ni au Saver).
  */
 internal class StorageForm(
     type: StorageType,
@@ -46,6 +49,9 @@ internal class StorageForm(
     user: String,
     auth: StorageAuth,
     ftp: FtpSecurity,
+    domain: String = "",
+    passive: Boolean = true,
+    pinnedFingerprint: String? = null,
 ) {
     var type by mutableStateOf(type); private set
     var name by mutableStateOf(name); private set
@@ -59,6 +65,15 @@ internal class StorageForm(
     var auth by mutableStateOf(auth); private set
     var keyName by mutableStateOf<String?>(null); private set
     var ftp by mutableStateOf(ftp); private set
+    var domain by mutableStateOf(domain); private set
+    var passive by mutableStateOf(passive); private set
+
+    /** Contenu du fichier de clé choisi (jamais sauvegardé hors de la mémoire). */
+    var keyBytes: ByteArray? = null; private set
+    var passphrase by mutableStateOf(""); private set
+
+    /** Empreinte acceptée (SSH ou TLS) ; effacée si l'adresse change. */
+    var pinnedFingerprint by mutableStateOf(pinnedFingerprint)
     var test by mutableStateOf<TestState>(TestState.Idle)
 
     private fun edited() {
@@ -69,20 +84,24 @@ internal class StorageForm(
         if (t == type) return
         val oldDefault = defaultPort(type, ftp)
         type = t
+        pinnedFingerprint = null
         if (!nameTouched) name = defaultName(t)
         if (port.isBlank() || port == oldDefault.toString()) port = defaultPort(t, ftp).toString()
         edited()
     }
 
     fun updateName(v: String) { name = v; nameTouched = true; edited() }
-    fun updateHost(v: String) { host = v.trim(); edited() }
+    fun updateHost(v: String) { if (v.trim() != host) pinnedFingerprint = null; host = v.trim(); edited() }
     fun updatePort(v: String) { port = v.filter(Char::isDigit).take(5); edited() }
     fun updateShare(v: String) { share = v; edited() }
-    fun updateUrl(v: String) { url = v.trim(); edited() }
+    fun updateUrl(v: String) { if (v.trim() != url) pinnedFingerprint = null; url = v.trim(); edited() }
+    fun updateDomain(v: String) { domain = v.trim(); edited() }
+    fun updatePassive(v: Boolean) { passive = v; edited() }
+    fun updatePassphrase(v: String) { passphrase = v; edited() }
     fun updateUser(v: String) { user = v; edited() }
     fun updatePassword(v: String) { password = v; edited() }
     fun updateAuth(v: StorageAuth) { auth = v; edited() }
-    fun updateKey(v: String?) { keyName = v; edited() }
+    fun updateKey(name: String?, bytes: ByteArray?) { keyName = name; keyBytes = bytes; edited() }
 
     fun updateFtp(v: FtpSecurity) {
         if (v == ftp) return
@@ -92,12 +111,30 @@ internal class StorageForm(
         edited()
     }
 
-    /** Appareil trouvé sur le réseau : type, adresse, port par défaut, et son nom si on n'en a pas tapé. */
+    /** Appareil trouvé sur le réseau : type, adresse, port annoncé, chemin WebDAV, et son nom si on n'en a pas tapé. */
     fun applyDevice(d: DiscoveredDevice, defaultName: (StorageType) -> String) {
         selectType(d.type, defaultName)
         if (!nameTouched) name = d.name
-        if (d.type == StorageType.WEBDAV) url = "https://${d.host}" else host = d.host
+        pinnedFingerprint = null
+        if (d.type == StorageType.WEBDAV) {
+            url = webDavUrl(d.host, d.port, d.path, d.secure || d.port == null)
+        } else {
+            if (d.type == StorageType.FTP && d.secure) ftp = if (d.port == 990) FtpSecurity.Implicit else FtpSecurity.Explicit
+            host = d.host
+            port = (d.port ?: defaultPort(d.type, ftp)).toString()
+        }
         edited()
+    }
+
+    /**
+     * Le secret à enregistrer ou à tester : la clé choisie (SFTP), sinon le mot de passe tapé. Null si rien n'a été
+     * saisi : en modification, le secret déjà enregistré reste celui du coffre.
+     */
+    fun secret(): StorageSecret? = when {
+        type == StorageType.SFTP && auth == StorageAuth.SshKey ->
+            keyBytes?.let { StorageSecret.SshKey(it.copyOf(), passphrase.takeIf(String::isNotEmpty)?.toCharArray()) }
+        password.isNotEmpty() -> StorageSecret.Password(password.toCharArray())
+        else -> null
     }
 
     val portNumber: Int? get() = port.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -141,7 +178,18 @@ internal class StorageForm(
                 StorageType.FTP -> ftp != FtpSecurity.None
                 else -> false
             },
-            auth = if (type == StorageType.SFTP) auth else StorageAuth.Password,
+            // Sans utilisateur, connexion anonyme (FTP, SMB invité, WebDAV public) ; SFTP demande toujours un compte.
+            auth = when {
+                type == StorageType.SFTP -> auth
+                user.isBlank() -> StorageAuth.None
+                else -> StorageAuth.Password
+            },
+            domain = domain.takeIf { type == StorageType.SMB && it.isNotBlank() },
+            implicitTls = type == StorageType.FTP && ftp == FtpSecurity.Implicit,
+            passiveMode = passive,
+            pinnedFingerprint = pinnedFingerprint,
+            offlineSince = existing?.offlineSince?.takeIf { sameTarget },
+            alertIgnoredAt = existing?.alertIgnoredAt?.takeIf { sameTarget },
             freeBytes = existing?.freeBytes?.takeIf { sameTarget },
             totalBytes = existing?.totalBytes?.takeIf { sameTarget },
             status = if (sameTarget) existing.status else StorageStatus.Unknown,
@@ -169,23 +217,27 @@ internal class StorageForm(
         fun from(s: Storage): StorageForm {
             val ftp = when {
                 s.type != StorageType.FTP || !s.secure -> FtpSecurity.None
-                // Le modèle ne garde pas le mode FTPS : le port 990 est celui du mode implicite.
-                s.port == 990 -> FtpSecurity.Implicit
+                s.implicitTls -> FtpSecurity.Implicit
                 else -> FtpSecurity.Explicit
             }
-            val url = if (s.type == StorageType.WEBDAV && s.host != null) {
-                val scheme = if (s.secure) "https" else "http"
-                val defaultPort = if (s.secure) 443 else 80
-                val port = s.port?.takeIf { it != defaultPort }?.let { ":$it" }.orEmpty()
-                "$scheme://${s.host}$port${s.share.orEmpty()}"
-            } else ""
+            val url = if (s.type == StorageType.WEBDAV && s.host != null) webDavUrl(s.host, s.port, s.share, s.secure) else ""
             return StorageForm(
                 type = s.type, name = s.name, nameEdited = true,
                 host = if (s.type == StorageType.WEBDAV) "" else s.host.orEmpty(),
                 port = (s.port ?: defaultPort(s.type, ftp)).toString(),
                 share = s.share.orEmpty(), url = url, user = s.username.orEmpty(),
                 auth = s.auth.takeIf { it != StorageAuth.None } ?: StorageAuth.Password, ftp = ftp,
+                domain = s.domain.orEmpty(), passive = s.passiveMode, pinnedFingerprint = s.pinnedFingerprint,
             )
+        }
+
+        /** « https://hôte[:port]/chemin », le port omis s'il vaut celui du schéma. */
+        fun webDavUrl(host: String, port: Int?, path: String?, secure: Boolean): String {
+            val scheme = if (secure) "https" else "http"
+            val defaultPort = if (secure) 443 else 80
+            val p = port?.takeIf { it != defaultPort }?.let { ":$it" }.orEmpty()
+            val tail = path?.takeIf { it.isNotBlank() }?.let { if (it.startsWith("/")) it else "/$it" }.orEmpty()
+            return "$scheme://$host$p$tail"
         }
 
         /** Sauvegarde pour rememberSaveable (sans le mot de passe, qui ne quitte pas la mémoire). */
@@ -193,7 +245,7 @@ internal class StorageForm(
             save = {
                 listOf(
                     it.type.name, it.name, it.nameTouched, it.host, it.port, it.share, it.url, it.user,
-                    it.auth.name, it.ftp.name, it.keyName,
+                    it.auth.name, it.ftp.name, null, it.domain, it.passive, it.pinnedFingerprint,
                 )
             },
             restore = {
@@ -201,8 +253,9 @@ internal class StorageForm(
                     type = StorageType.valueOf(it[0] as String), name = it[1] as String, nameEdited = it[2] as Boolean,
                     host = it[3] as String, port = it[4] as String, share = it[5] as String, url = it[6] as String,
                     user = it[7] as String, auth = StorageAuth.valueOf(it[8] as String),
-                    ftp = FtpSecurity.valueOf(it[9] as String),
-                ).apply { keyName = it[10] as String? }
+                    ftp = FtpSecurity.valueOf(it[9] as String), domain = it[11] as String, passive = it[12] as Boolean,
+                    pinnedFingerprint = it[13] as String?,
+                ) // La clé (nom et contenu) n'est pas gardée : il faut la rechoisir.
             },
         )
     }

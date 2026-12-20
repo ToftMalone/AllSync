@@ -8,6 +8,7 @@ import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Endpoint
+import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.FileVersion
 import com.allsync.data.model.Filters
 import com.allsync.data.model.FolderEntry
@@ -254,6 +255,72 @@ internal object FakeData {
         "Rapport_trimestre.pdf", "IMG_20261219_2104.jpg", "Courses.md", "Budget_2026.ods", "VID_20261219_1830.mp4",
         "Contrat_location.pdf", "Recette_crepes.md", "Capture_2026-12-19.png", "Playlist_hiver.mp3", "Devis_cuisine.pdf",
     )
+}
+
+/**
+ * Les situations des maquettes :
+ * - [Step1] : les 17 écrans de la Direction A (étape 1) ;
+ * - [Attention] : `docs/design/A2/TableauDeBord-attention` et `Jobs` (3 choses à vérifier : 2 conflits de
+ *   Sauvegardes, le serveur FTP injoignable depuis 3 jours, 12 photos non copiées) ;
+ * - [AllGood] : `docs/design/A2/TableauDeBord-ok` (tout est à jour, aucune synchro en cours).
+ */
+enum class FakeScenario { Step1, Attention, AllGood }
+
+/** Les données de [scenario] à partir de celles de l'étape 1. */
+internal fun FakeData.forScenario(
+    scenario: FakeScenario,
+    now: LocalDateTime,
+    storages: List<Storage>,
+    jobs: List<Job>,
+    history: List<HistoryEntry>,
+): Triple<List<Storage>, List<Job>, List<HistoryEntry>> {
+    if (scenario == FakeScenario.Step1) return Triple(storages, jobs, history)
+    val today = now.toLocalDate()
+    val go = 1_000_000_000L
+    // Espace connu de tous les stockages (bande « Stockages » du tableau de bord).
+    val withSpace = storages.map { s ->
+        when (s.id) {
+            FakeIds.SERVEUR -> s.copy(freeBytes = 312 * go, totalBytes = 495 * go)
+            FakeIds.NEXTCLOUD -> s.copy(freeBytes = 18 * go, totalBytes = 64 * go)
+            FakeIds.FTP -> if (scenario == FakeScenario.AllGood) {
+                s.copy(status = StorageStatus.Online, lastSeenAt = now, freeBytes = 96 * go, totalBytes = 175 * go)
+            } else {
+                s.copy(offlineSince = now.minusDays(3))
+            }
+            else -> s
+        }
+    }
+    // « Prochaine synchro : Photos à 22:12 » (une heure après sa dernière synchro).
+    val photosNext = today.atTime(22, 12)
+    return when (scenario) {
+        FakeScenario.Attention -> Triple(
+            withSpace,
+            jobs.map { if (it.id == FakeIds.JOB_PHOTOS) it.copy(nextRunAt = photosNext) else it },
+            // Documents se synchronise : sa ligne de 21:24 n'existe pas encore ; Photos a laissé 12 fichiers.
+            history.filterNot { it.runId == FakeIds.RUN_DOCUMENTS }.map {
+                if (it.runId == FakeIds.RUN_PHOTOS) it.copy(errors = 12, mainErrorKind = FileErrorKind.AccessDenied) else it
+            },
+        )
+        else -> Triple(
+            withSpace,
+            jobs.map {
+                when (it.id) {
+                    FakeIds.JOB_PHOTOS -> it.copy(nextRunAt = photosNext)
+                    FakeIds.JOB_DOCUMENTS -> it.copy(status = JobStatus.Ok)
+                    FakeIds.JOB_SAUVEGARDES -> it.copy(status = JobStatus.Ok, pendingConflicts = 0, lastRunAt = today.atTime(3, 0))
+                    else -> it
+                }
+            },
+            history.map {
+                if (it.runId == FakeIds.RUN_SAUVEGARDES) {
+                    it.copy(
+                        at = today.atTime(3, 0), outcome = RunOutcome.Success, conflicts = 0, sent = 1_204,
+                        sentBytes = 2_300_000_000L, duration = Duration.ofSeconds(312),
+                    )
+                } else it
+            }.sortedByDescending { it.at },
+        )
+    }
 }
 
 /**
