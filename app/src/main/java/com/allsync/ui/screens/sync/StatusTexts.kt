@@ -5,6 +5,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.allsync.R
 import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.Storage
 import com.allsync.storage.StorageError
@@ -13,6 +14,22 @@ import java.time.LocalDateTime
 
 // Textes des erreurs, communs au tableau de bord, au Détail du job, à l'Historique, à Synchro terminée, à l'Analyse,
 // à Choisir un dossier et à Ajouter un stockage. Les données ne portent que des causes ; le texte vient d'ici.
+
+/**
+ * Ce qu'une synchro a transféré, dans son sens : « 38 fichiers envoyés », « 12 fichiers reçus », « 152 envoyés,
+ * 144 reçus » (à double sens), « 0 fichier » s'il n'y avait rien à faire.
+ */
+@Composable
+internal fun transferredText(e: HistoryEntry): String = when {
+    e.sent > 0 && e.received > 0 -> stringResource(
+        R.string.cfg_history_sent_received,
+        pluralStringResource(R.plurals.contenu_sent, e.sent, formatCount(e.sent)),
+        pluralStringResource(R.plurals.contenu_received, e.received, formatCount(e.received)),
+    )
+    e.received > 0 -> pluralStringResource(R.plurals.cfg_history_files_received, e.received, formatCount(e.received))
+    e.sent > 0 -> pluralStringResource(R.plurals.cfg_history_files_sent, e.sent, formatCount(e.sent))
+    else -> pluralStringResource(R.plurals.cfg_history_files, 0, formatCount(0))
+}
 
 /**
  * Pourquoi une synchro a échoué : « NAS injoignable, nouvel essai à 09:12 », « Le dossier /photos est introuvable sur
@@ -37,8 +54,11 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
         RunFailure.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
         RunFailure.Interrupted -> stringResource(R.string.dash_failure_interrupted)
         is RunFailure.Unexpected ->
-            if (failure.message == RunFailure.TLS_SESSION_REUSE) stringResource(R.string.dash_failure_tls_reuse)
-            else stringResource(R.string.dash_failure_unexpected)
+            when (failure.message) {
+                RunFailure.TLS_SESSION_REUSE -> stringResource(R.string.dash_failure_tls_reuse)
+                RunFailure.JOB_INVALID -> stringResource(R.string.dash_failure_job_invalid)
+                else -> stringResource(R.string.dash_failure_unexpected)
+            }
         null -> stringResource(R.string.cfg_history_failed)
     }
 }

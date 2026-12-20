@@ -14,13 +14,16 @@
     <string name="sync_method_group_send">Envoi</string>
     <string name="sync_method_group_receive">Réception</string>
     <string name="sync_method_two_way_detail">Les changements vont dans les deux sens</string>
-    <string name="sync_method_send_only_detail">Copie du téléphone vers le distant, rien n’est supprimé</string>
-    <string name="sync_method_send_then_delete_detail">Copie vers le distant, puis suppression sur le téléphone</string>
-    <string name="sync_method_send_mirror_detail">Le distant devient une copie exacte du téléphone</string>
-    <string name="sync_method_receive_only_detail">Copie du distant vers le téléphone, rien n’est supprimé</string>
-    <string name="sync_method_receive_then_delete_detail">Copie vers le téléphone, puis suppression sur le distant</string>
-    <string name="sync_method_receive_mirror_detail">Le téléphone devient une copie exacte du distant</string>
-    <string name="sync_job_invalid">Ce job ne peut plus fonctionner : ses deux dossiers sont du même côté. Recréez-le avec un dossier distant et un dossier local.</string>
+    <string name="sync_method_send_only_detail">Copie vers le distant, rien n’est supprimé</string>
+    <string name="sync_method_send_then_delete_detail">Déplace les fichiers vers le distant</string>
+    <string name="sync_method_send_mirror_detail">Le distant devient une copie exacte</string>
+    <string name="sync_method_receive_only_detail">Copie vers le téléphone, rien n’est supprimé</string>
+    <string name="sync_method_receive_then_delete_detail">Déplace les fichiers vers le téléphone</string>
+    <string name="sync_method_receive_mirror_detail">Le téléphone devient une copie exacte</string>
+    <string name="sync_job_invalid_phone">Ce job vient d’une version précédente d’AllSync, et ses deux dossiers sont sur le téléphone. Un job relie maintenant un dossier distant et un dossier local\u202F: recrée-le pour qu’il reprenne.</string>
+    <string name="sync_job_invalid_remote">Ce job vient d’une version précédente d’AllSync, et ses deux dossiers sont sur des stockages réseau. Un job relie maintenant un dossier distant et un dossier local\u202F: recrée-le pour qu’il reprenne.</string>
+    <string name="sync_job_invalid_title">Job à recréer</string>
+    <string name="sync_job_recreate">Recréer</string>
     <string name="sync_proto_smb">SMB</string>
     <string name="sync_proto_sftp">SFTP</string>
     <string name="sync_proto_webdav">WebDAV</string>
@@ -111,7 +114,10 @@
         <item quantity="other">%1$s fichiers comparés en %2$s</item>
     </plurals>
     <string name="sync_analysis_loading">Comparaison en cours…</string>
-    <string name="sync_tile_to_copy">à copier vers %1$s</string>
+    <!-- %1$s = « le NAS » -->
+    <string name="sync_tile_to_send">à envoyer vers %1$s</string>
+    <string name="sync_tile_to_receive">à recevoir sur le téléphone</string>
+    <string name="sync_tile_to_copy">à synchroniser avec %1$s</string>
     <plurals name="sync_tile_conflicts">
         <item quantity="one">conflit à trancher</item>
         <item quantity="many">conflits à trancher</item>
@@ -130,6 +136,8 @@
     <string name="sync_filter_group">Filtrer</string>
     <string name="sync_filter_all">Tout</string>
     <string name="sync_filter_to_copy">À copier</string>
+    <string name="sync_filter_to_send">À envoyer</string>
+    <string name="sync_filter_to_receive">À recevoir</string>
     <string name="sync_filter_conflicts">Conflits</string>
     <string name="sync_filter_ignored">Ignorés</string>
     <plurals name="sync_row_to_copy">
@@ -137,13 +145,40 @@
         <item quantity="many">%1$s fichiers à copier</item>
         <item quantity="other">%1$s fichiers à copier</item>
     </plurals>
-    <string name="sync_row_to_copy_sub">Vers %1$s</string>
+    <!-- %1$s = « le NAS » -->
+    <string name="sync_row_to_copy_sub">Entre le téléphone et %1$s</string>
+    <plurals name="sync_row_to_send">
+        <item quantity="one">%1$s fichier à envoyer</item>
+        <item quantity="many">%1$s fichiers à envoyer</item>
+        <item quantity="other">%1$s fichiers à envoyer</item>
+    </plurals>
+    <string name="sync_row_to_send_sub">Vers %1$s</string>
+    <plurals name="sync_row_to_receive">
+        <item quantity="one">%1$s fichier à recevoir</item>
+        <item quantity="many">%1$s fichiers à recevoir</item>
+        <item quantity="other">%1$s fichiers à recevoir</item>
+    </plurals>
+    <string name="sync_row_to_receive_sub">Depuis %1$s</string>
+    <plurals name="sync_row_to_move_send">
+        <item quantity="one">%1$s fichier à envoyer puis supprimer</item>
+        <item quantity="many">%1$s fichiers à envoyer puis supprimer</item>
+        <item quantity="other">%1$s fichiers à envoyer puis supprimer</item>
+    </plurals>
+    <string name="sync_row_to_move_send_sub">Supprimés du téléphone après une copie vérifiée</string>
+    <plurals name="sync_row_to_move_receive">
+        <item quantity="one">%1$s fichier à recevoir puis supprimer</item>
+        <item quantity="many">%1$s fichiers à recevoir puis supprimer</item>
+        <item quantity="other">%1$s fichiers à recevoir puis supprimer</item>
+    </plurals>
+    <!-- %1$s = « du NAS » -->
+    <string name="sync_row_to_move_receive_sub">Supprimés %1$s après une copie vérifiée</string>
     <plurals name="sync_row_to_delete">
         <item quantity="one">%1$s fichier à supprimer</item>
         <item quantity="many">%1$s fichiers à supprimer</item>
         <item quantity="other">%1$s fichiers à supprimer</item>
     </plurals>
     <string name="sync_row_to_delete_sub">Sur %1$s</string>
+    <string name="sync_row_to_delete_phone_sub">Sur le téléphone</string>
     <plurals name="sync_row_ignored">
         <item quantity="one">%1$s fichier ignoré</item>
         <item quantity="many">%1$s fichiers ignorés</item>
@@ -201,6 +236,38 @@
         <item quantity="many">conflits, %2$s</item>
         <item quantity="other">conflits, %2$s</item>
     </plurals>
+    <plurals name="sync_done_sent_moved">
+        <item quantity="one">envoyé puis supprimé · %2$s</item>
+        <item quantity="many">envoyés puis supprimés · %2$s</item>
+        <item quantity="other">envoyés puis supprimés · %2$s</item>
+    </plurals>
+    <plurals name="sync_done_received_moved">
+        <item quantity="one">reçu puis supprimé · %2$s</item>
+        <item quantity="many">reçus puis supprimés · %2$s</item>
+        <item quantity="other">reçus puis supprimés · %2$s</item>
+    </plurals>
+    <!-- %1$s = « du NAS », « du téléphone » -->
+    <plurals name="sync_done_deleted_on">
+        <item quantity="one">supprimé %1$s</item>
+        <item quantity="many">supprimés %1$s</item>
+        <item quantity="other">supprimés %1$s</item>
+    </plurals>
+    <plurals name="sync_done_deleted">
+        <item quantity="one">supprimé</item>
+        <item quantity="many">supprimés</item>
+        <item quantity="other">supprimés</item>
+    </plurals>
+    <plurals name="sync_done_not_copied">
+        <item quantity="one">fichier non copié</item>
+        <item quantity="many">fichiers non copiés</item>
+        <item quantity="other">fichiers non copiés</item>
+    </plurals>
+    <plurals name="sync_done_conflicts_only">
+        <item quantity="one">conflit</item>
+        <item quantity="many">conflits</item>
+        <item quantity="other">conflits</item>
+    </plurals>
+    <string name="sync_phone_de">du téléphone</string>
     <string name="sync_done_no_error">aucune erreur</string>
     <plurals name="sync_done_errors">
         <item quantity="one">%1$d\u00A0erreur</item>

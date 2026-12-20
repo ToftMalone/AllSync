@@ -119,6 +119,8 @@
     </plurals>
     <string name="dash_jobs_to_check">%1$d à vérifier</string>
     <string name="dash_job_disabled">Désactivé</string>
+    <string name="dash_job_to_recreate">À recréer</string>
+    <string name="dash_alert_invalid">Ancien job à recréer</string>
 
     <!-- Causes d'échec d'une synchro (les deux premières sont dans strings_config.xml) -->
     <string name="dash_failure_identity">L’identité de %1$s a changé\u202F: rien n’a été transféré</string>
@@ -128,6 +130,7 @@
     <string name="dash_failure_local_network">Accès au réseau local refusé</string>
     <string name="dash_failure_interrupted">Interrompue par le système</string>
     <string name="dash_failure_unexpected">Erreur inattendue</string>
+    <string name="dash_failure_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
     <string name="dash_failure_tls_reuse">Le serveur FTPS exige la réutilisation de la session TLS, pas encore prise en charge : désactivez-la sur le serveur ou utilisez SFTP</string>
 
     <!-- Pourquoi un fichier n'a pas été copié -->

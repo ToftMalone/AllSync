@@ -32,10 +32,10 @@ import com.allsync.data.model.FileKind
 import com.allsync.data.model.Filters
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
-import com.allsync.data.model.SyncDirection
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BarButton
@@ -50,6 +50,8 @@ import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PairLayout
 import com.allsync.ui.components.RowChevron
 import com.allsync.ui.components.Symbol
+import com.allsync.ui.components.TextPillButton
+import androidx.compose.foundation.layout.offset
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.pairDirection
 import com.allsync.ui.components.storageRef
@@ -82,8 +84,10 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val history by repo.history.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
     val storages = remember(storageList) { storageList.associateBy { it.id } }
-    val source = storages[job.sender.storageId] ?: return
-    val dest = storages[job.receiver.storageId] ?: return
+    val local = storages[job.local.storageId] ?: return
+    val remote = storages[job.remote.storageId] ?: return
+    // Job v0.1 à recréer : ni synchro, ni analyse, ni réactivation tant qu'il n'a pas un dossier de chaque côté.
+    val valid = job.isValid
     val lastRun = job.lastRunId?.let { id -> history.firstOrNull { it.runId == id } }
     val haptics = AllSyncTheme.haptics
     val toaster = LocalToaster.current
@@ -97,13 +101,16 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = BarPageBottom) {
             PageHeader.Detail(job.name, onBack = { nav.back() }) {
-                IconActionButton(Sym.Edit, onClick = { vm.editJob(jobId, step = 1) }, label = stringResource(R.string.sync_job_edit))
+                IconActionButton(
+                    Sym.Edit, onClick = { if (valid) vm.editJob(jobId, step = 1) else vm.recreateJob(jobId) },
+                    label = stringResource(R.string.sync_job_edit),
+                )
                 Box {
                     IconActionButton(Sym.MoreVert, onClick = { menu = true })
                     OverflowMenu(
                         menu, { menu = false },
                         listOf(
-                            MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate)) {
+                            MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate), enabled = valid) {
                                 scope.launch {
                                     repo.saveJob(
                                         job.copy(
@@ -118,6 +125,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                             MenuEntry(
                                 if (job.enabled) Sym.Block else Sym.PlayArrow,
                                 stringResource(if (job.enabled) R.string.sync_menu_disable else R.string.sync_menu_enable),
+                                enabled = valid,
                             ) {
                                 val enable = !job.enabled
                                 scope.launch { repo.setJobEnabled(jobId, enable) }
@@ -130,14 +138,17 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             }
 
             EndpointPair(
-                source = EndpointInfo(source.type, endpointTitle(source), job.sender.path),
-                dest = EndpointInfo(dest.type, endpointTitle(dest), job.receiver.path),
+                remote = EndpointInfo(remote.type, endpointTitle(remote), job.remote.path),
+                local = EndpointInfo(local.type, endpointTitle(local), job.local.path),
                 direction = job.method.pairDirection(),
                 layout = PairLayout.Horizontal,
                 modifier = Modifier.padding(top = 16.dp),
             )
 
-            if (!job.enabled) {
+            val invalid = job.invalidReason
+            if (invalid != null) {
+                InvalidJobCard(invalid, onRecreate = { vm.recreateJob(jobId) }, modifier = Modifier.padding(top = 12.dp))
+            } else if (!job.enabled) {
                 Text(
                     stringResource(R.string.sync_job_disabled_hint),
                     Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
@@ -194,6 +205,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             IconActionButton(Sym.Home, onClick = { haptics.tick(); nav.home() })
             BarButton(
                 stringResource(R.string.sync_analyze), icon = Sym.Search, tonal = true, modifier = Modifier.weight(1f),
+                enabled = valid,
                 onClick = {
                     repo.analyze(jobId)
                     nav.open(Screen.Analyse(jobId))
@@ -201,6 +213,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             )
             BarButton(
                 stringResource(R.string.action_sync), icon = Sym.Sync, modifier = Modifier.weight(1.3f),
+                enabled = valid,
                 onClick = {
                     haptics.confirm()
                     repo.startSync(jobId)
@@ -221,6 +234,38 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 scope.launch { repo.deleteJob(jobId) }
             },
             onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
+/**
+ * Un job v0.1 à recréer : bandeau `errorContainer` (rayon 24, padding 16), titre 14/20/600, explication 13/18 et
+ * « Recréer », qui ouvre l'étape 1 avec le dossier du mauvais côté retiré.
+ */
+@Composable
+internal fun InvalidJobCard(reason: JobInvalidReason, onRecreate: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
+            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Symbol(Sym.Warning, size = 20.dp, filled = true, tint = cs.onErrorContainer, description = null)
+            Text(
+                stringResource(R.string.sync_job_invalid_title), style = rf(14, 20, 600), color = cs.onErrorContainer,
+            )
+        }
+        Text(
+            stringResource(
+                when (reason) {
+                    JobInvalidReason.BothOnPhone -> R.string.sync_job_invalid_phone
+                    JobInvalidReason.BothRemote -> R.string.sync_job_invalid_remote
+                },
+            ),
+            Modifier.padding(top = 6.dp), style = rf(13, 18), color = cs.onErrorContainer,
+        )
+        TextPillButton(
+            stringResource(R.string.sync_job_recreate), onClick = onRecreate, icon = Sym.Edit,
+            color = cs.onErrorContainer, modifier = Modifier.padding(top = 4.dp).offset(x = (-12).dp),
         )
     }
 }

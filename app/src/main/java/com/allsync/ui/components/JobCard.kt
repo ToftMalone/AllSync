@@ -90,14 +90,15 @@ fun JobCard(
                     name, Modifier.padding(top = 12.dp), style = rf(18, 24, 600),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                // Deux lignes comme la maquette : chacune s'abrège seule, pour qu'un nom long en ligne 1 (« Téléphone →
-                // Serveur FTP ») ne fasse pas disparaître la ligne 2.
+                // Deux lignes comme la maquette : la première (« Téléphone → Serveur FTP ») s'abrège seule pour ne pas
+                // faire disparaître la seconde, la méthode, qui peut passer sur deux lignes (« Réception puis
+                // suppression »).
                 val lines = description.split('\n')
                 Column(Modifier.padding(top = 4.dp)) {
-                    lines.forEach { line ->
+                    lines.forEachIndexed { i, line ->
                         Text(
                             line, style = rf(13, 18),
-                            maxLines = if (lines.size == 1) 2 else 1, overflow = TextOverflow.Ellipsis,
+                            maxLines = if (lines.size == 1 || i > 0) 2 else 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

@@ -28,6 +28,7 @@ import com.allsync.data.model.FinishedRun
 import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
@@ -166,7 +167,15 @@ class FakeRepository(
 
     override suspend fun saveJob(job: Job): Long {
         val id = if (job.id == 0L) ids.incrementAndGet() else job.id
-        val saved = job.copy(id = id)
+        // Comme le vrai dépôt : un dossier distant sur un stockage réseau et un dossier local sur le téléphone.
+        val phone = { sid: Long -> _storages.value.firstOrNull { it.id == sid }?.isPhone }
+        val invalid = when (phone(job.remote.storageId) to phone(job.local.storageId)) {
+            false to true -> null
+            true to true -> JobInvalidReason.BothOnPhone
+            false to false -> JobInvalidReason.BothRemote
+            else -> job.invalidReason
+        }
+        val saved = job.copy(id = id, invalidReason = invalid, enabled = job.enabled && invalid == null)
         _jobs.update { list -> if (list.any { it.id == id }) list.map { if (it.id == id) saved else it } else list + saved }
         return id
     }
@@ -176,10 +185,13 @@ class FakeRepository(
         _jobs.update { list -> list.filterNot { it.id == id } }
     }
 
-    override suspend fun setJobEnabled(id: Long, enabled: Boolean) = updateJob(id) { it.copy(enabled = enabled) }
+    override suspend fun setJobEnabled(id: Long, enabled: Boolean) = updateJob(id) { it.copy(enabled = enabled && it.isValid) }
 
     override fun analyze(jobId: Long) {
-        _analyses.update { it + (jobId to FakeData.analysis(jobId, clock())) }
+        val analysis = FakeData.analysis(jobId, clock())
+        // « … puis supprimer » : les fichiers à copier sont des déplacements (comptés à part dans l'Analyse).
+        val moves = job(jobId)?.method?.deletesAfterTransfer == true
+        _analyses.update { it + (jobId to if (moves) analysis.copy(toMove = analysis.toCopy) else analysis) }
     }
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {

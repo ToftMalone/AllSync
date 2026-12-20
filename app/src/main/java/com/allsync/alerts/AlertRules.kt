@@ -86,6 +86,12 @@ object AlertRules {
             }
         }
         for (job in jobs) {
+            // Un job à recréer ne tourne plus : c'est la seule chose à en dire.
+            val invalid = job.invalidReason
+            if (invalid != null) {
+                alerts += Alert.JobInvalid(job.id, invalid)
+                continue
+            }
             if (job.pendingConflicts > 0) alerts += Alert.Conflicts(job.id, job.pendingConflicts)
             if (job.id in running) continue
             val last = lastRuns[job.id]
@@ -141,6 +147,7 @@ object AlertRules {
         val jobsWithAlert = alerts.mapNotNull {
             when (it) {
                 is Alert.Conflicts -> it.jobId
+                is Alert.JobInvalid -> it.jobId
                 is Alert.RunFailed -> it.jobId
                 is Alert.FilesNotCopied -> it.jobId
                 is Alert.MissedSchedule -> it.jobId

@@ -89,6 +89,7 @@ import com.allsync.ui.screens.config.relativeAgo
 import com.allsync.ui.screens.sync.DayFormat
 import com.allsync.ui.screens.sync.TimeFormat
 import com.allsync.ui.screens.sync.failureText
+import com.allsync.ui.screens.sync.transferredText
 import com.allsync.ui.screens.sync.intervalText
 import com.allsync.ui.screens.sync.notCopiedText
 import com.allsync.ui.screens.sync.rememberNow
@@ -210,6 +211,7 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
                             now = now,
                             nav = nav,
                             onOffline = { offline = it },
+                            onRecreate = { vm.recreateJob(it) },
                             modifier = Modifier.rise(3 + i),
                         )
                     }
@@ -470,6 +472,7 @@ private fun AlertRow(
     now: LocalDateTime,
     nav: Navigator,
     onOffline: (Alert.StorageUnreachable) -> Unit,
+    onRecreate: (Long) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -493,6 +496,14 @@ private fun AlertRow(
                 modifier, origin,
                 trailing = { ActionPill(stringResource(R.string.dash_decide)) },
             ) { open(Screen.Analyse(alert.jobId)) }
+        }
+        is Alert.JobInvalid -> {
+            // Job v0.1 à recréer : « Recréer » ouvre l'étape 1 pré-remplie, sans le dossier du mauvais côté.
+            DashRow(
+                index, count, Sym.Warning, cs.errorContainer, cs.onErrorContainer, jobName(alert.jobId),
+                stringResource(R.string.dash_alert_invalid), modifier, origin,
+                trailing = { ActionPill(stringResource(R.string.sync_job_recreate)) },
+            ) { onRecreate(alert.jobId) }
         }
         is Alert.RunFailed -> {
             val (roles, icon) = jobRoles(alert.jobId)
@@ -748,7 +759,7 @@ private fun RecentRow(
             if (entry.errors > 0) {
                 pluralStringResource(R.plurals.dash_recent_partial, entry.files, formatCount(entry.files), formatCount(entry.errors))
             } else {
-                pluralStringResource(R.plurals.cfg_history_files, entry.files, formatCount(entry.files)) + sep + formatBytes(entry.bytes)
+                transferredText(entry) + sep + formatBytes(entry.bytes)
             }
         RunOutcome.Conflicts -> pluralStringResource(R.plurals.cfg_history_pending_conflicts, entry.conflicts, formatCount(entry.conflicts))
         RunOutcome.Failed -> failureText(entry.failure, storages, entry.retryAt)

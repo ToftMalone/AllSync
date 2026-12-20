@@ -10,6 +10,7 @@ import com.allsync.data.config.ImportResult
 import com.allsync.di.AppContainer
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.nav.NavState
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
@@ -213,6 +214,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * « Recréer » un job v0.1 à refaire ([Job.invalidReason] : deux dossiers du téléphone, ou deux stockages réseau) :
+     * l'étape 1 s'ouvre en modification, avec le nom, la méthode et les réglages du job, et le dossier qui n'est pas du
+     * bon côté retiré (le distant si les deux étaient sur le téléphone, le local s'ils étaient tous deux distants).
+     * Une fois enregistré avec un dossier de chaque côté, le job redevient valide et il est réactivé.
+     */
+    fun recreateJob(jobId: Long) {
+        val job = repository.job(jobId) ?: return
+        val draft = JobDraft.from(job).let {
+            when (job.invalidReason) {
+                JobInvalidReason.BothOnPhone -> it.copy(remote = null)
+                JobInvalidReason.BothRemote -> it.copy(local = null)
+                null -> it
+            }
+        }
+        _draft.value = draft
+        draftBaseline = draft
+        nav.open(Screen.Nouveau1(editJobId = jobId))
+    }
+
     fun updateDraft(transform: (JobDraft) -> JobDraft) = _draft.update(transform)
 
     /**
@@ -239,6 +260,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val id = repository.saveJob(job)
+                // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas).
+                if (existing?.invalidReason != null) repository.setJobEnabled(id, true)
                 if (existing == null) nav.finishWizard(id) else nav.back()
             } finally {
                 savingDraft = false

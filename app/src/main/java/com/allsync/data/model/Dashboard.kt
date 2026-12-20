@@ -21,6 +21,15 @@ sealed interface Alert {
         override val priority get() = 10
     }
 
+    /**
+     * Un job venu de la v0.1 ne rentre plus dans le modèle (deux dossiers du téléphone, ou deux stockages réseau) : il
+     * est désactivé et doit être recréé (« Recréer » → Nouveau job 1 pré-rempli).
+     */
+    data class JobInvalid(val jobId: Long, val reason: JobInvalidReason) : Alert {
+        override val key get() = "invalid:$jobId"
+        override val priority get() = 15
+    }
+
     /** La dernière synchro du job a échoué (→ Détail du job). */
     data class RunFailed(val jobId: Long, val runId: Long, val failure: RunFailure?, val at: LocalDateTime) : Alert {
         override val key get() = "failed:$jobId"

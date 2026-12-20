@@ -31,6 +31,18 @@
         <item quantity="many">%1$s\u00A0fichiers</item>
         <item quantity="other">%1$s\u00A0fichiers</item>
     </plurals>
+    <plurals name="cfg_history_files_sent">
+        <item quantity="one">%1$s\u00A0fichier envoyé</item>
+        <item quantity="many">%1$s\u00A0fichiers envoyés</item>
+        <item quantity="other">%1$s\u00A0fichiers envoyés</item>
+    </plurals>
+    <plurals name="cfg_history_files_received">
+        <item quantity="one">%1$s\u00A0fichier reçu</item>
+        <item quantity="many">%1$s\u00A0fichiers reçus</item>
+        <item quantity="other">%1$s\u00A0fichiers reçus</item>
+    </plurals>
+    <!-- « 152 envoyés, 144 reçus » -->
+    <string name="cfg_history_sent_received">%1$s, %2$s</string>
     <string name="cfg_history_automatic">automatique</string>
     <plurals name="cfg_history_pending_conflicts">
         <item quantity="one">%1$s\u00A0conflit en attente</item>

@@ -120,6 +120,7 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
 /** Le job concerné par une alerte du tableau de bord (null pour une alerte de stockage ou d'autorisation). */
 internal fun Alert.jobIdOrNull(): Long? = when (this) {
     is Alert.Conflicts -> jobId
+    is Alert.JobInvalid -> jobId
     is Alert.RunFailed -> jobId
     is Alert.FilesNotCopied -> jobId
     is Alert.MissedSchedule -> jobId
@@ -156,23 +157,22 @@ private fun StartAllButton(enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** « DCIM → NAS · SMB » devient « Téléphone → NAS », puis « Sauvegarde · SMB » (mode et protocole du stockage distant). */
+/** « Téléphone → NAS » (de celui qui envoie vers celui qui reçoit, ⇄ à double sens), puis la méthode. */
 @Composable
 private fun cardDescription(job: Job, storages: Map<Long, Storage>): String {
     val source = storages[job.sender.storageId]
     val dest = storages[job.receiver.storageId]
     val arrow = stringResource(if (job.method.direction == SyncDirection.TwoWay) R.string.sync_arrow_two_way else R.string.sync_arrow_one_way)
     val line1 = stringResource(R.string.sync_card_line, source?.name.orEmpty(), arrow, dest?.name.orEmpty())
-    val remote = storages[job.accentEndpoint(storages).storageId]
-    val proto = remote?.let { protocolName(it) }
-    val mode = methodName(job.method)
-    val line2 = if (proto != null) stringResource(R.string.sync_two_parts, mode, proto) else mode
-    return "$line1\n$line2"
+    // La méthode seule : avec le protocole, « Envoyer uniquement · SMB » ne tient pas dans une demi-largeur (la
+    // couleur et l'icône de la carte disent déjà le stockage distant).
+    return "$line1\n${methodName(job.method)}"
 }
 
 @Composable
 private fun cardStatus(job: Job, run: SyncRun?, notCopied: Int?, now: LocalDateTime): JobCardStatus = when {
     run != null -> JobCardStatus.Running(run.percent)
+    !job.isValid -> JobCardStatus.Failed(stringResource(R.string.dash_job_to_recreate))
     job.status == JobStatus.Conflicts -> JobCardStatus.Conflicts(job.pendingConflicts)
     notCopied != null && notCopied > 0 -> JobCardStatus.NotCopied(notCopied)
     !job.enabled -> JobCardStatus.Idle(stringResource(R.string.dash_job_disabled))

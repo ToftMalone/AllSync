@@ -6,6 +6,7 @@ import com.allsync.data.model.Endpoint
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.PermissionState
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
@@ -61,6 +62,18 @@ class AlertRulesTest {
             alerts.map { it.key },
         )
         assertEquals(12, (alerts[1] as Alert.FilesNotCopied).count)
+    }
+
+    @Test
+    fun `un job v0_1 a recreer est une alerte, et seulement celle-la`() {
+        val invalid = job(5, ftp, lastRunId = 50, conflicts = 3).copy(
+            local = Endpoint(nas.id, "/archives"), enabled = false, invalidReason = JobInvalidReason.BothRemote,
+        )
+        val history = listOf(run(50, 5, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(3)))
+        val s = AlertRules.summary(now, listOf(invalid), listOf(phone, nas, ftp), history, PermissionState())
+        assertEquals(listOf("invalid:5"), s.alerts.map { it.key })
+        assertEquals(JobInvalidReason.BothRemote, (s.alerts.single() as Alert.JobInvalid).reason)
+        assertEquals(0, s.jobsUpToDate)
     }
 
     @Test
