@@ -204,9 +204,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * modification (« Enregistrer », retour au Détail). Sans effet si le brouillon est incomplet. L'écriture se fait
      * hors du fil principal ; la navigation suit une fois le job enregistré.
      */
+    /** Un enregistrement du brouillon en cours : un deuxième appui ne crée pas un deuxième job. */
+    private var savingDraft = false
+
     fun saveDraft() {
         val d = _draft.value
-        if (!d.isComplete) return
+        if (!d.isComplete || savingDraft) return
         val source = d.source ?: return
         val destination = d.destination ?: return
         val existing = d.editJobId?.let(repository::job)
@@ -216,9 +219,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             triggers = if (repository.storage(source.storageId)?.isPhone == true) d.triggers else d.triggers.copy(onNewFile = false),
             filters = d.filters, options = d.options,
         )
+        savingDraft = true
         viewModelScope.launch {
-            val id = repository.saveJob(job)
-            if (existing == null) nav.finishWizard(id) else nav.back()
+            try {
+                val id = repository.saveJob(job)
+                if (existing == null) nav.finishWizard(id) else nav.back()
+            } finally {
+                savingDraft = false
+            }
         }
     }
 }

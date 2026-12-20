@@ -124,6 +124,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var keyError by rememberSaveable { mutableStateOf(false) }
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -192,11 +193,14 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             PillButton(
                 stringResource(R.string.cfg_add_save),
                 onClick = {
+                    // Un seul enregistrement : un double appui (ou un appui pendant la fermeture) ne crée pas de doublon.
+                    if (saving) return@PillButton
+                    saving = true
                     haptics.confirm()
                     scope.launch { onClose(repo.saveStorage(form.toStorage(existing), form.secret())) }
                 },
                 modifier = Modifier.weight(2f),
-                enabled = form.canSave,
+                enabled = form.canSave && !saving,
             )
         }
     }
