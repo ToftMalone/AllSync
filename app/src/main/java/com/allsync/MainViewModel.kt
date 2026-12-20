@@ -218,7 +218,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * « Recréer » un job v0.1 à refaire ([Job.invalidReason] : deux dossiers du téléphone, ou deux stockages réseau) :
      * l'étape 1 s'ouvre en modification, avec le nom, la méthode et les réglages du job, et le dossier qui n'est pas du
      * bon côté retiré (le distant si les deux étaient sur le téléphone, le local s'ils étaient tous deux distants).
-     * Une fois enregistré avec un dossier de chaque côté, le job redevient valide et il est réactivé.
+     * L'étape 1 mène à l'étape 2 (« Suivant ») : la méthode reprise du job et son avertissement de suppression sont
+     * revus avant d'enregistrer, jamais depuis l'étape 1. Une fois enregistré avec un dossier de chaque côté, le job
+     * redevient valide ; il est réactivé, sauf avec un miroir, qui reste en pause jusqu'à ce que l'utilisateur le
+     * réactive ou lance une synchro lui-même (sa première synchro supprimerait du dossier choisi ce qui n'est pas en
+     * face).
      */
     fun recreateJob(jobId: Long) {
         val job = repository.job(jobId) ?: return
@@ -231,7 +235,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         _draft.value = draft
         draftBaseline = draft
-        nav.open(Screen.Nouveau1(editJobId = jobId))
+        nav.open(Screen.Nouveau1(editJobId = jobId, recreate = true))
     }
 
     fun updateDraft(transform: (JobDraft) -> JobDraft) = _draft.update(transform)
@@ -260,9 +264,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val id = repository.saveJob(job)
-                // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas).
-                if (existing?.invalidReason != null) repository.setJobEnabled(id, true)
-                if (existing == null) nav.finishWizard(id) else nav.back()
+                // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas),
+                // sauf un miroir : sa première synchro automatique supprimerait sans confirmation dans un dossier neuf.
+                if (existing?.invalidReason != null && !d.method.isMirror) repository.setJobEnabled(id, true)
+                // Modification : on ferme toutes les étapes ouvertes (deux pour « Recréer »), retour au Détail.
+                if (existing == null) nav.finishWizard(id) else nav.closeWizard()
             } finally {
                 savingDraft = false
             }

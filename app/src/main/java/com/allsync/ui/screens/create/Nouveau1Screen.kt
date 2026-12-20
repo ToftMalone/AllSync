@@ -33,11 +33,12 @@ import com.allsync.ui.theme.Sym
  * dossier local en dessous (le téléphone). Pas de bouton d'inversion : le sens vient de la méthode, à l'étape 2.
  * Parcourir → Dossier (restreint au bon genre de stockage) ; Ajouter un stockage → Ajouter un stockage ; Suivant →
  * étape 2 (une fois le nom et les deux dossiers donnés) ; X / Annuler → ferme l'assistant (après « Abandonner ce
- * job ? » si quelque chose a changé). [editJobId] non nul : modification du job (Annuler / Enregistrer), dont
- * « Recréer » d'un job v0.1 à refaire.
+ * job ? » si quelque chose a changé). [editJobId] non nul : modification du job (Annuler / Enregistrer).
+ * [recreate] : « Recréer » d'un job v0.1 à refaire ; « Suivant » mène à l'étape 2 en modification, où la méthode
+ * reprise du job (un miroir, peut-être) et son avertissement sont revus avant d'enregistrer.
  */
 @Composable
-fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
+fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate: Boolean = false) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val storages by vm.repository.storages.collectAsStateWithLifecycle()
     val editing = editJobId != null
@@ -54,14 +55,16 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         onClose = close,
         actions = {
             PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
-            if (editing) {
+            if (editing && !recreate) {
                 PillButton(
                     stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
                     icon = Sym.Check, enabled = ready,
                 )
             } else {
                 PillButton(
-                    stringResource(R.string.action_next), { nav.open(Screen.Nouveau2()) }, Modifier.weight(2f),
+                    stringResource(R.string.action_next),
+                    { nav.open(if (recreate) Screen.Nouveau2(editJobId, recreate = true) else Screen.Nouveau2()) },
+                    Modifier.weight(2f),
                     icon = Sym.ArrowForward, iconAfter = true, enabled = ready,
                 )
             }

@@ -124,7 +124,7 @@ class ScreenBench {
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordAttention", "jobs" -> FakeScenario.Attention
-            "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer" -> FakeScenario.Migrated
+            "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
             "tableauDeBordOk" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
@@ -171,6 +171,12 @@ class ScreenBench {
     @Test fun nouveau1Recreer() {
         vm.recreateJob(FakeIds.JOB_ARCHIVES)
         shell("Nouveau1-recreer")
+    }
+
+    /** « Recréer », étape 2 : la méthode reprise du job (un miroir) et son avertissement, avant d'enregistrer. */
+    @Test fun nouveau2Recreer() {
+        vm.recreateJob(FakeIds.JOB_ARCHIVES)
+        shell("Nouveau2-recreer") { open(Screen.Nouveau2(FakeIds.JOB_ARCHIVES, recreate = true)) }
     }
 
     /** L'ancien Accueil de l'étape 1, aujourd'hui l'onglet Jobs, avec les données de l'étape 1. */

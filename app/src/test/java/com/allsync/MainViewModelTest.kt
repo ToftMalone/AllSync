@@ -1,15 +1,21 @@
 package com.allsync
 
 import android.os.Looper
+import androidx.work.Configuration
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
+import com.allsync.nav.isWizard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -45,6 +51,67 @@ class MainViewModelTest {
         repeat(20) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
         assertEquals(1, db.jobs().all().size)
         db.close()
+    }
+
+    /** « Recréer » un job v0.1 (deux stockages réseau) converti en [method] ; renvoie l'entité enregistrée. */
+    private fun recreate(method: SyncMethod, through: (MainViewModel, Long) -> Unit = { _, _ -> }) = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        val ftp = db.storages().insert(StorageEntity(type = "FTP", name = "Serveur", host = "ftp", auth = "Password"))
+        val jobId = db.jobs().insert(
+            JobEntity(
+                name = "Archives", localStorageId = ftp, localPath = "/A", remoteStorageId = nas, remotePath = "/B",
+                method = method.name, enabled = false, invalidReason = "BothRemote",
+            ),
+        )
+        val vm = MainViewModel(app)
+        withTimeout(5_000) {
+            while (vm.repository.job(jobId) == null) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+        vm.recreateJob(jobId)
+        // L'étape 1 mène à l'étape 2 (méthode et avertissement), jamais directement à l'enregistrement.
+        assertEquals(Screen.Nouveau1(jobId, recreate = true), vm.nav.current)
+        vm.updateDraft { it.copy(local = Endpoint(phone, "/DCIM")) }
+        through(vm, jobId)
+        vm.saveDraft()
+        withTimeout(5_000) {
+            while (db.jobs().get(jobId)!!.invalidReason != null || vm.nav.state.value.stack.any { it.isWizard }) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        val saved = db.jobs().get(jobId)!!
+        db.close()
+        saved
+    }
+
+    @Test
+    fun recreating_a_mirror_job_leaves_it_paused() {
+        val saved = recreate(SyncMethod.SendMirror) { vm, id -> vm.nav.open(Screen.Nouveau2(id, recreate = true)) }
+        assertEquals(SyncMethod.SendMirror.name, saved.method)
+        assertEquals("/DCIM", saved.localPath)
+        assertFalse("un miroir ne repart pas tout seul dans un dossier neuf", saved.enabled)
+    }
+
+    @Test
+    fun recreating_a_copy_job_enables_it_again() {
+        val saved = recreate(SyncMethod.ReceiveOnly) { vm, id -> vm.nav.open(Screen.Nouveau2(id, recreate = true)) }
+        assertTrue(saved.enabled)
+    }
+
+    @Test
+    fun recreating_a_mirror_job_switched_to_send_only_enables_it() {
+        val saved = recreate(SyncMethod.SendMirror) { vm, _ -> vm.updateDraft { it.withMethod(SyncMethod.SendOnly) } }
+        assertEquals(SyncMethod.SendOnly.name, saved.method)
+        assertTrue(saved.enabled)
     }
 
     @Test

@@ -63,13 +63,13 @@ import com.allsync.ui.theme.rf
  * 1 h, 6 h, 1 jour), son interrupteur l'active ou non ; une méthode qui supprime (miroir, « … puis supprimer ») montre
  * un avertissement sous son groupe ; « À chaque nouvelle photo » n'est proposé que si la méthode envoie depuis le
  * téléphone. Retour → étape 1 ; Suivant → étape 3. [editJobId] non nul : modification du job depuis son Détail
- * (Annuler / Enregistrer).
+ * (Annuler / Enregistrer). [recreate] : « Recréer », après l'étape 1 (Retour / Enregistrer).
  */
 @Composable
-fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
+fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate: Boolean = false) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val editing = editJobId != null
-    val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = editing)
+    val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = editing && !recreate)
     val haptics = AllSyncTheme.haptics
     var intervalSheet by rememberSaveable { mutableStateOf(false) }
     val triggers = draft.triggers
@@ -89,7 +89,11 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         onClose = close,
         actions = {
             if (editing) {
-                PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
+                if (recreate) {
+                    PillButton(stringResource(R.string.action_back), { nav.back() }, Modifier.weight(1f), style = PillStyle.Outlined)
+                } else {
+                    PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
+                }
                 PillButton(
                     stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
                     icon = Sym.Check, enabled = draft.isComplete,

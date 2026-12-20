@@ -51,10 +51,13 @@ sealed interface Screen {
      * Nouveau job, étape 1 (nom, source, destination). [editJobId] non nul : modification d'un job existant, l'étape
      * ouverte seule depuis le Détail du job (barre « Annuler » / « Enregistrer »).
      */
-    data class Nouveau1(val editJobId: Long? = null) : Screen
+    data class Nouveau1(val editJobId: Long? = null, val recreate: Boolean = false) : Screen
 
-    /** Nouveau job, étape 2 (mode, quand synchroniser). */
-    data class Nouveau2(val editJobId: Long? = null) : Screen
+    /**
+     * Nouveau job, étape 2 (méthode, quand synchroniser). [recreate] : « Recréer » d'un job v0.1, qui passe par cette
+     * étape (méthode et avertissement de suppression visibles) avant d'être enregistré.
+     */
+    data class Nouveau2(val editJobId: Long? = null, val recreate: Boolean = false) : Screen
 
     /** Nouveau job, étape 3 (filtres, options). */
     data class Nouveau3(val editJobId: Long? = null) : Screen
