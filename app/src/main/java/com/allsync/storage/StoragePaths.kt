@@ -6,9 +6,12 @@ import java.text.Normalizer
 object StoragePaths {
     const val ROOT = "/"
 
-    /** Met [path] en forme : `/` initial, pas de `/` final ni de `//`, `.` retirés ; `..` refusé. */
+    /**
+     * Met [path] en forme : `/` initial, pas de `/` final ni de `//`, `.` retirés ; `..` refusé. `\\` n'est pas un
+     * séparateur : c'est un caractère permis dans un nom sur SFTP, FTP et WebDAV (SMB l'interdit dans les noms).
+     */
     fun normalize(path: String): String {
-        val parts = path.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+        val parts = path.split('/').filter { it.isNotEmpty() && it != "." }
         require(parts.none { it == ".." }) { "Chemin avec .. refusé : $path" }
         return if (parts.isEmpty()) ROOT else parts.joinToString("/", prefix = "/")
     }

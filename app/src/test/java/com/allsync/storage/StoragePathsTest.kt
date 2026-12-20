@@ -10,7 +10,15 @@ class StoragePathsTest {
         assertEquals("/", StoragePaths.normalize(""))
         assertEquals("/", StoragePaths.normalize("/"))
         assertEquals("/DCIM/Camera", StoragePaths.normalize("DCIM//Camera/"))
-        assertEquals("/a/b", StoragePaths.normalize("\\a\\.\\b"))
+        assertEquals("/a/b", StoragePaths.normalize("a/./b"))
+    }
+
+    @Test
+    fun `la barre oblique inverse est un caractere du nom, pas un separateur`() {
+        assertEquals("/Photos/q\\w.txt", StoragePaths.join("/Photos", "q\\w.txt"))
+        assertEquals("q\\w.txt", StoragePaths.name("/Photos/q\\w.txt"))
+        assertEquals("/Photos", StoragePaths.parent("/Photos/q\\w.txt"))
+        assertEquals("/Photos/..\\x.jpg", StoragePaths.join("/Photos", "..\\x.jpg")) // un nom, pas une remontée
     }
 
     @Test(expected = IllegalArgumentException::class)
