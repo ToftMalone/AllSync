@@ -25,6 +25,14 @@ import com.allsync.data.AppSettings
 import com.allsync.data.ThemeMode
 import com.allsync.data.fake.FakeIds
 import com.allsync.data.fake.FakeRepository
+import com.allsync.data.fake.FakeScenario
+import com.allsync.di.AppContainer
+import com.allsync.di.DefaultAppContainer
+import com.allsync.exec.SyncScheduler
+import com.allsync.system.SystemStatus
+import com.allsync.update.AppUpdater
+import org.junit.rules.TestName
+import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.Side
 import com.allsync.data.model.StorageType
@@ -56,10 +64,28 @@ import java.time.LocalDateTime
 /** L'heure des maquettes : samedi 19 décembre 2026, 21:30 (« Bonsoir », Documents à 62 %). */
 private val BenchNow: LocalDateTime = LocalDateTime.of(2026, 12, 19, 21, 30)
 
-/** L'app du banc : données des maquettes à l'heure figée, synchro simulée arrêtée sur son état de départ. */
+/**
+ * L'app du banc : données des maquettes à l'heure figée, synchro simulée arrêtée sur son état de départ. Le scénario
+ * ([scenario], choisi par le test avant le premier accès au dépôt) donne les données de l'étape 1 ou celles des
+ * maquettes A2 du tableau de bord. Pas de réseau : ni mise à jour, ni planification, ni état système réel.
+ */
 class BenchApplication : AllSyncApplication() {
     override val repository: AllSyncRepository by lazy {
-        FakeRepository(appScope, clock = { BenchNow }, tickMillis = 24 * 3_600_000L)
+        FakeRepository(appScope, clock = { BenchNow }, tickMillis = 24 * 3_600_000L, scenario = scenario)
+    }
+
+    override val container: AppContainer by lazy {
+        val real = DefaultAppContainer(this, appScope)
+        object : AppContainer by real {
+            override val repository: AllSyncRepository get() = this@BenchApplication.repository
+            override val updater: AppUpdater = AppUpdater.None
+            override val scheduler: SyncScheduler = SyncScheduler.None
+            override val systemStatus: SystemStatus = SystemStatus.Fixed()
+        }
+    }
+
+    companion object {
+        var scenario: FakeScenario = FakeScenario.Step1
     }
 }
 
@@ -81,6 +107,9 @@ class ScreenBench {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
+    @get:Rule
+    val testName = TestName()
+
     private var settings = AppSettings(theme = ThemeMode.Light, dynamicColor = false, onboardingDone = true)
     private lateinit var vm: MainViewModel
 
@@ -88,6 +117,12 @@ class ScreenBench {
     fun setUp() {
         assumeTrue("Banc de captures : lancer avec -Pscreens", System.getProperty("allsync.screens") == "true")
         AppClock.now = { BenchNow }
+        // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
+        BenchApplication.scenario = when (testName.methodName) {
+            "tableauDeBordAttention", "jobs" -> FakeScenario.Attention
+            "tableauDeBordOk" -> FakeScenario.AllGood
+            else -> FakeScenario.Step1
+        }
         val activity = rule.activity
         // « Supprimer les animations » : formes immobiles et entrées déjà jouées (LocalReduceMotion).
         Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -110,7 +145,15 @@ class ScreenBench {
 
     // ---- 1 · Synchroniser ----------------------------------------------------------------------------------------
 
-    @Test fun accueil() = shell("Accueil")
+    /** Onglet Accueil (maquettes A2) : quelque chose à vérifier, puis tout va bien. */
+    @Test fun tableauDeBordAttention() = shell("TableauDeBord-attention")
+
+    @Test fun tableauDeBordOk() = shell("TableauDeBord-ok")
+
+    @Test fun jobs() = shell("Jobs") { selectTab(Tab.Jobs) }
+
+    /** L'ancien Accueil de l'étape 1, aujourd'hui l'onglet Jobs, avec les données de l'étape 1. */
+    @Test fun accueil() = shell("Accueil") { selectTab(Tab.Jobs) }
 
     @Test fun job() = shell("Job") { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
 
@@ -213,7 +256,7 @@ class ScreenBench {
 private object NoFlow : OnboardingFlow {
     override fun next() = Unit
     override fun back() = Unit
-    override fun addStorage(preset: StorageType?, host: String?) = Unit
+    override fun addStorage(preset: StorageType?, device: DiscoveredDevice?) = Unit
     override fun skipStorage() = Unit
     override fun finish(then: Screen?) = Unit
 }
