@@ -48,6 +48,9 @@ android {
             enableSplit = false
         }
     }
+    // Les schémas exportés servent aussi aux tests de migration : sous Robolectric, MigrationTestHelper les lit dans
+    // les assets fusionnés de la variante debug (ceux du jeu « test » ne sont pas vus). Jamais dans l'APK publié.
+    sourceSets["debug"].assets.directories += "$projectDir/schemas"
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -138,6 +141,7 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.work.testing)
+    testImplementation(libs.room3.testing)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.sshd.core)
     testImplementation(libs.sshd.sftp)
