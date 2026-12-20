@@ -909,7 +909,12 @@ class DefaultSyncEngine(
                         records += stateOf(a.key, srcRel, src, dst, srcHashes[srcRel], dstHashes[dstRel], now)
                     }
                     ActionType.ForgetState -> {
-                        if (a.isDirectory) {
+                        // Un dossier encore présent des deux côtés (« … puis supprimer » : rien n'en est gardé) n'oublie
+                        // que sa propre ligne : l'état de ses fichiers sert encore à reconnaître une copie déjà faite
+                        // dont la suppression a échoué. Un dossier disparu d'un côté oublie tout son contenu.
+                        if (a.isDirectory && a.source != null && a.destination != null) {
+                            db.fileStates().delete(jobId, a.key)
+                        } else if (a.isDirectory) {
                             db.fileStates().deleteTree(jobId, a.key, likePrefix(a.key))
                         } else {
                             db.fileStates().delete(jobId, a.key)

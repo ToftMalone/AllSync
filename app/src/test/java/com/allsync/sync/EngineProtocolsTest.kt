@@ -5,6 +5,7 @@ import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.SyncMethod
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +71,26 @@ class EngineFtpLikeTest : EngineTestBase() {
         assertEquals("A-nouveau", dst.read("/Backup/a.txt"))
         assertTrue(versions(dst, "/Backup").isEmpty())
         assertTrue(dst.files.keys.none { it.contains("allsync") })
+    }
+
+    @Test
+    fun `envoyer puis supprimer sans setModified - suppression ratee deux fois dans un sous-dossier, puis supprime sans conflit`() {
+        dst.now = T1 + 7 * 3_600_000 // la date du distant est celle de l'envoi
+        src.write("/Photos/sub/a.jpg", "AAA", T1)
+        val id = job(SyncMethod.SendThenDelete)
+        hooks.delete = { p -> if (p == "/Photos/sub/a.jpg") throw StorageException(StorageError.AccessDenied(p)) }
+        assertEquals(RunState.Partial, sync(id).state)
+        assertTrue("copie enregistrée", states(id).any { it.key == "sub/a.jpg" })
+        // Le dossier « sub », identique, n'oublie que sa propre ligne : l'état de la copie de a.jpg reste.
+        assertEquals(RunState.Partial, sync(id).state)
+        assertTrue("l'état de la copie survit à l'oubli du dossier", states(id).any { it.key == "sub/a.jpg" })
+        hooks.delete = null
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertTrue(conflicts(id).isEmpty())
+        assertEquals(null, src.read("/Photos/sub/a.jpg"))
+        assertEquals("AAA", dst.read("/Backup/sub/a.jpg"))
+        assertEquals("pas recopié", 0, run(out.runId).sent)
     }
 }
 
