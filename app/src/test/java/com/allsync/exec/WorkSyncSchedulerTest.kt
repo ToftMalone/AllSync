@@ -183,6 +183,24 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
+    fun resuming_an_automatic_sync_keeps_wifi_only_and_charging() = runBlocking {
+        settings.value = AppSettings(mobileData = com.allsync.data.MobileDataUse.Always)
+        val auto = insertJob(wifiOnly = true)
+        db.jobs().upsert(db.jobs().get(auto)!!.copy(chargingOnly = true))
+        val manual = insertJob(wifiOnly = true)
+        db.runs().insert(RunEntity(jobId = auto, trigger = "Scheduled", state = "Interrupted", startedAt = 1))
+        db.runs().insert(RunEntity(jobId = manual, trigger = "Manual", state = "Interrupted", startedAt = 2))
+        scheduler.resumeUnfinished { false }
+        val a = infos(WorkSyncScheduler.resumeName(auto)).single().constraints
+        assertTrue(a.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        assertTrue(a.requiresCharging())
+        // Lancée par l'utilisateur : le réseau seulement (données mobiles permises par les réglages).
+        val m = infos(WorkSyncScheduler.resumeName(manual)).single().constraints
+        assertFalse(m.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        assertFalse(m.requiresCharging())
+    }
+
+    @Test
     fun rescheduling_registers_the_daily_maintenance() = runBlocking {
         scheduler.rescheduleAll()
         assertEquals(1, infos(WorkSyncScheduler.MAINTENANCE).size)

@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import com.allsync.data.AppSettings
 import com.allsync.data.MobileDataUse
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.enumOr
 import com.allsync.data.db.toModel
 import com.allsync.data.model.Job
 import com.allsync.data.model.RunTrigger
@@ -67,8 +68,17 @@ data class SyncConstraints(
             return SyncConstraints(network, job.triggers.chargingOnly, requiresBatteryNotLow = true)
         }
 
-        /** Reprise d'une synchro interrompue : le réseau seulement (l'utilisateur l'avait lancée). */
-        fun forResume(sourceType: StorageType?, destinationType: StorageType?, settings: AppSettings): SyncConstraints {
+        /**
+         * Reprise d'une synchro interrompue. Lancée par l'utilisateur ([job] null) : le réseau seulement. Automatique
+         * (planifiée, « nouveau fichier ») : les contraintes du job, « Seulement en Wi-Fi » et « en charge » compris.
+         */
+        fun forResume(
+            sourceType: StorageType?,
+            destinationType: StorageType?,
+            settings: AppSettings,
+            job: Job? = null,
+        ): SyncConstraints {
+            if (job != null) return of(job, sourceType, destinationType, settings).copy(requiresBatteryNotLow = false)
             val local = sourceType == StorageType.PHONE && destinationType == StorageType.PHONE
             val network = when {
                 local -> NetworkType.NOT_REQUIRED
@@ -270,8 +280,11 @@ class WorkSyncScheduler(
         val source = db.storages().get(job.sourceStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
             db.storages().get(job.destinationStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+        // La synchro interrompue était-elle automatique ? Ses contraintes la suivent alors dans la reprise.
+        val interrupted = db.runs().unfinishedForJob(jobId)?.let { enumOr(it.trigger, RunTrigger.Manual) }
+        val automatic = interrupted == RunTrigger.Scheduled || interrupted == RunTrigger.NewFile
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(SyncConstraints.forResume(source, destination, s).toWork())
+            .setConstraints(SyncConstraints.forResume(source, destination, s, job.toModel().takeIf { automatic }).toWork())
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .setInputData(SyncWorker.input(jobId, RunTrigger.Resume))
