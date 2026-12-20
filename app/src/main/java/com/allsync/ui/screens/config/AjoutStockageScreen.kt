@@ -377,6 +377,10 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                 placeholder = stringResource(R.string.cfg_add_share_hint),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
             )
+            FieldHint(stringResource(R.string.cfg_add_share_help))
+        }
+        Appear(type == StorageType.SFTP) {
+            FieldHint(stringResource(R.string.cfg_add_sftp_base_help))
         }
         Appear(type == StorageType.SMB) {
             FilledField(
@@ -451,6 +455,12 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
 
 @Composable
 private fun Spacer12() = Box(Modifier.height(12.dp))
+
+/** Aide sous un champ (13/18, `onSurfaceVariant`), comme les sous-titres des maquettes. */
+@Composable
+private fun FieldHint(text: String) {
+    Text(text, Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), style = rf(13, 18), color = cs.onSurfaceVariant)
+}
 
 /**
  * Un champ propre à certains types : dépli et fondu (`AppearSection` d'ART), précédé des 12 dp d'écart du formulaire.

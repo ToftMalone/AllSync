@@ -119,6 +119,8 @@
     <string name="cfg_add_port">Port</string>
     <string name="cfg_add_share">Partage</string>
     <string name="cfg_add_share_hint">photos</string>
+    <string name="cfg_add_share_help">Partage ou Partage/sous-dossier</string>
+    <string name="cfg_add_sftp_base_help">Les dossiers partent de celui où le compte arrive à la connexion.</string>
     <string name="cfg_add_url">Adresse WebDAV</string>
     <string name="cfg_add_url_hint" tools:ignore="Typos">https://cloud.exemple.fr/remote.php/dav/files/moi</string>
     <string name="cfg_add_user">Utilisateur</string>
