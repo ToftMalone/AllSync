@@ -6,12 +6,15 @@
 
 1. **Icônes pleines ou au trait** : les maquettes dessinent toutes les icônes au trait (badges de stockage, listes, en-têtes, dock). La SPEC et ART mettent des icônes pleines sur les formes (`ShapedIcon filled = true`) et dans le dock. Les deux relecteurs ne recommandent pas la même chose.
    *Reco : suivre la maquette, donc au trait partout (`filled = false`). C'est une ligne dans `StorageShapedIcon` plus le dock. Seul l'onglet actif du dock reste plein, comme le fait M3.*
+   ✅ **Décidé : comme All Radio Tools.** Pleines sur les formes et pastilles de couleur (badges de stockage, vignettes de liste, ronds d'icône), dans les boutons pleins ou tonals, les puces d'état, les bandeaux d'erreur et l'onglet actif du dock ; au trait ailleurs (onglets inactifs, boutons d'en-tête, icônes nues des lignes de liste, chevrons). Même police, graisse 400, mêmes tailles. Règle dans la KDoc de `Symbol`.
 2. **Glyphes Material Symbols plutôt que Lucide** : les chevrons sont plus petits, `terminal` est encadré, `wifi` est plein et `sync` est dessiné autrement.
    *Reco : garder Material Symbols comme le prévoit la SPEC, sauf le chevron « retour », à remplacer par `arrow_back_ios_new` ou à dessiner à 28 dp pour approcher la taille de la maquette.*
 3. **Article devant le nom du stockage** : la maquette écrit « Copie vers le NAS », « à copier vers le NAS », « Renommé sur le NAS ». L'app insère le nom sans article (« vers NAS »).
    *Reco : un article selon le type (« le NAS », « le serveur », « le cloud », « le téléphone »), avec le nom du stockage dessous.*
+   ✅ **Décidé (« fais au mieux ») : article selon le nom.** Un nom commun (NAS, Serveur, Cloud, Téléphone, Disque, PC, Mac, Ordinateur, Box…) prend son article : « Copie vers le NAS », « Racine du NAS », « Renommé sur le Serveur FTP », « Le NAS sert à 2 jobs », « l'Ordinateur » ; un nom propre n'en prend pas : « Envoi vers Nextcloud », « NAS-MAISON est connecté ». Les libellés brefs gardent le nom seul (« NAS gagne », « NAS injoignable »). Règle dans `util/StorageArticle.kt`.
 4. **Forcer le français pour les pluriels** : Android choisit la forme du pluriel selon la langue du téléphone. En anglais, on lirait « 0 conflits ».
    *Reco : oui, forcer la langue de l'app à fr (`AppCompatDelegate`/`LocaleManager` ou contexte de l'activité).*
+   ✅ **Décidé : oui.** L'application et l'activité prennent une configuration fr-FR dans `attachBaseContext` (`util/AppLocale.kt`, API 31, sans AppCompat) ; test Robolectric « 0 conflit » sur un téléphone en anglais.
 5. **Icône de fichier** : la maquette met une page vierge (`draft`) pour le .pdf et une page à lignes (`description`) pour le .md.
    *Reco : non, garder `description` pour tous les documents.*
 6. **Dégradé sous le dock et les barres** (repris d'ART) : il estompe le bas de la 2e rangée de cartes, ce que la maquette ne montre pas.
@@ -31,6 +34,7 @@
 
 **Navigation (intégration)**
 1. Synchro terminée, « Fermer » et « Terminé » : j'ai suivi la SPEC §4.4, ils ramènent toujours à l'Accueil. L'agent proposait plutôt de revenir à l'onglet d'origine, Historique si on venait de là. *Reco : l'onglet d'origine, plus naturel.* Lequel ?
+   ✅ **Décidé : l'onglet d'origine** (Historique si on venait de là, Accueil sinon).
 2. Analyse ouverte seule (carte d'Accueil, ligne d'Historique) : le retour mène au Détail du job (SPEC §4.1) et non à l'Accueil. D'accord ?
 3. Retour depuis Job, EnCours ou Réglages : il revient à la page précédente, alors que la maquette (prototype) va toujours à l'Accueil. *Reco : page précédente.*
 4. Le message court se place à 100 dp au-dessus du bas sur les pages, à 108 dp au-dessus du dock. D'accord ?
@@ -85,10 +89,11 @@
 31. Brouillon vide depuis le FAB. *Reco : préremplir Téléphone en source, sans deviner le nom.*
 32. Titre en modification : « Modifier le job » (non dessiné). *Reco : oui, ou le nom du job.*
 33. Dialogue « Abandonner ce job ? » ou « … les modifications ? », affiché seulement si le brouillon a changé. *Reco : oui.*
-34. Avertissement Miroir : bandeau `errorContainer` plutôt qu'un dialogue. *Reco : bandeau.*
-35. Planifier : la ligne ouvre la feuille des intervalles, l'interrupteur active ou coupe, et le sous-titre devient « Désactivé ». *Reco : oui.*
-36. Notifier à la fin : 3 choix, l'interrupteur bascule entre Jamais et « en cas d'erreur ». *Reco : oui.*
+34. Avertissement Miroir : bandeau `errorContainer` plutôt qu'un dialogue. *Reco : bandeau.* ✅ Confirmé (voir 50).
+35. Planifier : la ligne ouvre la feuille des intervalles, l'interrupteur active ou coupe, et le sous-titre devient « Désactivé ». *Reco : oui.* ✅ Confirmé (voir 50).
+36. Notifier à la fin : 3 choix, l'interrupteur bascule entre Jamais et « en cas d'erreur ». *Reco : oui.* ✅ Confirmé (voir 50).
 37. Anciennes versions : curseur de 0 à 10. La ligne reste visible en Sauvegarde, comme sur la maquette, alors que la SPEC Q27 propose de la masquer. *Reco : la masquer ?*
+    ✅ Curseur 0 à 10 confirmé (voir 50) ; rien n'a changé, la ligne reste donc visible en Sauvegarde.
 38. Libellés de conflit : « Téléphone gagne », « NAS gagne », avec le nom du stockage. *Reco : oui.*
 39. Boîte de motifs vide : ajouter le texte d'aide « Tous les fichiers » ? *Reco : oui.*
 40. Titres de stockage : « Serveur · SFTP » partout, ou le type seulement pour le NAS ? Même question pour les tuiles d'Ajouter un stockage : noms de protocole, ou NAS, Serveur, Cloud perso ? *Reco : le type partout.*
@@ -97,11 +102,13 @@
 43. Après « Nouveau dossier ici », on entre dans le dossier créé. *Reco : oui.*
 44. États de Dossier non dessinés (chargement, vide, stockage injoignable). *Reco : dessiner l'état injoignable avec « Réessayer ».*
 45. Fichiers cachés : `.nomedia` est affiché comme sur la maquette, alors que la SPEC Q34 recommande de les masquer. Lequel suivre ?
+    ✅ **Décidé : les masquer** (tout nom commençant par un point).
 46. « modifié aujourd'hui » seulement pour le jour même. *Reco : oui.*
 47. Même dossier choisi en source et en destination : refuser avec un message ? *Reco : oui.*
 48. Inverser source et destination : aucune animation, faute d'équivalent dans ART. En faut-il une ?
 49. Un stockage ajouté depuis Nouveau job 1 n'est pas choisi automatiquement. *Reco : non, l'utilisateur passe par Parcourir.*
 50. Les questions 10.B (Q27, Q28, Q30 à Q34) ont été appliquées sans validation. Confirmes-tu ?
+    ✅ **Confirmé** : avertissement Miroir, politiques de conflit, intervalles de planification, filtres, versions 0 à 10, Notifier à 3 choix restent tels quels.
 
 **Suivi et réglages**
 51. Export CSV :
