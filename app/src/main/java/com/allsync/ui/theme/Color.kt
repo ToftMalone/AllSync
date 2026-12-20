@@ -120,7 +120,7 @@ private val BaseAccents = mapOf(
 )
 
 /** Teinte de base de [StorageColors.warning], harmonisée comme celles des stockages. */
-private val WarningBase = Color(0xFF8B5000)
+private val WarningBase = Color(0xFFC25E00)
 
 val StorageColorsLight = StorageColors(
     phone = AccentRoles(Color(0xFF3A5BA9), Color.White, Color(0xFFDAE2FF), Color(0xFF001946), track = Color(0xFFB9C8F5)),
@@ -158,7 +158,10 @@ fun harmonizedStorageColors(primary: Color, dark: Boolean): StorageColors {
         sftp = roles(BaseAccents.getValue(StorageType.SFTP)),
         webdav = roles(BaseAccents.getValue(StorageType.WEBDAV)),
         ftp = roles(BaseAccents.getValue(StorageType.FTP)),
-        warning = roles(WarningBase),
+        // En clair, l'accent tonal 40 tire sur le brun : on garde la teinte harmonisée elle-même, plus vive.
+        warning = roles(WarningBase).let { r ->
+            if (dark) r else r.copy(accent = Color(MaterialColors.harmonize(WarningBase.toArgb(), primary.toArgb())), onAccent = Color.White)
+        },
     )
 }
 
