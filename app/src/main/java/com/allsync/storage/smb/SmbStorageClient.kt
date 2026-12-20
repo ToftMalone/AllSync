@@ -506,20 +506,25 @@ class SmbStorageClient(
         }
     }
 
-    /** Ouvre la socket avec un délai de 30 s (smbj appelle `createSocket(host, port)` sans délai). */
+    /**
+     * Ouvre la socket avec un délai de 30 s (smbj appelle `createSocket(host, port)` sans délai), et sans l'algorithme de
+     * Nagle : smbj envoie l'en-tête de 4 octets à part du corps des requêtes de plus de 9 000 octets, et la fin de chaque
+     * écriture attendait alors l'accusé retardé du serveur (jusqu'à ~40 ms par requête).
+     */
     private object ConnectTimeoutSocketFactory : SocketFactory() {
-        override fun createSocket(): Socket = Socket()
+        private fun socket() = Socket().apply { tcpNoDelay = true }
+        override fun createSocket(): Socket = socket()
         override fun createSocket(host: String, port: Int): Socket =
-            Socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
+            socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
         override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-            Socket().apply {
+            socket().apply {
                 bind(InetSocketAddress(localHost, localPort))
                 connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
             }
         override fun createSocket(host: InetAddress, port: Int): Socket =
-            Socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
+            socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
         override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
-            Socket().apply {
+            socket().apply {
                 bind(InetSocketAddress(localAddress, localPort))
                 connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
             }
