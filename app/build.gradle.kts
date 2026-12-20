@@ -100,6 +100,9 @@ tasks.withType<Test>().configureEach {
     systemProperty("allsync.screens.dir", benchDir.get().asFile.absolutePath)
     // Le banc rend 17 écrans en graphisme natif : il lui faut de la place.
     maxHeapSize = "3g"
+    // Les serveurs de test embarqués (MINA SSHD, FtpServer) créent des noms accentués : il faut un système de
+    // fichiers en UTF-8, même quand la machine de build tourne en locale POSIX.
+    environment("LC_ALL", "C.UTF-8")
 }
 
 dependencies {
