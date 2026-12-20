@@ -599,6 +599,14 @@ class DefaultSyncEngine(
         private val usedTemps = HashSet<Pair<FileComparator.SideKind, String>>()
         /** Dossiers (relatifs) d'où « … puis supprimer » a retiré un fichier : supprimés en fin d'exécution s'ils sont vides. */
         private val emptiedFolders = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
+        /**
+         * Dossiers dont on sait, pendant cette exécution, qu'ils existent (vus au parcours, créés par une action
+         * « dossier » ou par une copie), par côté et clé de comparaison du chemin complet : une copie n'appelle `mkdirs`
+         * qu'une fois par dossier au lieu d'une fois par fichier (en SMB, `mkdirs` revoit chaque niveau du chemin).
+         * Un dossier supprimé par l'exécution en sort ; un dossier supprimé par quelqu'un d'autre est recréé par
+         * [copyFile] quand l'envoi échoue.
+         */
+        private val knownDirs = HashSet<Pair<FileComparator.SideKind, String>>()
         private val errorKinds = HashMap<FileErrorKind, Int>()
         private var noSpaceStreak = 0
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
@@ -712,6 +720,8 @@ class DefaultSyncEngine(
                     val dstLeft = if (setup.writesDestination) r.dstScan.leftovers else emptyList()
                     leftovers = srcLeft.map { s.src to it } + dstLeft.map { s.dst to it }
                     notes = scanNotes(r.srcScan, s.src) + scanNotes(r.dstScan, s.dst)
+                    r.srcScan.items.values.forEach { if (it.isDirectory) knowDir(s.src, it.entry.path) }
+                    r.dstScan.items.values.forEach { if (it.isDirectory) knowDir(s.dst, it.entry.path) }
                 }
             } catch (e: PlanFailure) {
                 return failed(e.failure)
@@ -1125,6 +1135,32 @@ class DefaultSyncEngine(
             db.fileStates().upsert(stateOf(key, path, src, dst, hashFrom, hashFrom, clock()))
         }
 
+        private fun dirKey(side: Side, path: String) = side.kind to (if (side.caps.caseInsensitive) path.lowercase() else path)
+
+        /** Note que [path] existe sur [side], avec ses parents jusqu'à la racine du job (`mkdirs` les a créés aussi). */
+        private fun knowDir(side: Side, path: String) {
+            var p = path
+            while (true) {
+                if (!knownDirs.add(dirKey(side, p))) return
+                if (StoragePaths.relativize(side.root, p).isNullOrEmpty()) return
+                p = StoragePaths.parent(p)
+            }
+        }
+
+        /** [path] et tout ce qu'il contenait ne sont plus sûrs d'exister sur [side]. */
+        private fun forgetDir(side: Side, path: String) {
+            val (kind, key) = dirKey(side, path)
+            knownDirs.removeAll { it.first == kind && (it.second == key || it.second.startsWith("$key/")) }
+        }
+
+        /** Crée le dossier [path] de [side] s'il n'est pas déjà connu ; renvoie vrai s'il l'était (aucun appel). */
+        private suspend fun ensureDir(side: Side, path: String): Boolean {
+            if (dirKey(side, path) in knownDirs) return true
+            side.client.mkdirs(path)
+            knowDir(side, path)
+            return false
+        }
+
         private suspend fun mkdirAction(a: PlannedAction, to: Side): ItemResult {
             val s = session!!
             val rel = a.path
@@ -1132,6 +1168,7 @@ class DefaultSyncEngine(
             to.client.mkdirs(to.abs(rel))
             val other = if (to === s.dst) s.src else s.dst
             val here = to.client.stat(to.abs(rel)) ?: return ItemResult.Failed(FileErrorKind.Other, "dossier non créé", null)
+            if (here.isDirectory) knowDir(to, to.abs(rel))
             val there = other.client.stat(other.abs(rel)) ?: RemoteEntry(other.abs(rel), true)
             val (src, dst) = if (to === s.dst) there to here else here to there
             if (src.isDirectory && dst.isDirectory) {
@@ -1155,6 +1192,7 @@ class DefaultSyncEngine(
                 return ItemResult.Skipped("modifié depuis l'analyse")
             }
             if (current.isDirectory) {
+                forgetDir(on, on.abs(rel))
                 try {
                     on.client.delete(on.abs(rel))
                 } catch (e: StorageException) {
@@ -1447,7 +1485,8 @@ class DefaultSyncEngine(
 
             // 2-3. Temporaire.
             val parentRel = toRel.substringBeforeLast('/', "")
-            if (parentRel.isNotEmpty()) to.client.mkdirs(to.abs(parentRel))
+            val parentPath = to.abs(parentRel)
+            val parentKnown = parentRel.isNotEmpty() && ensureDir(to, parentPath)
             val tempName = tempName(name, to.caps.maxNameBytes)
             val tempRel = if (parentRel.isEmpty()) tempName else "$parentRel/$tempName"
             val tempPath = to.abs(tempRel)
@@ -1462,16 +1501,31 @@ class DefaultSyncEngine(
             if (item != null) {
                 db.runs().updateItem(item.id, ItemStatus.Pending.name, offset, tempPath, null, null, clock())
             }
-            val digest = if (hashing) MessageDigest.getInstance("SHA-256") else null
-            if (offset < src.size || src.size == 0L) {
+            var digest = if (hashing) MessageDigest.getInstance("SHA-256") else null
+            suspend fun transfer(base: Long) {
                 val job = currentCoroutineContext()[Job]
-                val base = offset
-                val input = from.client.openRead(from.abs(fromRel), offset)
+                val input = from.client.openRead(from.abs(fromRel), base)
                 try {
                     val stream = TransferInputStream(input, digest, job, control.paused) { n -> progress.live(base + n) }
-                    to.client.upload(tempPath, stream, src.size - offset, append = offset > 0)
+                    to.client.upload(tempPath, stream, src.size - base, append = base > 0)
                 } finally {
                     runCatching { input.close() }
+                }
+            }
+            if (offset < src.size || src.size == 0L) {
+                try {
+                    transfer(offset)
+                } catch (e: StorageException) {
+                    // Dossier vu au parcours ou créé plus tôt dans l'exécution, puis supprimé entre-temps par quelqu'un
+                    // d'autre : on le recrée et on recommence l'envoi, comme quand `mkdirs` passait à chaque fichier.
+                    if (!parentKnown || e.error.connectionLevel) throw e
+                    forgetDir(to, parentPath)
+                    if (to.client.stat(parentPath)?.isDirectory == true) throw e
+                    ensureDir(to, parentPath)
+                    offset = 0
+                    digest = if (hashing) MessageDigest.getInstance("SHA-256") else null
+                    progress.live(0)
+                    transfer(0)
                 }
             }
 
@@ -1612,6 +1666,7 @@ class DefaultSyncEngine(
                     val path = side.abs(rel)
                     if (side.client.stat(path)?.isDirectory != true) continue
                     if (side.client.list(path).isNotEmpty()) continue
+                    forgetDir(side, path)
                     side.client.delete(path)
                     db.fileStates().deleteTree(jobId, s.key(rel), likePrefix(s.key(rel)))
                 } catch (e: StorageException) {
