@@ -204,6 +204,8 @@ class Migration1To2Test {
         // Non finies : abandonnées (leur plan suit l'ancien sens), seules les erreurs restent consultables.
         assertEquals(listOf("Cancelled", "800", "1", "10", "5", "50", "100", "200", null), runs[5])
         assertEquals("Cancelled", runs[6]!![0])
+        // Le compteur des fichiers déplacés existe, à 0 pour l'historique de la v0.1.
+        assertEquals(listOf("0"), c.rows("SELECT DISTINCT moved FROM runs") { st -> st.getText(0) })
         assertEquals(listOf(3L), c.rows("SELECT id FROM run_items ORDER BY id") { it.getLong(0) })
         c.close()
     }

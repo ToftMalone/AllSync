@@ -248,6 +248,7 @@ fun RunEntity.toHistoryEntry(): HistoryEntry {
         retryAt = retryAt?.toLocalDateTime(),
         nextRunAt = nextRunAt?.toLocalDateTime(),
         deleted = deleted,
+        moved = moved,
         mainErrorKind = mainErrorKind?.let { enumOr(it, FileErrorKind.Other) },
     )
 }

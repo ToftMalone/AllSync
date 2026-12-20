@@ -1023,6 +1023,8 @@ class DefaultSyncEngine(
             val received = done && !a.isDirectory && (a.type == ActionType.CopyToSource ||
                 (a.type == ActionType.MoveToSource && moved) || (a.type == ActionType.KeepBoth && setup.receives))
             val deleted = done && (a.type == ActionType.DeleteOnDestination || a.type == ActionType.DeleteOnSource)
+            // Un déplacement fini a supprimé le fichier du côté qui envoie, même si sa copie était déjà faite.
+            val movedFile = done && !a.isDirectory && (a.type == ActionType.MoveToDestination || a.type == ActionType.MoveToSource)
             val bytes = if (done) a.size else 0
             run = run.copy(
                 doneFiles = run.doneFiles + 1,
@@ -1032,6 +1034,7 @@ class DefaultSyncEngine(
                 received = run.received + if (received) 1 else 0,
                 receivedBytes = run.receivedBytes + if (received) bytes else 0,
                 deleted = run.deleted + if (deleted) 1 else 0,
+                moved = run.moved + if (movedFile) 1 else 0,
                 errors = run.errors + if (result is ItemResult.Failed) 1 else 0,
             )
             db.runs().upsert(run)

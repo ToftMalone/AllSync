@@ -173,6 +173,8 @@ object Migration1To2 : Migration(1, 2) {
             """.trimIndent(),
         )
 
+        // runs : nouveau compteur des fichiers déplacés (« … puis supprimer »), 0 pour l'historique v0.1.
+        connection.execSQL("ALTER TABLE runs ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
         // runs : historique des jobs échangés (envoyé = du téléphone vers le distant).
         connection.execSQL(
             """

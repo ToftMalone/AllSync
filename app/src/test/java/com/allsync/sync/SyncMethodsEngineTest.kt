@@ -64,6 +64,7 @@ class SyncMethodsEngineTest : EngineTestBase() {
         assertTrue("jamais la racine du job", "/Photos" in src.dirs)
         assertTrue("un dossier déjà vide n'est pas touché", "/Photos/vide" in src.dirs)
         assertEquals(3, run(out.runId).sent)
+        assertEquals("trois fichiers déplacés", 3, run(out.runId).moved)
         assertTrue("rien n'est gardé : les fichiers ne sont plus sur le téléphone", states(id).none { !it.isDirectory })
 
         // Rien de plus à faire, et ce qui n'est que sur le distant n'est jamais rapatrié.
@@ -148,6 +149,7 @@ class SyncMethodsEngineTest : EngineTestBase() {
         assertNull(src.read("/Photos/a.txt"))
         assertEquals("", dst.read("/Backup/a.txt"))
         assertEquals("pas compté comme envoyé", 0, run(out.runId).sent)
+        assertEquals("mais compté comme déplacé : il a bien été supprimé du téléphone", 1, run(out.runId).moved)
     }
 
     @Test

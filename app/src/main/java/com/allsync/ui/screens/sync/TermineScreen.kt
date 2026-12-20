@@ -184,14 +184,14 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
     val de = remote?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.create_remote_de)
     val moves = method?.deletesAfterTransfer == true
     val sent = StatTileData(
-        formatCount(e.sent),
-        if (moves) pluralStringResource(R.plurals.sync_done_sent_moved, e.sent, e.sent, formatBytes(e.sentBytes))
+        formatCount(if (moves) e.moved else e.sent),
+        if (moves) pluralStringResource(R.plurals.sync_done_sent_moved, e.moved, e.moved, formatBytes(e.sentBytes))
         else pluralStringResource(R.plurals.sync_done_sent, e.sent, e.sent, formatBytes(e.sentBytes)),
         phone.container, phone.onContainer,
     )
     val received = StatTileData(
-        formatCount(e.received),
-        if (moves) pluralStringResource(R.plurals.sync_done_received_moved, e.received, e.received, formatBytes(e.receivedBytes))
+        formatCount(if (moves) e.moved else e.received),
+        if (moves) pluralStringResource(R.plurals.sync_done_received_moved, e.moved, e.moved, formatBytes(e.receivedBytes))
         else pluralStringResource(R.plurals.sync_done_received, e.received, e.received, formatBytes(e.receivedBytes)),
         webdav.container, webdav.onContainer,
     )

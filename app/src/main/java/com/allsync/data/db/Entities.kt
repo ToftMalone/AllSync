@@ -163,6 +163,8 @@ data class RunEntity(
     val received: Int = 0,
     @ColumnInfo(name = "received_bytes") val receivedBytes: Long = 0,
     val deleted: Int = 0,
+    /** Fichiers déplacés (« … puis supprimer ») : copie vérifiée puis suppression du côté qui envoie, copie déjà faite comprise. */
+    @ColumnInfo(defaultValue = "0") val moved: Int = 0,
     val conflicts: Int = 0,
     val errors: Int = 0,
     val unchanged: Int = 0,

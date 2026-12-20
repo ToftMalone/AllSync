@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "c326647f5d7c15e8a5f69d7e55834236",
+    "identityHash": "e6e7aa9c60859e40297440886d10afbc",
     "entities": [
       {
         "tableName": "storages",
@@ -448,7 +448,7 @@
       },
       {
         "tableName": "runs",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `job_id` INTEGER NOT NULL, `trigger` TEXT NOT NULL, `state` TEXT NOT NULL, `phase` TEXT NOT NULL, `started_at` INTEGER NOT NULL, `ended_at` INTEGER, `total_files` INTEGER NOT NULL, `done_files` INTEGER NOT NULL, `total_bytes` INTEGER NOT NULL, `done_bytes` INTEGER NOT NULL, `sent` INTEGER NOT NULL, `sent_bytes` INTEGER NOT NULL, `received` INTEGER NOT NULL, `received_bytes` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `conflicts` INTEGER NOT NULL, `errors` INTEGER NOT NULL, `unchanged` INTEGER NOT NULL, `ignored` INTEGER NOT NULL, `source_files` INTEGER NOT NULL, `source_bytes` INTEGER NOT NULL, `destination_bytes` INTEGER NOT NULL, `failure_kind` TEXT, `failure_storage_id` INTEGER, `failure_detail` TEXT, `main_error_kind` TEXT, `retry_at` INTEGER, `next_run_at` INTEGER, `resume_of` INTEGER, FOREIGN KEY(`job_id`) REFERENCES `jobs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `job_id` INTEGER NOT NULL, `trigger` TEXT NOT NULL, `state` TEXT NOT NULL, `phase` TEXT NOT NULL, `started_at` INTEGER NOT NULL, `ended_at` INTEGER, `total_files` INTEGER NOT NULL, `done_files` INTEGER NOT NULL, `total_bytes` INTEGER NOT NULL, `done_bytes` INTEGER NOT NULL, `sent` INTEGER NOT NULL, `sent_bytes` INTEGER NOT NULL, `received` INTEGER NOT NULL, `received_bytes` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, `moved` INTEGER NOT NULL DEFAULT 0, `conflicts` INTEGER NOT NULL, `errors` INTEGER NOT NULL, `unchanged` INTEGER NOT NULL, `ignored` INTEGER NOT NULL, `source_files` INTEGER NOT NULL, `source_bytes` INTEGER NOT NULL, `destination_bytes` INTEGER NOT NULL, `failure_kind` TEXT, `failure_storage_id` INTEGER, `failure_detail` TEXT, `main_error_kind` TEXT, `retry_at` INTEGER, `next_run_at` INTEGER, `resume_of` INTEGER, FOREIGN KEY(`job_id`) REFERENCES `jobs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -544,6 +544,13 @@
             "columnName": "deleted",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "moved",
+            "columnName": "moved",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           },
           {
             "fieldPath": "conflicts",
@@ -899,7 +906,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c326647f5d7c15e8a5f69d7e55834236')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e6e7aa9c60859e40297440886d10afbc')"
     ]
   }
 }
