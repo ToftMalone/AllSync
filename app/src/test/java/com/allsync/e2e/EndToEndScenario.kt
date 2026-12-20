@@ -1,0 +1,355 @@
+package com.allsync.e2e
+
+import android.app.Application
+import com.allsync.data.RealRepository
+import com.allsync.data.config.ConfigTransfer
+import com.allsync.data.config.ImportResult
+import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.runState
+import com.allsync.data.db.toModel
+import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.ConflictPolicy
+import com.allsync.data.model.Endpoint
+import com.allsync.data.model.Job
+import com.allsync.data.model.JobOptions
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageTestResult
+import com.allsync.data.model.SyncMode
+import com.allsync.data.model.Triggers
+import com.allsync.discovery.DeviceDiscovery
+import com.allsync.exec.InProcessSyncLauncher
+import com.allsync.exec.RunRegistry
+import com.allsync.exec.SyncNotifier
+import com.allsync.exec.SyncRunner
+import com.allsync.exec.SyncScheduler
+import com.allsync.secrets.InMemorySecretStore
+import com.allsync.storage.DefaultStorageClientFactory
+import com.allsync.storage.StorageClient
+import com.allsync.storage.StorageSecret
+import com.allsync.sync.DefaultSyncEngine
+import com.allsync.sync.RunControl
+import com.allsync.sync.RunState
+import com.allsync.sync.StopReason
+import com.allsync.sync.SyncRequest
+import com.allsync.system.SystemStatus
+import com.allsync.data.model.RunTrigger
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * Bout en bout : un vrai job, du dossier « Téléphone » (un dossier temporaire servi par le vrai client local) vers un
+ * vrai serveur, à travers RealRepository + Room + DefaultSyncEngine + le vrai client du protocole. Chaque sous-classe
+ * fournit le serveur ([remoteStorage]) ; les scénarios sont les mêmes pour tous les protocoles.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+abstract class EndToEndScenario {
+    /** Le stockage distant à enregistrer (sans id) et son secret. */
+    protected abstract fun remoteStorage(): Pair<Storage, StorageSecret?>
+
+    /** Dossier du job sur le serveur (vide ou absent). */
+    protected open val remoteFolder: String = "/AllSync"
+
+    protected open fun stopServer() {}
+
+    private lateinit var scope: CoroutineScope
+    private lateinit var db: AllSyncDatabase
+    private lateinit var repo: RealRepository
+    private lateinit var registry: RunRegistry
+    private lateinit var engine: DefaultSyncEngine
+    private lateinit var clients: DefaultStorageClientFactory
+    private lateinit var phoneRoot: File
+    private val secrets = InMemorySecretStore()
+    private var remoteId = 0L
+    private var phoneId = 0L
+
+    @Before
+    fun setUp() {
+        phoneRoot = Files.createTempDirectory("allsync-phone").toFile()
+        File(phoneRoot, "DCIM").mkdirs()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        db = AllSyncDatabase.inMemory(RuntimeEnvironment.getApplication())
+        clients = DefaultStorageClientFactory(secrets, phoneRoot = { phoneRoot }, hasAllFilesAccess = { true })
+        registry = RunRegistry()
+        engine = DefaultSyncEngine(db, clients, retryDelaysMs = listOf(50, 100))
+        val runner = SyncRunner(engine, registry, SyncNotifier.None)
+        repo = RealRepository(
+            scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
+            launcher = InProcessSyncLauncher(scope, runner, registry), scheduler = SyncScheduler.None,
+            discovery = DeviceDiscovery.None, system = SystemStatus.Fixed(), config = NoConfig,
+            phoneStorageName = "Téléphone",
+        )
+        runBlocking {
+            phoneId = withTimeout(10_000) { repo.storages.first { it.isNotEmpty() } }.single().id
+            val (storage, secret) = remoteStorage()
+            // Comme dans « Ajouter un stockage » : Tester, accepter l'empreinte si le serveur en montre une, enregistrer.
+            var s = storage
+            when (val r = repo.testStorage(s, secret)) {
+                is StorageTestResult.ConfirmFingerprint -> {
+                    assertFalse(r.changed)
+                    s = s.copy(pinnedFingerprint = r.fingerprint)
+                    val again = repo.testStorage(s, secret)
+                    assertTrue("deuxième test : $again", again is StorageTestResult.Ok)
+                }
+                is StorageTestResult.Ok -> Unit
+                is StorageTestResult.Failed -> throw AssertionError("test du stockage : ${r.error}")
+            }
+            remoteId = repo.saveStorage(s, secret)
+        }
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { runBlocking { remote { c -> rmTree(c, remoteFolder) } } }
+        scope.cancel()
+        db.close()
+        phoneRoot.deleteRecursively()
+        stopServer()
+    }
+
+    // ---- Outils -----------------------------------------------------------------------------------------------------
+
+    private fun phone(rel: String) = File(phoneRoot, "DCIM/$rel")
+
+    private fun writePhone(rel: String, content: String, ageSeconds: Long = 0) {
+        val f = phone(rel)
+        f.parentFile!!.mkdirs()
+        f.writeText(content)
+        f.setLastModified(System.currentTimeMillis() - ageSeconds * 1000)
+    }
+
+    private suspend fun <T> remote(block: suspend (StorageClient) -> T): T {
+        val s = db.storages().get(remoteId)!!.toModel()
+        return clients.create(s).use { block(it) }
+    }
+
+    private suspend fun readRemote(rel: String): String? = remote { c ->
+        val p = "$remoteFolder/$rel"
+        if (c.stat(p) == null) null else c.openRead(p).use { it.readBytes().decodeToString() }
+    }
+
+    private suspend fun writeRemote(rel: String, content: String) = remote { c ->
+        val bytes = content.toByteArray()
+        c.upload("$remoteFolder/$rel", ByteArrayInputStream(bytes), bytes.size.toLong())
+        c.setModified("$remoteFolder/$rel", System.currentTimeMillis() + 5_000)
+    }
+
+    private suspend fun deleteRemote(rel: String) = remote { c -> c.delete("$remoteFolder/$rel") }
+
+    private suspend fun rmTree(c: StorageClient, path: String) {
+        val e = c.stat(path) ?: return
+        if (e.isDirectory) c.list(path).forEach { rmTree(c, it.path) }
+        c.delete(path)
+    }
+
+    private suspend fun newJob(mode: SyncMode, policy: ConflictPolicy = ConflictPolicy.Ask): Long = repo.saveJob(
+        Job(
+            id = 0, name = "Photos", source = Endpoint(phoneId, "/DCIM"), destination = Endpoint(remoteId, remoteFolder),
+            mode = mode, triggers = Triggers(scheduled = false), options = JobOptions(conflictPolicy = policy),
+        ),
+    )
+
+    /** « Synchroniser » sur l'écran du job, puis attend la fin ; renvoie l'état final et l'id de l'exécution. */
+    private suspend fun sync(jobId: Long): Pair<RunState, Long> {
+        val before = db.jobs().get(jobId)?.lastRunId
+        repo.startSync(jobId)
+        return withTimeout(120_000) {
+            while (true) {
+                val job = db.jobs().get(jobId)!!
+                if (job.lastRunId != null && job.lastRunId != before && !registry.isRunning(jobId)) {
+                    val run = db.runs().get(job.lastRunId!!)!!
+                    return@withTimeout run.runState() to run.id
+                }
+                delay(50)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            error("jamais")
+        }
+    }
+
+    private suspend fun pendingConflicts(jobId: Long) = db.conflicts().forJob(jobId).filter { it.choice == null }
+
+    // ---- Scénarios --------------------------------------------------------------------------------------------------
+
+    @Test
+    fun bidirectionnelPremiereSynchroPuisChangementsDesDeuxCotesPuisConflit() = runBlocking {
+        writePhone("a.jpg", "photo A", ageSeconds = 3600)
+        writePhone("2026/b.jpg", "photo B", ageSeconds = 3600)
+        val jobId = newJob(SyncMode.Bidirectionnel)
+
+        // Première synchro : tout part vers le serveur.
+        val (s1, _) = sync(jobId)
+        assertEquals(RunState.Success, s1)
+        assertEquals("photo A", readRemote("a.jpg"))
+        assertEquals("photo B", readRemote("2026/b.jpg"))
+        assertNull("rien d'interne visible", readRemote("a.jpg.allsync-part"))
+
+        // Changements des deux côtés, sur des fichiers différents.
+        writePhone("a.jpg", "photo A modifiée sur le téléphone")
+        writeRemote("2026/b.jpg", "photo B modifiée sur le serveur")
+        writeRemote("c.txt", "nouveau sur le serveur")
+        val (s2, _) = sync(jobId)
+        assertEquals(RunState.Success, s2)
+        assertEquals("photo A modifiée sur le téléphone", readRemote("a.jpg"))
+        assertEquals("photo B modifiée sur le serveur", phone("2026/b.jpg").readText())
+        assertEquals("nouveau sur le serveur", phone("c.txt").readText())
+
+        // Rien n'a changé : une synchro de plus ne copie rien.
+        val (s3, r3) = sync(jobId)
+        assertEquals(RunState.Success, s3)
+        val run3 = db.runs().get(r3)!!
+        assertEquals(0, run3.sent + run3.received)
+
+        // Le même fichier modifié des deux côtés : conflit « À trancher », aucun des deux n'est écrasé.
+        writePhone("a.jpg", "version téléphone, plus longue")
+        writeRemote("a.jpg", "version serveur")
+        val (s4, _) = sync(jobId)
+        assertEquals(RunState.Conflicts, s4)
+        val conflicts = pendingConflicts(jobId)
+        assertEquals(listOf("/a.jpg"), conflicts.map { it.path.let { p -> if (p.startsWith("/")) p else "/$p" } })
+        assertEquals("version téléphone, plus longue", phone("a.jpg").readText())
+        assertEquals("version serveur", readRemote("a.jpg"))
+
+        // Trancher « Les deux » : la version du serveur est gardée sous un autre nom, des deux côtés.
+        repo.resolveConflict(jobId, conflicts.single().id, ConflictChoice.Both)
+        withTimeout(5_000) { while (db.conflicts().forJob(jobId).any { it.choice == null }) delay(20) }
+        val (s5, _) = sync(jobId)
+        assertEquals(RunState.Success, s5)
+        assertEquals("version téléphone, plus longue", readRemote("a.jpg"))
+        assertEquals("version téléphone, plus longue", phone("a.jpg").readText())
+        val kept = phone("").listFiles()!!.map { it.name }.filter { it.startsWith("a (conflit ") }
+        assertEquals("copie du conflit côté téléphone : ${phone("").list()?.toList()}", 1, kept.size)
+        assertEquals("version serveur", phone(kept.single()).readText())
+        assertEquals("version serveur", readRemote(kept.single()))
+        assertTrue(pendingConflicts(jobId).isEmpty())
+    }
+
+    @Test
+    fun miroirSupprimeEtGardeLAncienneVersion() = runBlocking {
+        writePhone("a.jpg", "A", ageSeconds = 3600)
+        writePhone("b.jpg", "B", ageSeconds = 3600)
+        writePhone("sous/c.jpg", "C", ageSeconds = 3600)
+        val jobId = newJob(SyncMode.Miroir)
+        assertEquals(RunState.Success, sync(jobId).first)
+        assertEquals("B", readRemote("b.jpg"))
+
+        assertTrue(phone("b.jpg").delete())
+        // En Miroir, une modification côté destination est remplacée (ancienne version gardée).
+        writeRemote("a.jpg", "modifié sur le serveur")
+        assertEquals(RunState.Success, sync(jobId).first)
+        assertNull("b.jpg supprimé de la destination", readRemote("b.jpg"))
+        assertEquals("A", readRemote("a.jpg"))
+        assertEquals("C", readRemote("sous/c.jpg"))
+        // Le téléphone (source) n'est jamais touché par un Miroir.
+        assertEquals("A", phone("a.jpg").readText())
+        assertFalse(phone("b.jpg").exists())
+        // Les versions écartées sont dans .allsync/versions.
+        val versions = remote { c -> listTree(c, "$remoteFolder/.allsync/versions") }
+        assertTrue("versions : $versions", versions.any { it.contains("/b.") })
+        assertTrue("versions : $versions", versions.any { it.contains("/a.") })
+    }
+
+    @Test
+    fun sauvegardeNeSupprimeJamais() = runBlocking {
+        writePhone("a.jpg", "A", ageSeconds = 3600)
+        writePhone("b.jpg", "B", ageSeconds = 3600)
+        val jobId = newJob(SyncMode.Sauvegarde)
+        assertEquals(RunState.Success, sync(jobId).first)
+
+        assertTrue(phone("a.jpg").delete())
+        writeRemote("serveur.txt", "ajouté sur le serveur")
+        writeRemote("b.jpg", "B modifié seulement sur le serveur")
+        writePhone("d.jpg", "D")
+        assertEquals(RunState.Success, sync(jobId).first)
+        assertEquals("A reste sur la destination", "A", readRemote("a.jpg"))
+        assertEquals("ajouté sur le serveur", readRemote("serveur.txt"))
+        assertEquals("modif destination non écrasée", "B modifié seulement sur le serveur", readRemote("b.jpg"))
+        assertEquals("D", readRemote("d.jpg"))
+        // Rien ne revient vers la source.
+        assertFalse(phone("serveur.txt").exists())
+        assertEquals("B", phone("b.jpg").readText())
+    }
+
+    @Test
+    fun repriseApresInterruption() = runBlocking {
+        val count = 24
+        repeat(count) { i -> writePhone("lot/f%02d.bin".format(i), "x".repeat(20_000 + i), ageSeconds = 3600) }
+        val jobId = newJob(SyncMode.Sauvegarde)
+
+        // Une exécution arrêtée par le système (comme onStopJob) après quelques fichiers.
+        val control = RunControl()
+        var runId = 0L
+        val job = scope.launch {
+            val self = coroutineContext[kotlinx.coroutines.Job]!!
+            engine.run(SyncRequest(jobId, RunTrigger.Manual, null), control) { p ->
+                runId = p.runId
+                if (p.doneFiles >= 3 && control.stopReason == null) {
+                    control.requestStop(StopReason.System)
+                    self.cancel(CancellationException("arrêt système"))
+                }
+            }
+        }
+        job.join()
+        assertTrue(runId != 0L)
+        val interrupted = db.runs().get(runId)!!
+        assertEquals(RunState.Interrupted, interrupted.runState())
+        val copiedBefore = remote { c -> c.list("$remoteFolder/lot").count { !it.name.endsWith(".allsync-part") && !it.isDirectory } }
+        assertTrue("arrêtée en cours de route : $copiedBefore", copiedBefore in 1 until count)
+
+        // La synchro suivante reprend la même exécution et finit le travail.
+        val (state, resumedId) = sync(jobId)
+        assertEquals(RunState.Success, state)
+        assertEquals(runId, resumedId)
+        repeat(count) { i -> assertEquals("x".repeat(20_000 + i), readRemote("lot/f%02d.bin".format(i))) }
+        val leftovers = remote { c -> c.list("$remoteFolder/lot").map { it.name }.filter { it.contains("allsync") } }
+        assertEquals(emptyList<String>(), leftovers)
+    }
+
+    private suspend fun listTree(c: StorageClient, path: String): List<String> {
+        val e = c.stat(path) ?: return emptyList()
+        if (!e.isDirectory) return listOf(path)
+        return c.list(path).flatMap { listTree(c, it.path) }
+    }
+
+    @Test
+    fun analyseNEcritRienPuisSynchroniserLePlan() = runBlocking {
+        writePhone("a.jpg", "A", ageSeconds = 3600)
+        val jobId = newJob(SyncMode.Miroir)
+        repo.analyze(jobId)
+        val analysis = withTimeout(60_000) { repo.analyses.first { jobId in it } }[jobId]!!
+        assertEquals(1, analysis.toCopy)
+        assertNull("l'analyse n'écrit rien", readRemote("a.jpg"))
+        val (state, runId) = sync(jobId)
+        val run = db.runs().get(runId)!!
+        assertEquals("${run.failureKind} ${run.failureDetail}", RunState.Success, state)
+        assertNotNull(readRemote("a.jpg"))
+    }
+
+    private object NoConfig : ConfigTransfer {
+        override suspend fun export() = "{}"
+        override suspend fun import(json: String) = ImportResult(0, 0, emptyList())
+    }
+}
