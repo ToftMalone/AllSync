@@ -149,12 +149,31 @@ data class SyncPlan(
     val sourceBytes: Long,
     val destinationBytes: Long,
     val jobSignature: String,
+    /**
+     * Un remplacement coupé (`.allsync-swap-*`) attend d'être remis en place : le plan le compte comme s'il l'était,
+     * mais il ne doit pas être réutilisé tel quel par [SyncEngine.run], qui refait l'analyse après la remise en place.
+     */
+    val pendingRecovery: Boolean = false,
+    /**
+     * Vrai seulement quand l'utilisateur a lancé la synchro depuis l'écran Analyse, qui montre le nombre de
+     * suppressions : c'est la seule confirmation qui lève le garde-fou de suppression massive (§5.3).
+     */
+    val deletionsConfirmed: Boolean = false,
+    /** Fichiers vus côté destination, et premier passage du job : pour le garde-fou quand le plan est réutilisé. */
+    val destinationFiles: Int = -1,
+    val firstSync: Boolean = false,
 ) {
     /** Fichiers à transférer (« À copier »). */
     val toCopy: Int
         get() = actions.count {
             !it.isDirectory && (it.type == ActionType.CopyToDestination || it.type == ActionType.CopyToSource)
         }
+
+    /** Fichiers à supprimer côté destination ; [toDeleteOnSource] côté source. */
+    val toDeleteOnDestination: Int
+        get() = actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
+    val toDeleteOnSource: Int
+        get() = actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
 
     /** Fichiers et dossiers à supprimer. */
     val toDelete: Int

@@ -30,6 +30,7 @@ import com.allsync.storage.StoragePaths
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -231,7 +232,20 @@ class DefaultSyncEngine(
         }
         progress.update { it.copy(sourceFiles = srcScan.fileCount, sourceBytes = srcScan.bytes, destinationBytes = dstScan.bytes) }
 
-        // Garde-fou « côté vide » : l'état connaît des fichiers mais un côté n'en montre aucun.
+        // Échanges interrompus (`.allsync-swap-*`) : on remet l'original à sa place avant de comparer. L'analyse à blanc
+        // ne touche à rien : elle compte l'original comme déjà remis (sinon le fichier passerait pour supprimé).
+        var pendingRecovery = false
+        if (dryRun) {
+            val d = on(session.dst) { pendingSwaps(session, session.dst, dstScan) }
+            val s = on(session.src) { pendingSwaps(session, session.src, srcScan) }
+            pendingRecovery = d !== dstScan || s !== srcScan
+            dstScan = d
+            srcScan = s
+        } else {
+            dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan) }
+            srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan) }
+        }
+        // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en montre aucun.
         val baseFiles = base.values.count { !it.isDirectory && session.filter.accepts(it.path, false) }
         if (baseFiles > 0) {
             if (srcScan.fileCount == 0) throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
@@ -240,11 +254,6 @@ class DefaultSyncEngine(
             }
         }
 
-        // Échanges interrompus (`.allsync-swap-*`) : on remet l'original à sa place avant de comparer.
-        if (!dryRun) {
-            dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan) }
-            srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan) }
-        }
         val srcItems = srcScan
 
         // 5. Comparaison.
@@ -344,6 +353,9 @@ class DefaultSyncEngine(
             sourceBytes = srcItems.bytes,
             destinationBytes = dstScan.bytes,
             jobSignature = setup.signature,
+            pendingRecovery = pendingRecovery,
+            destinationFiles = dstScan.fileCount,
+            firstSync = base.isEmpty(),
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty())
     }
@@ -358,24 +370,34 @@ class DefaultSyncEngine(
         }
     }
 
+    /** Le nom d'origine d'un `.allsync-swap-<n>-<nom>` (chemin relatif), ou null. */
+    private fun swapTarget(swapRel: String): String? {
+        val name = StoragePaths.name(swapRel).removePrefix(GlobFilter.SWAP_PREFIX).substringAfter('-', "")
+        if (name.isEmpty()) return null
+        val parent = swapRel.substringBeforeLast('/', "")
+        return if (parent.isEmpty()) name else "$parent/$name"
+    }
+
+    private fun swapsOf(scan: SideScan) = scan.leftovers.filter { StoragePaths.name(it.rel).startsWith(GlobFilter.SWAP_PREFIX) }
+
     /**
-     * Un `.allsync-swap-<n>-<nom>` est l'original mis de côté pendant un remplacement en trois renommages : s'il n'y a plus
-     * de `<nom>`, l'échange a été coupé avant la fin et on remet l'original ; sinon il est inutile et supprimé.
+     * Un `.allsync-swap-<n>-<nom>` est l'original mis de côté pendant un remplacement : s'il n'y a plus de `<nom>`,
+     * le remplacement a été coupé avant la fin et on remet l'original ; sinon il devient une ancienne version (ou est
+     * supprimé sans versions gardées).
      */
     private suspend fun recoverSwaps(session: Session, side: Side, scan: SideScan): SideScan {
-        val swaps = scan.leftovers.filter { StoragePaths.name(it.rel).startsWith(GlobFilter.SWAP_PREFIX) }
+        val swaps = swapsOf(scan)
         if (swaps.isEmpty()) return scan
         val items = HashMap(scan.items)
         for (swap in swaps) {
-            val name = StoragePaths.name(swap.rel).removePrefix(GlobFilter.SWAP_PREFIX).substringAfter('-', "")
-            if (name.isEmpty()) continue
-            val parent = swap.rel.substringBeforeLast('/', "")
-            val rel = if (parent.isEmpty()) name else "$parent/$name"
+            val rel = swapTarget(swap.rel) ?: continue
             val key = session.key(rel)
             try {
                 if (items[key] == null && side.client.stat(side.abs(rel)) == null) {
                     side.client.rename(side.abs(swap.rel), side.abs(rel))
                     side.client.stat(side.abs(rel))?.let { if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, it) }
+                } else if (session.setup.keepVersions > 0) {
+                    moveToVersions(side, rel, swap.entry)
                 } else {
                     side.client.delete(side.abs(swap.rel))
                 }
@@ -384,6 +406,47 @@ class DefaultSyncEngine(
             }
         }
         return SideScan(items, scan.ignored, scan.leftovers - swaps.toSet(), scan.duplicates, scan.unreadable)
+    }
+
+    /** Analyse à blanc : ce que [recoverSwaps] remettrait en place, sans rien toucher. Renvoie [scan] s'il n'y a rien. */
+    private suspend fun pendingSwaps(session: Session, side: Side, scan: SideScan): SideScan {
+        val swaps = swapsOf(scan)
+        if (swaps.isEmpty()) return scan
+        val items = HashMap(scan.items)
+        var changed = false
+        for (swap in swaps) {
+            val rel = swapTarget(swap.rel) ?: continue
+            val key = session.key(rel)
+            if (items[key] != null || side.client.stat(side.abs(rel)) != null) continue
+            if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, swap.entry.copy(path = side.abs(rel)))
+            changed = true
+        }
+        return if (changed) SideScan(items, scan.ignored, scan.leftovers, scan.duplicates, scan.unreadable) else scan
+    }
+
+    /**
+     * Déplace [entry] vers `.allsync/versions/<rel>/<nom>.<AAAAMMJJ-HHmmss>.<ext>` (heure UTC) ; renvoie le nouveau
+     * chemin. [onDir] reçoit le dossier de versions (pour le tri de fin d'exécution).
+     */
+    private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry, onDir: (String) -> Unit = {}): String {
+        val dirRel = "${GlobFilter.INTERNAL_DIR}/versions/$rel"
+        val dir = on.abs(dirRel)
+        on.client.mkdirs(dir)
+        val stamp = VERSION_STAMP.format(Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC))
+        val (base, ext) = splitName(StoragePaths.name(rel))
+        var n = 1
+        while (true) {
+            val candidate = truncateName(if (n == 1) "$base.$stamp$ext" else "$base.$stamp-$n$ext", on.caps.maxNameBytes)
+            val target = StoragePaths.join(dir, candidate)
+            try {
+                on.client.rename(entry.path, target)
+                onDir(dir)
+                return target
+            } catch (e: StorageException) {
+                if (e.error !is StorageError.AlreadyExists || n > 50) throw e
+                n++
+            }
+        }
     }
 
     /** L'état enregistré ne correspond plus aux deux côtés (ou n'existe pas) : il faut l'écrire. */
@@ -538,7 +601,7 @@ class DefaultSyncEngine(
 
             // 3-5. Analyse (ou plan récent de l'écran Analyse).
             val reusable = request.plan?.takeIf {
-                !resuming && it.jobId == jobId && it.jobSignature == setup.signature &&
+                !resuming && !it.pendingRecovery && it.jobId == jobId && it.jobSignature == setup.signature &&
                     clock() - it.createdAt in 0 until SyncPlan.MAX_AGE_MS
             }
             var srcHashes: Map<String, String> = emptyMap()
@@ -997,14 +1060,18 @@ class DefaultSyncEngine(
                 copyFile(a.key, s.src, s.dst, srcRel, dstRel, srcEntry, null, checkTarget = false, item = item)
             } catch (e: Exception) {
                 // Remet la version destination à sa place si la copie n'a pas abouti.
-                runCatching {
-                    if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                withContext(NonCancellable) {
+                    runCatching {
+                        if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                    }
                 }
                 throw e
             }
             if (copied !is CopyResult.Copied) {
-                runCatching {
-                    if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                withContext(NonCancellable) {
+                    runCatching {
+                        if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                    }
                 }
                 return copied.result
             }
@@ -1155,26 +1222,27 @@ class DefaultSyncEngine(
                 }
             }
 
-            // 6. Ancienne version.
-            var current = to.client.stat(finalPath)
-            var versionPath: String? = null
-            if (current != null && !current.isDirectory && setup.keepVersions > 0) {
-                versionPath = moveToVersions(to, toRel, current)
-                current = null
-            }
-
-            // 7. Remplacement.
-            try {
-                when {
-                    current == null -> to.client.rename(tempPath, finalPath, replace = false)
-                    to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
-                    else -> swapReplace(to, tempPath, finalPath, parentRel, name)
+            // 6-7. Remplacement. Un fichier déjà là est d'abord mis de côté sous `.allsync-swap-*` dans le même
+            // dossier (sauf remplacement atomique sans version à garder) : une coupure à ce moment laisse l'original
+            // retrouvable, et la prochaine exécution le remet en place avant de comparer (recoverSwaps).
+            val current = to.client.stat(finalPath)
+            when {
+                current == null -> to.client.rename(tempPath, finalPath, replace = false)
+                current.isDirectory -> return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
+                setup.keepVersions == 0 && to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
+                else -> {
+                    val swapPath = swapReplace(to, tempPath, finalPath, parentRel, name)
+                    try {
+                        if (setup.keepVersions > 0) {
+                            moveToVersions(to, toRel, current.copy(path = swapPath))
+                        } else {
+                            to.client.delete(swapPath)
+                        }
+                    } catch (e: StorageException) {
+                        // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
+                        if (e.error.connectionLevel) throw e
+                    }
                 }
-            } catch (e: Exception) {
-                if (versionPath != null) {
-                    runCatching { if (to.client.stat(finalPath) == null) to.client.rename(versionPath, finalPath) }
-                }
-                throw e
             }
 
             // 8. État.
@@ -1182,7 +1250,8 @@ class DefaultSyncEngine(
             return CopyResult.Copied(src, written, fromRel, toRel, hash)
         }
 
-        private suspend fun swapReplace(to: Side, tempPath: String, finalPath: String, parentRel: String, name: String) {
+        /** Met [finalPath] de côté sous un nom `.allsync-swap-*`, puis met le temporaire à sa place ; renvoie le nom d'échange. */
+        private suspend fun swapReplace(to: Side, tempPath: String, finalPath: String, parentRel: String, name: String): String {
             val swapName = truncateName(
                 GlobFilter.SWAP_PREFIX + java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8) + "-" + name,
                 to.caps.maxNameBytes,
@@ -1191,34 +1260,16 @@ class DefaultSyncEngine(
             to.client.rename(finalPath, swapPath)
             try {
                 to.client.rename(tempPath, finalPath)
-            } catch (e: Exception) {
-                runCatching { to.client.rename(swapPath, finalPath) }
+            } catch (e: Throwable) {
+                // Même après un arrêt : sinon seule la prochaine exécution remettrait l'original.
+                withContext(NonCancellable) { runCatching { to.client.rename(swapPath, finalPath) } }
                 throw e
             }
-            runCatching { to.client.delete(swapPath) }
+            return swapPath
         }
 
-        /** Déplace [entry] vers `.allsync/versions/<rel>/<nom>.<AAAAMMJJ-HHmmss>.<ext>` ; renvoie le nouveau chemin. */
-        private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry): String {
-            val dirRel = "${GlobFilter.INTERNAL_DIR}/versions/$rel"
-            val dir = on.abs(dirRel)
-            on.client.mkdirs(dir)
-            val stamp = VERSION_STAMP.format(Instant.ofEpochMilli(clock()).atZone(ZoneId.systemDefault()))
-            val (base, ext) = splitName(StoragePaths.name(rel))
-            var n = 1
-            while (true) {
-                val candidate = truncateName(if (n == 1) "$base.$stamp$ext" else "$base.$stamp-$n$ext", on.caps.maxNameBytes)
-                val target = StoragePaths.join(dir, candidate)
-                try {
-                    on.client.rename(entry.path, target)
-                    versionDirs += on.kind to dir
-                    return target
-                } catch (e: StorageException) {
-                    if (e.error !is StorageError.AlreadyExists || n > 50) throw e
-                    n++
-                }
-            }
-        }
+        private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry): String =
+            this@DefaultSyncEngine.moveToVersions(on, rel, entry) { versionDirs += on.kind to it }
 
         private fun checkName(to: Side, name: String): ItemResult? {
             val bad = to.caps.forbiddenNameChars.any { it in name } ||

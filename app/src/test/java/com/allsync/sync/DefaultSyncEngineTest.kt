@@ -564,6 +564,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(RunTrigger.Manual.name, r.trigger)
     }
 
+
     @Test
     fun `arret par l'utilisateur = annulee, hors historique, deja copie garde`() {
         src.write("/Photos/a.txt", "A", t1)
@@ -740,4 +741,61 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals("original", dst.read("/Backup/a.txt"))
         assertTrue(dst.files.keys.none { it.contains("allsync-part") || it.contains("allsync-swap") })
     }
+
+    // ---- Régressions (revue adverse) -----------------------------------------------------------------------------------
+
+    @Test
+    fun `remplacement coupe apres mise de cote de l'ancien = remis en place, rien n'est perdu`() {
+        src.write("/Photos/a.txt", "v1", t1)
+        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.SourceWins)
+        sync(id)
+        dst.write("/Backup/a.txt", "modif NAS", t2) // à copier vers le téléphone
+        // Le temporaire est écrit, l'original du téléphone mis de côté, puis la connexion tombe avant la mise en place.
+        val phone = src.client()
+        var cut = false
+        val failing = object : com.allsync.storage.StorageClient by phone {
+            override suspend fun rename(from: String, to: String, replace: Boolean) {
+                if (cut || from.endsWith(".a.txt.allsync-part")) {
+                    cut = true
+                    throw StorageException(StorageError.Unreachable("coupure"))
+                }
+                phone.rename(from, to, replace)
+            }
+        }
+        engine = DefaultSyncEngine(db, object : com.allsync.storage.StorageClientFactory {
+            override suspend fun create(storage: com.allsync.data.model.Storage, secret: com.allsync.storage.StorageSecret?) =
+                if (storage.id == 1L) failing else dst.client()
+        }, { now }, listOf(0L, 0L))
+        assertEquals(RunState.Failed, sync(id).state)
+        rebuildEngine()
+        // Prochaine synchro : l'original revient, puis la modification du NAS est recopiée ; rien n'est supprimé.
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("modif NAS", src.read("/Photos/a.txt"))
+        assertEquals("modif NAS", dst.read("/Backup/a.txt"))
+        assertEquals(0, run(out.runId).deleted)
+        assertTrue(src.files.keys.none { it.contains("allsync-swap") || it.endsWith(".allsync-part") })
+    }
+
+    @Test
+    fun `echange interrompu - le plan de l'Analyse n'est pas reutilise et rien n'est supprime`() {
+        src.write("/Photos/a.txt", "v1", t1)
+        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.DestinationWins, keepVersions = 0)
+        sync(id)
+        // Modifié sur le téléphone, puis remplacement coupé côté NAS : l'original est en .allsync-swap-*, a.txt absent.
+        src.write("/Photos/a.txt", "modif téléphone", t2)
+        dst.files.remove("/Backup/a.txt")?.let { dst.files["/Backup/.allsync-swap-0badc0de-a.txt"] = it }
+        dst.write("/Backup/.a.txt.allsync-part", "modif téléphone", t2)
+        val plan = analyze(id)
+        assertEquals(0, plan.toDelete) // l'original compte comme présent
+        assertTrue(plan.pendingRecovery)
+        val out = sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true))
+        assertEquals(RunState.Success, out.state)
+        assertEquals("modif téléphone", src.read("/Photos/a.txt"))
+        assertEquals("modif téléphone", dst.read("/Backup/a.txt"))
+    }
+
+
+
+
 }
