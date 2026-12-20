@@ -77,6 +77,11 @@ data class StorageColors(
     val sftp: AccentRoles,
     val webdav: AccentRoles,
     val ftp: AccentRoles,
+    /**
+     * Orange « léger souci » du tableau de bord (conflits, fichiers non copiés…), distinct de l'ambre WebDAV et du
+     * rouge des erreurs.
+     */
+    val warning: AccentRoles,
     /** Succès (coche verte de l'historique, pastille « Dernière synchro »). */
     val good: Color,
     val fair: Color,
@@ -114,12 +119,16 @@ private val BaseAccents = mapOf(
     StorageType.FTP to Color(0xFF006A6A),
 )
 
+/** Teinte de base de [StorageColors.warning], harmonisée comme celles des stockages. */
+private val WarningBase = Color(0xFF8B5000)
+
 val StorageColorsLight = StorageColors(
     phone = AccentRoles(Color(0xFF3A5BA9), Color.White, Color(0xFFDAE2FF), Color(0xFF001946), track = Color(0xFFB9C8F5)),
     smb = AccentRoles(Color(0xFF2F6A3E), Color.White, Color(0xFFB2F1BA), Color(0xFF00210C), track = Color(0xFF8FD49B)),
     sftp = AccentRoles(Color(0xFF5E4DB2), Color.White, Color(0xFFE6DEFF), Color(0xFF1A0063)),
     webdav = AccentRoles(Color(0xFF7F5700), Color.White, Color(0xFFFFDEA6), Color(0xFF281800)),
     ftp = AccentRoles(Color(0xFF006A6A), Color.White, Color(0xFF9CF1F0), Color(0xFF002020)),
+    warning = AccentRoles(WarningBase, Color.White, Color(0xFFFFDCBE), Color(0xFF2D1600)),
     good = Color(0xFF2F6A3E), fair = Color(0xFF8A5A00), poor = Color(0xFFBA1A1A),
     shadow = Shadows.Fab,
 )
@@ -130,6 +139,7 @@ val StorageColorsDark = StorageColors(
     sftp = AccentRoles(Color(0xFFCBBEFF), Color(0xFF2F1A83), Color(0xFF46339A), Color(0xFFE6DEFF)),
     webdav = AccentRoles(Color(0xFFF8BD49), Color(0xFF432C00), Color(0xFF604100), Color(0xFFFFDEA6)),
     ftp = AccentRoles(Color(0xFF80D5D4), Color(0xFF003737), Color(0xFF004F4F), Color(0xFF9CF1F0)),
+    warning = AccentRoles(Color(0xFFFFB870), Color(0xFF4A2800), Color(0xFF6A3C00), Color(0xFFFFDCBE)),
     good = Color(0xFF97D5A0), fair = Color(0xFFF8BD49), poor = Color(0xFFFFB4AB),
     shadow = Color(0x99000000),
 )
@@ -137,17 +147,18 @@ val StorageColorsDark = StorageColors(
 /** Accents des stockages décalés vers le primaire dynamique, chacun décliné en ses 4 rôles Compose. */
 fun harmonizedStorageColors(primary: Color, dark: Boolean): StorageColors {
     val base = if (dark) StorageColorsDark else StorageColorsLight
-    fun roles(type: StorageType): AccentRoles {
-        val harmonized = MaterialColors.harmonize(BaseAccents.getValue(type).toArgb(), primary.toArgb())
+    fun roles(base: Color): AccentRoles {
+        val harmonized = MaterialColors.harmonize(base.toArgb(), primary.toArgb())
         val r = MaterialColors.getColorRoles(harmonized, !dark)
         return AccentRoles(Color(r.accent), Color(r.onAccent), Color(r.accentContainer), Color(r.onAccentContainer))
     }
     return base.copy(
-        phone = roles(StorageType.PHONE),
-        smb = roles(StorageType.SMB),
-        sftp = roles(StorageType.SFTP),
-        webdav = roles(StorageType.WEBDAV),
-        ftp = roles(StorageType.FTP),
+        phone = roles(BaseAccents.getValue(StorageType.PHONE)),
+        smb = roles(BaseAccents.getValue(StorageType.SMB)),
+        sftp = roles(BaseAccents.getValue(StorageType.SFTP)),
+        webdav = roles(BaseAccents.getValue(StorageType.WEBDAV)),
+        ftp = roles(BaseAccents.getValue(StorageType.FTP)),
+        warning = roles(WarningBase),
     )
 }
 
