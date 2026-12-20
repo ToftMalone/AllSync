@@ -569,6 +569,32 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(RunTrigger.Manual.name, r.trigger)
     }
 
+    @Test
+    fun `reprise - source modifiee depuis la coupure = copie refaite depuis le debut`() {
+        src.write("/Photos/big.bin", "0".repeat(10_000), t1)
+        val id = job(SyncMode.Sauvegarde)
+        val control = RunControl()
+        hooks.upload = { c, path, stream, _, _ ->
+            if (path.endsWith(".big.bin.allsync-part")) {
+                c.upload(path, ByteArrayInputStream(stream.readNBytes(4000)))
+                control.requestStop(StopReason.System)
+                throw CancellationException("coupé")
+            }
+            c.upload(path, stream)
+        }
+        runCatching { sync(id, control = control) }
+        assertEquals(4000, dst.files["/Backup/.big.bin.allsync-part"]!!.bytes.size)
+
+        // Même taille, autre contenu, autre date : le début du temporaire ne correspond plus.
+        src.write("/Photos/big.bin", "1".repeat(10_000), t2)
+        hooks.upload = null
+        hooks.reads.clear()
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("1".repeat(10_000), dst.read("/Backup/big.bin"))
+        assertEquals(listOf("/Photos/big.bin" to 0L), hooks.reads.toList())
+        assertTrue(dst.files.keys.none { it.endsWith(".allsync-part") })
+    }
 
     @Test
     fun `arret par l'utilisateur = annulee, hors historique, deja copie garde`() {

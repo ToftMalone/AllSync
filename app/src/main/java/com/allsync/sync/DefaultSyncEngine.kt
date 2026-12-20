@@ -531,7 +531,8 @@ class DefaultSyncEngine(
         private val usedTemps = HashSet<Pair<FileComparator.SideKind, String>>()
         private val errorKinds = HashMap<FileErrorKind, Int>()
         private var noSpaceStreak = 0
-        private var resumeTemps: Map<Pair<String, String>, String> = emptyMap()
+        /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
+        private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
         suspend fun execute(): SyncOutcome {
             val started = clock()
@@ -549,7 +550,7 @@ class DefaultSyncEngine(
                 db.runs().upsert(run)
                 resumeTemps = db.runs().items(run.id)
                     .filter { it.tempPath != null && it.status == ItemStatus.Pending.name }
-                    .associate { (it.action to it.path) to it.tempPath!! }
+                    .associateBy { it.action to it.path }
                 db.runs().deleteItems(run.id)
             }
             progress = Progress(run.id, jobId, run.startedAt, listener, clock).also {
@@ -832,9 +833,15 @@ class DefaultSyncEngine(
                 ActionType.DeleteOnSource -> a.source?.size ?: 0
                 else -> a.size
             }
+            // Un temporaire ne se reprend que si le fichier lu est celui dont il contient le début : même taille et
+            // même date qu'au moment où il a été commencé. Sinon on y ajouterait la suite d'un autre contenu.
+            val old = resumeTemps[a.type.name to a.path]
+            val tolerance = session?.let { maxOf(it.src.caps.mtimeToleranceMs, it.dst.caps.mtimeToleranceMs) } ?: 0L
+            val sameSource = old != null && old.size == size && old.expectedModified != null &&
+                expected?.modifiedAt != null && FileComparator.sameTime(old.expectedModified, expected.modifiedAt, tolerance)
             return RunItemEntity(
                 runId = run.id, seq = seq, path = a.path, action = a.type.name, size = size,
-                tempPath = resumeTemps[a.type.name to a.path],
+                tempPath = if (sameSource) old?.tempPath else null,
                 expectedModified = expected?.modifiedAt, updatedAt = clock(),
             )
         }
