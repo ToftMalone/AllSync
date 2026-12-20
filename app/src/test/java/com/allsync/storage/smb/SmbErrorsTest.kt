@@ -68,4 +68,13 @@ class SmbErrorsTest {
         assertNull(SmbStorageClient.timeOf(FileTime(0)))
         assertEquals(1_600_000_000_123L, SmbStorageClient.timeOf(FileTime.ofEpochMillis(1_600_000_000_123L)))
     }
+
+    @Test
+    fun `le repli sans chiffrement exige la signature`() {
+        val first = SmbStorageClient.config(encrypt = true, signing = false)
+        assertTrue(first.isEncryptData)
+        val fallback = SmbStorageClient.config(encrypt = false, signing = true)
+        assertTrue(!fallback.isEncryptData)
+        assertTrue(fallback.isSigningRequired)
+    }
 }

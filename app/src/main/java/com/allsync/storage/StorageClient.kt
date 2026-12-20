@@ -127,6 +127,8 @@ data class ConnectionInfo(
     val space: SpaceInfo? = null,
     val fingerprint: String? = null,
     val serverInfo: String? = null,
+    /** SMB : faux si la connexion a dû se faire sans chiffrement (signalé dans le détail du stockage) ; null ailleurs. */
+    val encrypted: Boolean? = null,
 )
 
 /**

@@ -100,14 +100,21 @@ class SmbStorageClient(
         if (host.isEmpty()) throw StorageException(StorageError.Unreachable("hôte manquant"))
         if (shareName.isEmpty()) throw StorageException(StorageError.ShareNotFound(null))
         val auth = authContext()
-        // Chiffrement demandé, avec repli si le serveur (ou une session invitée, qui n'a pas de clé) ne le permet pas.
+        val canEncrypt = !auth.isGuest && !auth.isAnonymous
+        // Chiffrement demandé. Repli sans chiffrement si le serveur ne le permet pas (ou qu'un intermédiaire a ramené la
+        // négociation en SMB 2.1) : la signature est alors exigée, pour qu'un tiers sur le réseau puisse au pire lire,
+        // jamais modifier fichiers et listes ; et la connexion est signalée « non chiffrée » (ConnectionInfo.encrypted).
+        // Une session invitée n'a pas de clé : ni chiffrement ni signature possibles, c'est le choix de l'utilisateur.
         return try {
-            connectOnce(host, auth, encrypt = !auth.isGuest && !auth.isAnonymous)
+            connectOnce(host, auth, encrypt = canEncrypt, signing = false).also { encrypted = canEncrypt }
         } catch (e: StorageException) {
-            if (!mentionsEncryption(e)) throw e
-            connectOnce(host, auth, encrypt = false)
+            if (!canEncrypt || !mentionsEncryption(e)) throw e
+            connectOnce(host, auth, encrypt = false, signing = true).also { encrypted = false }
         }
     }
+
+    /** La connexion en cours est-elle chiffrée ? */
+    @Volatile private var encrypted = false
 
     private fun mentionsEncryption(e: Throwable): Boolean {
         var t: Throwable? = e
@@ -120,8 +127,8 @@ class SmbStorageClient(
         return false
     }
 
-    private fun connectOnce(host: String, auth: AuthenticationContext, encrypt: Boolean): DiskShare {
-        val c = SMBClient(config(encrypt))
+    private fun connectOnce(host: String, auth: AuthenticationContext, encrypt: Boolean, signing: Boolean): DiskShare {
+        val c = SMBClient(config(encrypt, signing))
         try {
             val conn = try {
                 c.connect(host, storage.port ?: DEFAULT_PORT)
@@ -163,20 +170,6 @@ class SmbStorageClient(
         secret == null -> throw StorageException(StorageError.SecretMissing)
         else -> throw StorageException(StorageError.AuthFailed) // une clé SSH n'a pas de sens en SMB
     }
-
-    private fun config(encrypt: Boolean): SmbConfig = SmbConfig.builder()
-        .withSecurityProvider(BCSecurityProvider())
-        .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
-        .withEncryptData(encrypt)
-        .withSigningRequired(false)
-        .withDfsEnabled(false)
-        .withMultiProtocolNegotiate(false)
-        .withTimeout(REQUEST_TIMEOUT_S, TimeUnit.SECONDS)
-        // Pas de délai de lecture sur la socket : smbj couperait une connexion simplement inactive. Les requêtes ont
-        // leur propre délai (withTimeout) et l'ouverture le sien (ConnectTimeoutSocketFactory).
-        .withSoTimeout(0)
-        .withSocketFactory(ConnectTimeoutSocketFactory)
-        .build()
 
     private fun disconnectQuietly() {
         runCatching { share?.close() }
@@ -235,6 +228,7 @@ class SmbStorageClient(
         ConnectionInfo(
             space = spaceOf(sh),
             serverInfo = connection?.negotiatedProtocol?.dialect?.let { "SMB ${dialectName(it)}" },
+            encrypted = encrypted,
         )
     }
 
@@ -532,6 +526,21 @@ class SmbStorageClient(
     }
 
     internal companion object {
+        /** [signing] : exigée pour le repli sans chiffrement (une session non chiffrée reste au moins intègre). */
+        internal fun config(encrypt: Boolean, signing: Boolean): SmbConfig = SmbConfig.builder()
+            .withSecurityProvider(BCSecurityProvider())
+            .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
+            .withEncryptData(encrypt)
+            .withSigningRequired(signing)
+            .withDfsEnabled(false)
+            .withMultiProtocolNegotiate(false)
+            .withTimeout(REQUEST_TIMEOUT_S, TimeUnit.SECONDS)
+            // Pas de délai de lecture sur la socket : smbj couperait une connexion simplement inactive. Les requêtes ont
+            // leur propre délai (withTimeout) et l'ouverture le sien (ConnectTimeoutSocketFactory).
+            .withSoTimeout(0)
+            .withSocketFactory(ConnectTimeoutSocketFactory)
+            .build()
+
         const val DEFAULT_PORT = 445
         const val CONNECT_TIMEOUT_MS = 30_000
         const val REQUEST_TIMEOUT_S = 60L
