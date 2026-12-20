@@ -2,11 +2,17 @@ package com.allsync.sync
 
 import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncMethod
+import com.allsync.storage.RemoteEntry
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageClientFactory
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -136,6 +142,57 @@ class EngineRoundTripsTest : EngineTestBase() {
         assertEquals(mapOf("2025/a.jpg" to "AAA", "2025/b.jpg" to "BB"), tree(dst, "/Backup"))
         assertEquals(0, run(out.runId).errors)
         assertTrue(dst.files.keys.none { it.endsWith(".allsync-part") })
+    }
+
+    @Test
+    fun `les deux cotes sont parcourus en meme temps`() {
+        src.write("/Photos/a.txt", "A", t1)
+        dst.write("/Backup/b.txt", "B", t1)
+        val id = job(SyncMethod.TwoWay)
+        val dstListed = CompletableDeferred<Unit>()
+        val srcListed = CompletableDeferred<Unit>()
+        val inner = HookedFactory(mapOf(1L to src, 2L to dst), hooks)
+        // Chaque côté attend que l'autre ait commencé son parcours : l'un après l'autre, ils ne finiraient jamais.
+        engine = DefaultSyncEngine(db, object : StorageClientFactory {
+            override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
+                val d = inner.create(storage, secret)
+                val mine = if (storage.id == 1L) srcListed else dstListed
+                val other = if (storage.id == 1L) dstListed else srcListed
+                return object : StorageClient by d {
+                    override suspend fun list(path: String): List<RemoteEntry> {
+                        mine.complete(Unit)
+                        withTimeout(5_000) { other.await() }
+                        return d.list(path)
+                    }
+                }
+            }
+        }, { now }, listOf(0L, 0L))
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals("B", src.read("/Photos/b.txt"))
+        assertEquals("A", dst.read("/Backup/a.txt"))
+    }
+
+    @Test
+    fun `les deux cotes illisibles - l'erreur de la source est celle signalee`() {
+        val id = job(SyncMethod.TwoWay)
+        val inner = HookedFactory(mapOf(1L to src, 2L to dst), hooks)
+        // La destination échoue la première ; comme quand la source passait d'abord, c'est la source qui est nommée.
+        engine = DefaultSyncEngine(db, object : StorageClientFactory {
+            override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
+                val d = inner.create(storage, secret)
+                return object : StorageClient by d {
+                    override suspend fun list(path: String): List<RemoteEntry> {
+                        if (storage.id == 1L) delay(200)
+                        throw StorageException(StorageError.AccessDenied(path))
+                    }
+                }
+            }
+        }, { now }, listOf(0L, 0L))
+        val out = sync(id)
+        assertEquals(RunState.Failed, out.state)
+        val failure = out.failure.toString()
+        assertTrue(failure, "/Photos" in failure && "/Backup" !in failure)
     }
 }
 

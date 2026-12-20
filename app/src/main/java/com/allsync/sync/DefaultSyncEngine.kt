@@ -40,6 +40,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -254,14 +256,31 @@ class DefaultSyncEngine(
 
         // 4. Parcours.
         progress.phase(SyncPhase.Scanning)
-        var srcScan = if (srcMissing) SideScan.Empty else on(session.src) {
-            Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
-                session.src.scanParallelism).scan()
+        // Les deux côtés en même temps : chacun a son propre client. L'erreur de la source reste prioritaire, comme
+        // quand ils passaient l'un après l'autre ; une erreur de la source arrête aussitôt le parcours en face.
+        val (scannedSrc, scannedDst) = coroutineScope {
+            val dstJob = async {
+                runCatching {
+                    if (dstMissing) SideScan.Empty else on(session.dst) {
+                        Scanner(session.dst.client, setup.destinationRoot, session.filter, session.caseInsensitive,
+                            session.dst.scanParallelism).scan()
+                    }
+                }
+            }
+            val srcResult = runCatching {
+                if (srcMissing) SideScan.Empty else on(session.src) {
+                    Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
+                        session.src.scanParallelism).scan()
+                }
+            }
+            val srcScan = srcResult.getOrElse {
+                dstJob.cancel()
+                throw it
+            }
+            srcScan to dstJob.await().getOrThrow()
         }
-        var dstScan = if (dstMissing) SideScan.Empty else on(session.dst) {
-            Scanner(session.dst.client, setup.destinationRoot, session.filter, session.caseInsensitive,
-                session.dst.scanParallelism).scan()
-        }
+        var srcScan = scannedSrc
+        var dstScan = scannedDst
         progress.update { it.copy(sourceFiles = srcScan.fileCount, sourceBytes = srcScan.bytes, destinationBytes = dstScan.bytes) }
 
         // Échanges interrompus (`.allsync-swap-*`) : on remet l'original à sa place avant de comparer. L'analyse à blanc
