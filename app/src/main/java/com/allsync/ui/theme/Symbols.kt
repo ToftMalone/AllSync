@@ -7,6 +7,7 @@ package com.allsync.ui.theme
  */
 object Sym {
     const val Add = "add"
+    const val Archive = "archive"
     const val ArrowBack = "arrow_back"
     const val ArrowBackIos = "arrow_back_ios_new"
     const val ArrowDownward = "arrow_downward"

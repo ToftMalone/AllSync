@@ -168,7 +168,7 @@ fun StorageType.shapeSpec(): ShapeSpec = when (this) {
     StorageType.SFTP -> ShapeSpec(IconShape.Clover, Sym.Terminal, spinMs = 40_000, reverse = true)
     StorageType.WEBDAV -> ShapeSpec(IconShape.Burst, Sym.Cloud, spinMs = 30_000)
     // Un cercle qui tourne ne se voit pas : pas de rotation pour FTP.
-    StorageType.FTP -> ShapeSpec(IconShape.Circle, Sym.Download)
+    StorageType.FTP -> ShapeSpec(IconShape.Circle, Sym.Archive)
 }
 
 /**
