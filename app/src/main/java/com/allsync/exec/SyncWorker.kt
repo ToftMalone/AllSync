@@ -43,10 +43,27 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val background = trigger != RunTrigger.Manual
         if (background && (settings?.backgroundSync == false || !entity.enabled)) return Result.success()
 
+        val slot = inputData.getInt(KEY_SLOT, 0)
+        val newFile = if (trigger == RunTrigger.NewFile) runCatching { newFileConstraints(jobId) }.getOrNull() else null
+        // L'autre créneau observe les médias pendant ce passage (sinon ceux ajoutés pendant la synchro seraient perdus).
+        if (scheduler != null && newFile != null && slot != CATCH_UP_SLOT) {
+            runCatching { scheduler.armOtherNewFileSlot(jobId, slot, newFile) }
+        }
+
         try {
             if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.sourcePath)) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
             val outcome = runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
+            if (outcome == null && c.registry.isRunning(jobId)) {
+                // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
+                // main) : une reprise ou un rattrapage réessaie plus tard au lieu de se perdre.
+                if (trigger == RunTrigger.NewFile && slot != CATCH_UP_SLOT) {
+                    if (scheduler != null && newFile != null) scheduler.enqueueNewFileCatchUp(jobId, newFile)
+                } else if ((trigger == RunTrigger.Resume || trigger == RunTrigger.NewFile) && runAttemptCount < MAX_BUSY_RETRIES) {
+                    return Result.retry()
+                }
+                return Result.success()
+            }
             if (outcome != null && outcome.shouldRetry && trigger != RunTrigger.NewFile && runAttemptCount < MAX_RETRIES) {
                 val delay = backoffMs(runAttemptCount)
                 runCatching { c.database.runs().setRetryAt(outcome.runId, System.currentTimeMillis() + delay) }
@@ -59,10 +76,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             Log.w(SyncExecution.TAG, "Synchro automatique du job $jobId", e)
             return Result.success()
         } finally {
-            if (scheduler != null) {
-                if (trigger == RunTrigger.Scheduled) runCatching { scheduler.refreshNextRun(jobId) }
-                if (trigger == RunTrigger.NewFile) runCatching { rearm(scheduler, jobId) }
-            }
+            if (scheduler != null && trigger == RunTrigger.Scheduled) runCatching { scheduler.refreshNextRun(jobId) }
         }
     }
 
@@ -113,18 +127,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    private suspend fun rearm(scheduler: WorkSyncScheduler, jobId: Long) {
+    /** Contraintes du déclencheur « nouveau fichier » du job, null s'il ne doit plus être armé. */
+    private suspend fun newFileConstraints(jobId: Long): SyncConstraints? {
         val c = applicationContext.appContainer
-        val entity = c.database.jobs().get(jobId) ?: return
+        val entity = c.database.jobs().get(jobId) ?: return null
         val job = entity.toModel()
         val settings = c.settings.settings.first()
         val source = c.database.storages().get(entity.sourceStorageId)?.type
         val destination = c.database.storages().get(entity.destinationStorageId)?.type
-        if (!job.enabled || !job.triggers.onNewFile || !settings.backgroundSync || source != StorageType.PHONE.name) return
-        val constraints = SyncConstraints.of(
+        if (!job.enabled || !job.triggers.onNewFile || !settings.backgroundSync || source != StorageType.PHONE.name) return null
+        return SyncConstraints.of(
             job, StorageType.PHONE, destination?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }, settings,
         )
-        scheduler.armNewFile(jobId, constraints, replaceIdle = false)
     }
 
     /**
@@ -153,13 +167,20 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     companion object {
         const val KEY_JOB_ID = "job_id"
         const val KEY_TRIGGER = "trigger"
+        const val KEY_SLOT = "slot"
         const val MAX_RETRIES = 3
+
+        /** Créneau d'une synchro de rattrapage « nouveau fichier » (sans déclencheur de contenu). */
+        const val CATCH_UP_SLOT = -1
+
+        /** Nouveaux essais d'une reprise (ou d'un rattrapage) qui trouve le job encore en cours. */
+        private const val MAX_BUSY_RETRIES = 10
         private const val MAX_URIS_CHECKED = 50
         private const val FOREGROUND_BYTES = 50_000_000L
         private const val FOREGROUND_FILES = 200
 
-        fun input(jobId: Long, trigger: RunTrigger): Data =
-            Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).build()
+        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0): Data =
+            Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).putInt(KEY_SLOT, slot).build()
 
         /** Délai du nouvel essai n° [attempt] (0 = premier) : 5 min, 10, 20…, plafonné à 5 h comme WorkManager. */
         fun backoffMs(attempt: Int): Long =

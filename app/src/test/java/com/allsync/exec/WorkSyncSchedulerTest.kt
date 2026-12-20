@@ -135,6 +135,33 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
+    fun rescheduling_keeps_an_armed_new_file_trigger_unless_its_constraints_change() = runBlocking {
+        val id = insertJob(scheduled = false, onNewFile = true)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val first = infos(WorkSyncScheduler.newFileName(id)).single().id
+        // Démarrage de l'app, enregistrement du job sans changement : le déclencheur déjà vu n'est pas perdu.
+        scheduler.rescheduleAll()
+        assertEquals(first, infos(WorkSyncScheduler.newFileName(id)).single { it.state == WorkInfo.State.ENQUEUED }.id)
+        // « Seulement en Wi-Fi » retiré (et données mobiles permises) : nouvelles contraintes, nouveau travail.
+        settings.value = AppSettings(mobileData = com.allsync.data.MobileDataUse.Always)
+        db.jobs().upsert(db.jobs().get(id)!!.copy(wifiOnly = false))
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val armed = infos(WorkSyncScheduler.newFileName(id)).single { it.state == WorkInfo.State.ENQUEUED }
+        assertTrue(armed.id != first)
+    }
+
+    @Test
+    fun a_new_file_pass_arms_the_other_slot_once() = runBlocking {
+        val id = insertJob(scheduled = false, onNewFile = true)
+        val c = SyncConstraints.of(db.jobs().get(id)!!.toModel(), null, null, AppSettings())
+        scheduler.armOtherNewFileSlot(id, 0, c)
+        val other = infos(WorkSyncScheduler.newFileName(id, 1)).single()
+        assertTrue(other.constraints.hasContentUriTriggers())
+        scheduler.armOtherNewFileSlot(id, 0, c)
+        assertEquals(other.id, infos(WorkSyncScheduler.newFileName(id, 1)).single().id)
+    }
+
+    @Test
     fun cancel_removes_all_works_of_a_job() = runBlocking {
         val id = insertJob(onNewFile = true)
         scheduler.schedule(db.jobs().get(id)!!.toModel())

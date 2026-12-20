@@ -147,44 +147,93 @@ class WorkSyncScheduler(
 
         // « À chaque nouveau fichier » : fiable en arrière-plan seulement pour une source sur le téléphone (Q6).
         if (active && job.triggers.onNewFile && source == StorageType.PHONE) {
-            armNewFile(job.id, constraints, replaceIdle = true)
+            ensureNewFile(job.id, constraints)
         } else {
-            wm.cancelUniqueWork(newFileName(job.id))
+            cancelNewFile(job.id)
         }
     }
 
     /**
-     * Arme le déclencheur de contenu (un travail à usage unique, réarmé à chaque passage). Un passage en cours n'est
-     * jamais remplacé : il réarme lui-même à la fin ([replaceIdle] faux = à la suite).
+     * Le déclencheur « nouveau fichier » d'un job (enregistrement, démarrage de l'app, redémarrage). Un déclencheur déjà
+     * armé avec les mêmes contraintes est gardé tel quel : le remplacer perdrait un changement déjà vu qui n'attend plus
+     * que le Wi-Fi ou la charge. Sinon (contraintes changées, ou rien d'armé), il repart de zéro sur le créneau 0.
      */
-    internal suspend fun armNewFile(jobId: Long, constraints: SyncConstraints, replaceIdle: Boolean) {
-        val builder = constraints.builder().let { base ->
-            base
-                .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
-                .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-                .addContentUriTrigger(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true)
-                .setTriggerContentUpdateDelay(30, TimeUnit.SECONDS)
-                .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
-                .build()
-        }
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(builder)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile))
-            .addTag(TAG)
-            .build()
-        val running = runCatching {
-            withContext(Dispatchers.IO) { wm.getWorkInfosForUniqueWork(newFileName(jobId)).get() }
-        }.getOrDefault(emptyList()).any { it.state == WorkInfo.State.RUNNING }
+    internal suspend fun ensureNewFile(jobId: Long, constraints: SyncConstraints) {
+        val wanted = newFileConstraints(constraints)
+        val armed = (0..1).flatMap { slot -> workInfos(newFileName(jobId, slot)) }.filter { !it.state.isFinished }
+        if (armed.isNotEmpty() && armed.all { sameConstraints(it.constraints, wanted) }) return
+        cancelNewFile(jobId)
+        enqueueNewFile(jobId, 0, wanted, ExistingWorkPolicy.REPLACE)
+    }
+
+    /**
+     * Au début d'un passage du créneau [slot] : arme l'autre créneau, pour que les médias ajoutés pendant la synchro
+     * déclenchent eux aussi un passage (JobScheduler n'observe le contenu que pour un travail en attente). Un passage
+     * de l'autre créneau en cours est suivi (APPEND_OR_REPLACE) ; un autre déjà armé est gardé.
+     */
+    internal suspend fun armOtherNewFileSlot(jobId: Long, slot: Int, constraints: SyncConstraints) {
+        val other = 1 - slot.coerceIn(0, 1)
+        val name = newFileName(jobId, other)
+        val states = workInfos(name).map { it.state }
         val policy = when {
-            running || !replaceIdle -> ExistingWorkPolicy.APPEND_OR_REPLACE
+            WorkInfo.State.RUNNING in states -> ExistingWorkPolicy.APPEND_OR_REPLACE
+            states.any { !it.isFinished } -> return
             else -> ExistingWorkPolicy.REPLACE
         }
-        wm.enqueueUniqueWork(newFileName(jobId), policy, request)
+        enqueueNewFile(jobId, other, newFileConstraints(constraints), policy)
     }
+
+    /**
+     * Un passage « nouveau fichier » a trouvé le job déjà en cours : les médias qui l'ont déclenché seraient perdus si
+     * la synchro en cours les avait déjà dépassés. Une synchro de rattrapage suit, sans déclencheur de contenu.
+     */
+    suspend fun enqueueNewFileCatchUp(jobId: Long, constraints: SyncConstraints) {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(constraints.toWork())
+            .setInitialDelay(CATCH_UP_DELAY_S, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, CATCH_UP_DELAY_S, TimeUnit.SECONDS)
+            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot = SyncWorker.CATCH_UP_SLOT))
+            .addTag(TAG)
+            .build()
+        wm.enqueueUniqueWork(catchUpName(jobId), ExistingWorkPolicy.KEEP, request)
+    }
+
+    private fun cancelNewFile(jobId: Long) {
+        wm.cancelUniqueWork(newFileName(jobId, 0))
+        wm.cancelUniqueWork(newFileName(jobId, 1))
+        wm.cancelUniqueWork(catchUpName(jobId))
+    }
+
+    private fun newFileConstraints(constraints: SyncConstraints): Constraints = constraints.builder()
+        .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+        .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+        .addContentUriTrigger(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true)
+        .setTriggerContentUpdateDelay(30, TimeUnit.SECONDS)
+        .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
+        .build()
+
+    private fun sameConstraints(a: Constraints, b: Constraints): Boolean =
+        a.requiresCharging() == b.requiresCharging() && a.requiresBatteryNotLow() == b.requiresBatteryNotLow() &&
+            a.requiredNetworkType == b.requiredNetworkType &&
+            a.requiredNetworkRequest?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ==
+            b.requiredNetworkRequest?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
+    private fun enqueueNewFile(jobId: Long, slot: Int, constraints: Constraints, policy: ExistingWorkPolicy) {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(constraints)
+            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot))
+            .addTag(TAG)
+            .build()
+        wm.enqueueUniqueWork(newFileName(jobId, slot), policy, request)
+    }
+
+    private suspend fun workInfos(name: String): List<WorkInfo> = runCatching {
+        withContext(Dispatchers.IO) { wm.getWorkInfosForUniqueWork(name).get() }
+    }.getOrDefault(emptyList())
 
     override suspend fun cancel(jobId: Long) {
         wm.cancelUniqueWork(periodicName(jobId))
-        wm.cancelUniqueWork(newFileName(jobId))
+        cancelNewFile(jobId)
         wm.cancelUniqueWork(resumeName(jobId))
         wm.cancelUniqueWork(nowName(jobId))
     }
@@ -267,7 +316,11 @@ class WorkSyncScheduler(
         const val BACKOFF_MINUTES = 5L
 
         fun periodicName(jobId: Long) = "sync-$jobId"
-        fun newFileName(jobId: Long) = "newfile-$jobId"
+        const val CATCH_UP_DELAY_S = 60L
+
+        /** Les deux créneaux du déclencheur « nouveau fichier » (0 : « newfile-<id> », 1 : « newfile-<id>-b »). */
+        fun newFileName(jobId: Long, slot: Int = 0) = if (slot == 1) "newfile-$jobId-b" else "newfile-$jobId"
+        fun catchUpName(jobId: Long) = "newfile-catchup-$jobId"
         fun resumeName(jobId: Long) = "resume-$jobId"
         fun nowName(jobId: Long) = "now-$jobId"
     }
