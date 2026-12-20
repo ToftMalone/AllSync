@@ -86,6 +86,12 @@ sealed interface RunFailure {
     companion object {
         /** [Unexpected.message] d'un serveur FTPS qui exige la réutilisation de session TLS (texte dédié). */
         const val TLS_SESSION_REUSE = "ftps-session-reuse"
+
+        /**
+         * [Unexpected.message] d'un job à recréer ([com.allsync.data.model.Job.invalidReason] : job v0.1 avec deux
+         * dossiers du téléphone ou deux stockages distants) : le moteur refuse de le lancer, rien n'est touché.
+         */
+        const val JOB_INVALID = "job-invalid"
     }
 }
 

@@ -70,12 +70,14 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         )
         EndpointPair(
-            source = endpointInfo(storages, draft.source?.storageId, draft.source?.path),
-            dest = endpointInfo(storages, draft.destination?.storageId, draft.destination?.path),
-            direction = draft.mode.pairDirection(),
+            // Ordre provisoire (local puis distant) : l'écran sera refait pour la v2 (distant en haut, local dessous).
+            source = endpointInfo(storages, draft.local?.storageId, draft.local?.path),
+            dest = endpointInfo(storages, draft.remote?.storageId, draft.remote?.path),
+            direction = draft.method.pairDirection(),
             layout = PairLayout.Vertical,
             modifier = Modifier.padding(top = 20.dp).rise(1),
-            onSwap = { vm.updateDraft { it.swapped() } },
+            // Plus d'inversion : le sens vient de la méthode (Nouveau job 2).
+            onSwap = null,
             onBrowse = { side ->
                 focus.clearFocus()
                 nav.open(Screen.Dossier(side))

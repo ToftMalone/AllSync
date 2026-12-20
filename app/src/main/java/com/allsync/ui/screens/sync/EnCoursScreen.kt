@@ -65,8 +65,8 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val runs by repo.runs.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
-    val source = storageList.firstOrNull { it.id == job.source.storageId } ?: return
-    val dest = storageList.firstOrNull { it.id == job.destination.storageId } ?: return
+    val source = storageList.firstOrNull { it.id == job.sender.storageId } ?: return
+    val dest = storageList.firstOrNull { it.id == job.receiver.storageId } ?: return
     val live = runs[jobId]
     // Synchro finie ou arrêtée pendant la sortie de l'écran : on garde le dernier état affiché.
     val run = rememberLast(live)
@@ -91,9 +91,9 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             }
 
             EndpointPair(
-                source = EndpointInfo(source.type, source.name, job.source.path, run?.let { sourceDetail(it) }),
-                dest = EndpointInfo(dest.type, dest.name, job.destination.path, run?.let { destDetail(dest, it) }),
-                direction = job.mode.pairDirection(),
+                source = EndpointInfo(source.type, source.name, job.sender.path, run?.let { sourceDetail(it) }),
+                dest = EndpointInfo(dest.type, dest.name, job.receiver.path, run?.let { destDetail(dest, it) }),
+                direction = job.method.pairDirection(),
                 layout = PairLayout.Horizontal,
                 modifier = Modifier.padding(top = 16.dp),
             )

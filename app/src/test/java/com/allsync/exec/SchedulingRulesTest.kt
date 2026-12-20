@@ -6,7 +6,7 @@ import com.allsync.data.MobileDataUse
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.Job
 import com.allsync.data.model.StorageType
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,8 +15,8 @@ import org.junit.Test
 
 class SchedulingRulesTest {
     private fun job(wifiOnly: Boolean = true, charging: Boolean = false) = Job(
-        id = 1, name = "Photos", source = Endpoint(1, "/DCIM"), destination = Endpoint(2, "/Photos"),
-        mode = SyncMode.Sauvegarde, triggers = Triggers(wifiOnly = wifiOnly, chargingOnly = charging),
+        id = 1, name = "Photos", remote = Endpoint(2, "/Photos"), local = Endpoint(1, "/DCIM"),
+        method = SyncMethod.SendOnly, triggers = Triggers(wifiOnly = wifiOnly, chargingOnly = charging),
     )
 
     private val phone = StorageType.PHONE

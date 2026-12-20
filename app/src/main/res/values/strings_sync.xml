@@ -2,9 +2,25 @@
 <!-- Synchroniser : Accueil, Détail du job, Analyse, Synchro en cours, Synchro terminée. -->
 <resources>
     <!-- Textes communs au parcours -->
-    <string name="sync_mode_miroir">Miroir</string>
-    <string name="sync_mode_bidirectionnel">Bidirectionnel</string>
-    <string name="sync_mode_sauvegarde">Sauvegarde</string>
+    <!-- Les 7 méthodes de synchronisation (SyncMethod) -->
+    <string name="sync_method_two_way">À double sens</string>
+    <string name="sync_method_send_only">Envoyer uniquement</string>
+    <string name="sync_method_send_then_delete">Envoyer puis supprimer</string>
+    <string name="sync_method_send_mirror">Envoi miroir</string>
+    <string name="sync_method_receive_only">Réception uniquement</string>
+    <string name="sync_method_receive_then_delete">Réception puis suppression</string>
+    <string name="sync_method_receive_mirror">Réception miroir</string>
+    <string name="sync_method_group_two_way">Double sens</string>
+    <string name="sync_method_group_send">Envoi</string>
+    <string name="sync_method_group_receive">Réception</string>
+    <string name="sync_method_two_way_detail">Les changements vont dans les deux sens</string>
+    <string name="sync_method_send_only_detail">Copie du téléphone vers le distant, rien n’est supprimé</string>
+    <string name="sync_method_send_then_delete_detail">Copie vers le distant, puis suppression sur le téléphone</string>
+    <string name="sync_method_send_mirror_detail">Le distant devient une copie exacte du téléphone</string>
+    <string name="sync_method_receive_only_detail">Copie du distant vers le téléphone, rien n’est supprimé</string>
+    <string name="sync_method_receive_then_delete_detail">Copie vers le téléphone, puis suppression sur le distant</string>
+    <string name="sync_method_receive_mirror_detail">Le téléphone devient une copie exacte du distant</string>
+    <string name="sync_job_invalid">Ce job ne peut plus fonctionner : ses deux dossiers sont du même côté. Recréez-le avec un dossier distant et un dossier local.</string>
     <string name="sync_proto_smb">SMB</string>
     <string name="sync_proto_sftp">SFTP</string>
     <string name="sync_proto_webdav">WebDAV</string>
@@ -55,9 +71,6 @@
     <!-- Détail du job -->
     <string name="sync_job_edit">Modifier le job</string>
     <string name="sync_job_settings">Réglages du job</string>
-    <string name="sync_mode_desc_sauvegarde">Copie vers %1$s, rien n’est supprimé</string>
-    <string name="sync_mode_desc_miroir">%1$s devient une copie exacte</string>
-    <string name="sync_mode_desc_bidirectionnel">Les changements vont dans les deux sens</string>
     <string name="sync_filters">Filtres</string>
     <string name="sync_filters_all">Tous les fichiers</string>
     <string name="sync_filters_without">sans %1$s</string>

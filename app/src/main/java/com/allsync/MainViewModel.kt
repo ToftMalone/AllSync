@@ -226,13 +226,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveDraft() {
         val d = _draft.value
         if (!d.isComplete || savingDraft) return
-        val source = d.source ?: return
-        val destination = d.destination ?: return
+        val remote = d.remote ?: return
+        val local = d.local ?: return
         val existing = d.editJobId?.let(repository::job)
-        val job = (existing ?: Job(id = 0, name = d.name, source = source, destination = destination, mode = d.mode)).copy(
-            name = d.name.trim(), source = source, destination = destination, mode = d.mode,
-            // Le déclencheur « nouveau fichier » n'observe que le téléphone.
-            triggers = if (repository.storage(source.storageId)?.isPhone == true) d.triggers else d.triggers.copy(onNewFile = false),
+        val job = (existing ?: Job(id = 0, name = d.name, remote = remote, local = local, method = d.method)).copy(
+            name = d.name.trim(), remote = remote, local = local, method = d.method,
+            // Le déclencheur « nouveau fichier » n'observe que le téléphone : seulement si la méthode envoie depuis lui.
+            triggers = if (d.method.sendsFromPhone) d.triggers else d.triggers.copy(onNewFile = false),
             filters = d.filters, options = d.options,
         )
         savingDraft = true

@@ -63,11 +63,11 @@ class WorkSyncSchedulerTest {
         scheduled: Boolean = true,
         onNewFile: Boolean = false,
         wifiOnly: Boolean = true,
-        source: Long = phone,
+        method: String = "SendOnly",
     ): Long = db.jobs().insert(
         JobEntity(
-            name = "Photos", sourceStorageId = source, sourcePath = "/DCIM", destinationStorageId = nas,
-            destinationPath = "/Photos", mode = "Sauvegarde", enabled = enabled, scheduled = scheduled,
+            name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas,
+            remotePath = "/Photos", method = method, enabled = enabled, scheduled = scheduled,
             intervalMinutes = 60, onNewFile = onNewFile, wifiOnly = wifiOnly,
         ),
     )
@@ -122,8 +122,8 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
-    fun new_file_trigger_only_for_a_phone_source() = runBlocking {
-        val remote = insertJob(scheduled = false, onNewFile = true, source = nas)
+    fun new_file_trigger_only_for_a_method_that_sends_from_the_phone() = runBlocking {
+        val remote = insertJob(scheduled = false, onNewFile = true, method = "ReceiveOnly")
         scheduler.schedule(db.jobs().get(remote)!!.toModel())
         assertTrue(infos(WorkSyncScheduler.newFileName(remote)).none { it.state == WorkInfo.State.ENQUEUED })
 

@@ -33,7 +33,7 @@ import com.allsync.data.model.FileKind
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.theme.Sym
@@ -76,19 +76,41 @@ internal fun <T : Any> rememberLast(value: T?): T? {
 }
 
 @Composable
-internal fun modeName(mode: SyncMode): String = stringResource(
-    when (mode) {
-        SyncMode.Miroir -> R.string.sync_mode_miroir
-        SyncMode.Bidirectionnel -> R.string.sync_mode_bidirectionnel
-        SyncMode.Sauvegarde -> R.string.sync_mode_sauvegarde
+internal fun methodName(method: SyncMethod): String = stringResource(
+    when (method) {
+        SyncMethod.TwoWay -> R.string.sync_method_two_way
+        SyncMethod.SendOnly -> R.string.sync_method_send_only
+        SyncMethod.SendThenDelete -> R.string.sync_method_send_then_delete
+        SyncMethod.SendMirror -> R.string.sync_method_send_mirror
+        SyncMethod.ReceiveOnly -> R.string.sync_method_receive_only
+        SyncMethod.ReceiveThenDelete -> R.string.sync_method_receive_then_delete
+        SyncMethod.ReceiveMirror -> R.string.sync_method_receive_mirror
     },
 )
 
-/** Icône d'un mode, la même que dans Nouveau job 2. */
-internal fun modeIcon(mode: SyncMode): String = when (mode) {
-    SyncMode.Miroir -> Sym.ArrowForward
-    SyncMode.Bidirectionnel -> Sym.SyncAlt
-    SyncMode.Sauvegarde -> Sym.Download
+/** L'explication d'une ligne d'une méthode (sélecteur de Nouveau job 2, Détail du job). */
+@Composable
+internal fun methodDetail(method: SyncMethod): String = stringResource(
+    when (method) {
+        SyncMethod.TwoWay -> R.string.sync_method_two_way_detail
+        SyncMethod.SendOnly -> R.string.sync_method_send_only_detail
+        SyncMethod.SendThenDelete -> R.string.sync_method_send_then_delete_detail
+        SyncMethod.SendMirror -> R.string.sync_method_send_mirror_detail
+        SyncMethod.ReceiveOnly -> R.string.sync_method_receive_only_detail
+        SyncMethod.ReceiveThenDelete -> R.string.sync_method_receive_then_delete_detail
+        SyncMethod.ReceiveMirror -> R.string.sync_method_receive_mirror_detail
+    },
+)
+
+/** Icône d'une méthode, la même que dans Nouveau job 2. */
+internal fun methodIcon(method: SyncMethod): String = when (method) {
+    SyncMethod.TwoWay -> Sym.SyncAlt
+    SyncMethod.SendOnly -> Sym.Upload
+    SyncMethod.SendThenDelete -> Sym.ArrowUpward
+    SyncMethod.SendMirror -> Sym.ArrowForward
+    SyncMethod.ReceiveOnly -> Sym.Download
+    SyncMethod.ReceiveThenDelete -> Sym.ArrowDownward
+    SyncMethod.ReceiveMirror -> Sym.ArrowBack
 }
 
 /** Protocole d'un stockage distant (« SMB », « WebDAV », « FTPS »), null pour le téléphone. */

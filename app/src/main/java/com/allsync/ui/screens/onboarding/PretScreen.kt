@@ -37,7 +37,7 @@ import com.allsync.ui.components.storageRef
 import com.allsync.ui.theme.AccentRoles
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.JobDraft
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BottomActions
 import com.allsync.ui.components.PillButton
@@ -118,9 +118,9 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         start(
                             JobDraft(
                                 name = photosJob,
-                                source = Endpoint(phoneId, "/DCIM/Camera"),
-                                destination = Endpoint(storage.id, ROOT),
-                                mode = SyncMode.Sauvegarde,
+                                remote = Endpoint(storage.id, ROOT),
+                                local = Endpoint(phoneId, "/DCIM/Camera"),
+                                method = SyncMethod.SendOnly,
                             ),
                         )
                     }
@@ -132,9 +132,9 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         start(
                             JobDraft(
                                 name = documentsJob,
-                                source = Endpoint(phoneId, "/Documents"),
-                                destination = Endpoint(storage.id, ROOT),
-                                mode = SyncMode.Bidirectionnel,
+                                remote = Endpoint(storage.id, ROOT),
+                                local = Endpoint(phoneId, "/Documents"),
+                                method = SyncMethod.TwoWay,
                             ),
                         )
                     }
@@ -146,9 +146,9 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         start(
                             JobDraft(
                                 name = musicJob,
-                                source = Endpoint(storage.id, ROOT),
-                                destination = Endpoint(phoneId, "/Music"),
-                                mode = SyncMode.Miroir,
+                                remote = Endpoint(storage.id, ROOT),
+                                local = Endpoint(phoneId, "/Music"),
+                                method = SyncMethod.ReceiveMirror,
                             ),
                         )
                     }

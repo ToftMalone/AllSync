@@ -47,14 +47,14 @@ object AlertRules {
         val byId = storages.associateBy { it.id }
         val activeJobs = jobs.filter { it.enabled }
 
-        fun usedBy(storageId: Long) = jobs.filter { it.source.storageId == storageId || it.destination.storageId == storageId }
+        fun usedBy(storageId: Long) = jobs.filter { it.uses(storageId) }
 
         // Autorisations retirées alors que des jobs en ont besoin.
-        val phoneJobs = activeJobs.filter { j -> listOf(j.source, j.destination).any { byId[it.storageId]?.isPhone == true } }
+        val phoneJobs = activeJobs.filter { j -> listOf(j.local, j.remote).any { byId[it.storageId]?.isPhone == true } }
         if (!permissions.allFilesAccess && phoneJobs.isNotEmpty()) {
             alerts += Alert.PermissionRevoked(AppPermission.AllFilesAccess, phoneJobs.map { it.id })
         }
-        val lanJobs = activeJobs.filter { j -> listOf(j.source, j.destination).any { byId[it.storageId]?.type?.isRemote == true } }
+        val lanJobs = activeJobs.filter { j -> listOf(j.local, j.remote).any { byId[it.storageId]?.type?.isRemote == true } }
         if (!permissions.localNetwork && lanJobs.isNotEmpty()) {
             alerts += Alert.PermissionRevoked(AppPermission.LocalNetwork, lanJobs.map { it.id })
         }

@@ -127,7 +127,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     var storageId by rememberSaveable {
         mutableLongStateOf(
             start?.storageId ?: (
-                if (side == Side.Source) storages.firstOrNull { it.isPhone } else storages.firstOrNull { !it.isPhone }
+                if (side == Side.Local) storages.firstOrNull { it.isPhone } else storages.firstOrNull { !it.isPhone }
                 ?: storages.firstOrNull()
             )?.id ?: -1L,
         )
@@ -184,8 +184,8 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
                 title = stringResource(R.string.screen_dossier),
                 onBack = { if (!toolBack.pop()) nav.back() },
                 subtitle = when {
-                    side == Side.Source && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_source, name)
-                    side == Side.Source -> stringResource(R.string.create_folder_subtitle_source_new)
+                    side == Side.Local && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_source, name)
+                    side == Side.Local -> stringResource(R.string.create_folder_subtitle_source_new)
                     name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_destination, name)
                     else -> stringResource(R.string.create_folder_subtitle_destination_new)
                 },

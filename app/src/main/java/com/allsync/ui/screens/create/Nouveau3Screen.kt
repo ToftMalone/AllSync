@@ -103,8 +103,9 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    val source = storages.firstOrNull { it.id == draft.source?.storageId }
-    val destination = storages.firstOrNull { it.id == draft.destination?.storageId }
+    // « source » = téléphone (dossier local), « destination » = stockage distant, pour « … gagne ».
+    val source = storages.firstOrNull { it.id == draft.local?.storageId }
+    val destination = storages.firstOrNull { it.id == draft.remote?.storageId }
 
     WizardPage(
         step = 3,
@@ -259,9 +260,9 @@ private fun draftVersions(vm: MainViewModel): Int = vm.draft.value.options.keepV
 private fun conflictLabel(policy: ConflictPolicy, source: Storage?, destination: Storage?): String = when (policy) {
     ConflictPolicy.Ask -> stringResource(R.string.create_conflict_ask)
     ConflictPolicy.NewestWins -> stringResource(R.string.create_conflict_newest)
-    ConflictPolicy.SourceWins -> source?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
+    ConflictPolicy.LocalWins -> source?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
         ?: stringResource(R.string.create_conflict_source_wins)
-    ConflictPolicy.DestinationWins -> destination?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
+    ConflictPolicy.RemoteWins -> destination?.let { stringResource(R.string.create_conflict_side_wins, it.name) }
         ?: stringResource(R.string.create_conflict_destination_wins)
     ConflictPolicy.KeepBoth -> stringResource(R.string.create_conflict_keep_both)
 }
@@ -269,8 +270,8 @@ private fun conflictLabel(policy: ConflictPolicy, source: Storage?, destination:
 private fun ConflictPolicy.icon(source: Storage?, destination: Storage?): String = when (this) {
     ConflictPolicy.Ask -> Sym.Warning
     ConflictPolicy.NewestWins -> Sym.Schedule
-    ConflictPolicy.SourceWins -> source?.type?.shapeSpec()?.icon ?: Sym.Upload
-    ConflictPolicy.DestinationWins -> destination?.type?.shapeSpec()?.icon ?: Sym.Download
+    ConflictPolicy.LocalWins -> source?.type?.shapeSpec()?.icon ?: Sym.Upload
+    ConflictPolicy.RemoteWins -> destination?.type?.shapeSpec()?.icon ?: Sym.Download
     ConflictPolicy.KeepBoth -> Sym.ContentCopy
 }
 

@@ -7,13 +7,15 @@ import com.allsync.data.SettingsRepository
 import com.allsync.data.ThemeMode
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.JobEntity
+import com.allsync.data.db.LegacyJobs
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.NotifyWhen
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.JobInvalidReason
+import com.allsync.data.model.SyncMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -30,6 +32,11 @@ import java.time.temporal.ChronoUnit
  * L'import ajoute (rien n'est remplacé ni supprimé) : un nom déjà pris reçoit « (2) », « (3) »…, la référence
  * `phone` désigne le Téléphone de cet appareil, et les stockages qui demandent un mot de passe ou une clé sont listés
  * dans [ImportResult.storagesNeedingSecret]. Les réglages du fichier remplacent ceux de l'app.
+ *
+ * Version 2 : un job a un dossier distant (`remote`) et un dossier local (`local`, toujours `phone`) et une `method`
+ * ([SyncMethod]). Un export version 1 (v0.1 : `source` / `destination` + `mode`) est converti comme la migration de la
+ * base ([LegacyJobs]) ; un job qui n'y rentre pas (deux dossiers du téléphone, ou deux stockages distants) est importé
+ * désactivé, à recréer.
  */
 class JsonConfigTransfer(
     private val db: AllSyncDatabase,
@@ -79,12 +86,12 @@ class JsonConfigTransfer(
             var jobs = 0
             var jobPosition = jobDao.nextPosition()
             for (j in plan.jobs) {
-                val source = ids[j.sourceRef] ?: continue
-                val destination = ids[j.destinationRef] ?: continue
+                val remote = ids[j.remoteRef] ?: continue
+                val local = ids[j.localRef] ?: continue
                 val name = uniqueName(j.entity.name, takenJobNames).also(takenJobNames::add)
                 jobDao.insert(
                     j.entity.copy(
-                        id = 0, name = name, sourceStorageId = source, destinationStorageId = destination,
+                        id = 0, name = name, remoteStorageId = remote, localStorageId = local,
                         position = jobPosition++, createdAt = nowMs,
                     ),
                 )
@@ -120,13 +127,13 @@ class JsonConfigTransfer(
         .put("auth", e.auth)
 
     private fun jobJson(j: JobEntity, refs: Map<Long, String>): JSONObject? {
-        val source = refs[j.sourceStorageId] ?: return null
-        val destination = refs[j.destinationStorageId] ?: return null
+        val remote = refs[j.remoteStorageId] ?: return null
+        val local = refs[j.localStorageId] ?: return null
         return JSONObject()
             .put("name", j.name)
-            .put("source", JSONObject().put("storage", source).put("path", j.sourcePath))
-            .put("destination", JSONObject().put("storage", destination).put("path", j.destinationPath))
-            .put("mode", j.mode)
+            .put("remote", JSONObject().put("storage", remote).put("path", j.remotePath))
+            .put("local", JSONObject().put("storage", local).put("path", j.localPath))
+            .put("method", j.method)
             .put("enabled", j.enabled)
             .put(
                 "triggers",
@@ -155,7 +162,7 @@ class JsonConfigTransfer(
 
     // ---- Import -----------------------------------------------------------------------------------------------------
 
-    private class PlannedJob(val entity: JobEntity, val sourceRef: String, val destinationRef: String)
+    private class PlannedJob(val entity: JobEntity, val remoteRef: String, val localRef: String)
 
     /** Réglages lus et vérifiés dans [parse] ; null = absent du fichier, laissé tel quel. */
     private class ImportedSettings(
@@ -193,12 +200,7 @@ class JsonConfigTransfer(
         root.optJSONArray("jobs")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val src = o.getJSONObject("source")
-                val dst = o.getJSONObject("destination")
-                val srcRef = src.getString("storage")
-                val dstRef = dst.getString("storage")
-                if (srcRef !in refs || dstRef !in refs) throw ConfigFormatException("Job « ${o.optString("name")} » : stockage inconnu")
-                jobs += PlannedJob(jobEntity(o, path(src), path(dst)), srcRef, dstRef)
+                jobs += if (version == 1) legacyJob(o, refs) else job(o, refs)
             }
         }
         Plan(root.optJSONObject("settings")?.let(::importedSettings), storages, jobs)
@@ -230,31 +232,78 @@ class JsonConfigTransfer(
         )
     }
 
-    private fun jobEntity(o: JSONObject, source: String, destination: String): JobEntity {
+    /** Un job version 2 : `remote`, `local`, `method`. */
+    private fun job(o: JSONObject, refs: Set<String>): PlannedJob {
+        val remote = o.getJSONObject("remote")
+        val local = o.getJSONObject("local")
+        val remoteRef = remote.getString("storage")
+        val localRef = local.getString("storage")
+        if (remoteRef !in refs || localRef !in refs) throw ConfigFormatException("Job « ${o.optString("name")} » : stockage inconnu")
+        val method = enumValue<SyncMethod>(o.getString("method"))
+        val invalid = when {
+            remoteRef == PHONE_REF && localRef == PHONE_REF -> JobInvalidReason.BothOnPhone
+            remoteRef != PHONE_REF && localRef != PHONE_REF -> JobInvalidReason.BothRemote
+            remoteRef == PHONE_REF -> JobInvalidReason.BothRemote // distant et local inversés : à recréer aussi
+            else -> null
+        }
+        val options = o.optJSONObject("options") ?: JSONObject()
+        val policy = enumValue<ConflictPolicy>(options.optString("conflictPolicy", ConflictPolicy.Ask.name)).name
+        return PlannedJob(jobEntity(o, path(remote), path(local), method.name, policy, invalid), remoteRef, localRef)
+    }
+
+    /** Un job version 1 (v0.1) : `source`, `destination`, `mode`, converti comme la migration de la base. */
+    private fun legacyJob(o: JSONObject, refs: Set<String>): PlannedJob {
+        val src = o.getJSONObject("source")
+        val dst = o.getJSONObject("destination")
+        val srcRef = src.getString("storage")
+        val dstRef = dst.getString("storage")
+        if (srcRef !in refs || dstRef !in refs) throw ConfigFormatException("Job « ${o.optString("name")} » : stockage inconnu")
+        val mode = o.getString("mode")
+        require(mode in LEGACY_MODES) { "Valeur inconnue : $mode" }
+        val c = LegacyJobs.convert(mode, sourceIsPhone = srcRef == PHONE_REF, destinationIsPhone = dstRef == PHONE_REF)
+        val oldPolicy = (o.optJSONObject("options") ?: JSONObject()).optString("conflictPolicy", "Ask")
+        require(oldPolicy in LEGACY_POLICIES) { "Valeur inconnue : $oldPolicy" }
+        val policy = LegacyJobs.policy(oldPolicy, c.swapped)
+        val (remotePath, localPath) = if (c.swapped) path(src) to path(dst) else path(dst) to path(src)
+        val (remoteRef, localRef) = if (c.swapped) srcRef to dstRef else dstRef to srcRef
+        return PlannedJob(jobEntity(o, remotePath, localPath, c.method.name, policy, c.invalid), remoteRef, localRef)
+    }
+
+    private fun jobEntity(
+        o: JSONObject,
+        remotePath: String,
+        localPath: String,
+        method: String,
+        policy: String,
+        invalid: JobInvalidReason?,
+    ): JobEntity {
         val t = o.optJSONObject("triggers") ?: JSONObject()
         val f = o.optJSONObject("filters") ?: JSONObject()
         val opt = o.optJSONObject("options") ?: JSONObject()
         val interval = t.optLong("intervalMinutes", SyncInterval.Hourly.minutes)
         require(SyncInterval.entries.any { it.minutes == interval }) { "Intervalle inconnu : $interval" }
+        val sendsFromPhone = enumValue<SyncMethod>(method).sendsFromPhone
         return JobEntity(
             name = name(o),
-            sourceStorageId = 0,
-            sourcePath = source,
-            destinationStorageId = 0,
-            destinationPath = destination,
-            mode = enumValue<SyncMode>(o.getString("mode")).name,
-            enabled = o.optBoolean("enabled", true),
+            remoteStorageId = 0,
+            remotePath = remotePath,
+            localStorageId = 0,
+            localPath = localPath,
+            method = method,
+            enabled = o.optBoolean("enabled", true) && invalid == null,
             scheduled = t.optBoolean("scheduled", true),
             intervalMinutes = interval,
             wifiOnly = t.optBoolean("wifiOnly", true),
             chargingOnly = t.optBoolean("chargingOnly", false),
-            onNewFile = t.optBoolean("onNewFile", false),
+            // « Nouveau fichier » n'observe que le téléphone : seulement pour une méthode qui en envoie.
+            onNewFile = t.optBoolean("onNewFile", false) && sendsFromPhone,
             includeGlobs = strings(f.optJSONArray("include")).joinToString("\n"),
             excludeGlobs = strings(f.optJSONArray("exclude")).joinToString("\n"),
-            conflictPolicy = enumValue<ConflictPolicy>(opt.optString("conflictPolicy", ConflictPolicy.Ask.name)).name,
+            conflictPolicy = policy,
             keepVersions = opt.optInt("keepVersions", 5).coerceIn(0, 10),
             compareByHash = opt.optBoolean("compareByHash", false),
             notifyWhen = enumValue<NotifyWhen>(opt.optString("notify", NotifyWhen.OnError.name)).name,
+            invalidReason = invalid?.name,
         )
     }
 
@@ -299,8 +348,12 @@ class JsonConfigTransfer(
 
     companion object {
         const val FORMAT = "allsync-config"
-        const val VERSION = 1
+        /** Version écrite ; la version 1 (v0.1) se lit encore et est convertie. */
+        const val VERSION = 2
         const val PHONE_REF = "phone"
+
+        private val LEGACY_MODES = setOf("Miroir", "Bidirectionnel", "Sauvegarde")
+        private val LEGACY_POLICIES = setOf("Ask", "NewestWins", "SourceWins", "DestinationWins", "KeepBoth")
 
         /** « NAS », puis « NAS (2) », « NAS (3) »… si le nom est déjà pris (sans tenir compte de la casse). */
         internal fun uniqueName(name: String, taken: Collection<String>): String {

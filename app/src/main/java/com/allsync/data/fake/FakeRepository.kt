@@ -31,7 +31,7 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncRun
 import com.allsync.util.AppClock
 import java.time.Duration
@@ -145,7 +145,7 @@ class FakeRepository(
     }
 
     override suspend fun deleteStorage(id: Long): Boolean {
-        if (_jobs.value.any { it.source.storageId == id || it.destination.storageId == id }) return false
+        if (_jobs.value.any { it.uses(id) }) return false
         _storages.update { list -> list.filterNot { it.id == id } }
         return true
     }
@@ -207,12 +207,11 @@ class FakeRepository(
         _runs.value[jobId]?.let { return it.runId }
         val job = job(jobId) ?: error("Job $jobId inconnu")
         val analysis = _analyses.value[jobId]
-        val sourceIsPhone = storage(job.source.storageId)?.isPhone == true
         val plan = RunPlan(
-            sentShare = when {
-                job.mode == SyncMode.Bidirectionnel -> 0.5f
-                sourceIsPhone -> 1f
-                else -> 0f
+            sentShare = when (job.method.direction) {
+                SyncDirection.TwoWay -> 0.5f
+                SyncDirection.Send -> 1f
+                SyncDirection.Receive -> 0f
             },
             sentFileBytes = 1_500_000,
             receivedFileBytes = 1_500_000,

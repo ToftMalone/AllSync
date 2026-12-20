@@ -25,7 +25,7 @@ import com.allsync.data.model.Alert
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.Storage
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncRun
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
@@ -159,13 +159,13 @@ private fun StartAllButton(enabled: Boolean, onClick: () -> Unit) {
 /** « DCIM → NAS · SMB » devient « Téléphone → NAS », puis « Sauvegarde · SMB » (mode et protocole du stockage distant). */
 @Composable
 private fun cardDescription(job: Job, storages: Map<Long, Storage>): String {
-    val source = storages[job.source.storageId]
-    val dest = storages[job.destination.storageId]
-    val arrow = stringResource(if (job.mode == SyncMode.Bidirectionnel) R.string.sync_arrow_two_way else R.string.sync_arrow_one_way)
+    val source = storages[job.sender.storageId]
+    val dest = storages[job.receiver.storageId]
+    val arrow = stringResource(if (job.method.direction == SyncDirection.TwoWay) R.string.sync_arrow_two_way else R.string.sync_arrow_one_way)
     val line1 = stringResource(R.string.sync_card_line, source?.name.orEmpty(), arrow, dest?.name.orEmpty())
     val remote = storages[job.accentEndpoint(storages).storageId]
     val proto = remote?.let { protocolName(it) }
-    val mode = modeName(job.mode)
+    val mode = methodName(job.method)
     val line2 = if (proto != null) stringResource(R.string.sync_two_parts, mode, proto) else mode
     return "$line1\n$line2"
 }

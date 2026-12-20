@@ -74,27 +74,45 @@ enum class RunState {
     val finished: Boolean get() = this == Success || this == Partial || this == Conflicts || this == Failed
 }
 
-/** Ce qu'une ligne du plan fait. Les chemins sont relatifs à la racine du job. */
+/**
+ * Ce qu'une ligne du plan fait. Les chemins sont relatifs à la racine du job.
+ *
+ * Dans le moteur, « source » = le dossier LOCAL du job (téléphone) et « destination » = le dossier DISTANT, quelle que
+ * soit la méthode (v2) : `CopyToDestination` envoie, `CopyToSource` reçoit. Le sens vient de la méthode.
+ */
 enum class ActionType {
-    /** Copier (créer ou remplacer) le fichier de la source vers la destination. */
+    /** Copier (créer ou remplacer) le fichier du téléphone vers le distant (envoi). */
     CopyToDestination,
 
-    /** Copier de la destination vers la source (Bidirectionnel seulement). */
+    /** Copier du distant vers le téléphone (réception). */
     CopyToSource,
 
-    /** Créer le dossier côté destination. */
+    /** Créer le dossier sur le distant. */
     MkdirOnDestination,
 
-    /** Créer le dossier côté source (Bidirectionnel). */
+    /** Créer le dossier sur le téléphone. */
     MkdirOnSource,
 
-    /** Supprimer côté destination (Miroir, Bidirectionnel ; jamais en Sauvegarde). Dossiers : après leur contenu. */
+    /** Supprimer sur le distant (Envoi miroir, À double sens). Dossiers : après leur contenu. */
     DeleteOnDestination,
 
-    /** Supprimer côté source (Bidirectionnel seulement). */
+    /** Supprimer sur le téléphone (Réception miroir, À double sens). */
     DeleteOnSource,
 
-    /** « Les deux » : la version destination est renommée « nom (conflit AAAA-MM-JJ HHmm).ext », puis copies. */
+    /**
+     * « Envoyer puis supprimer » : copier du téléphone vers le distant, vérifier la copie (taille, + SHA-256 avec
+     * l'option), puis supprimer le fichier du téléphone. Si le distant a déjà le même fichier, seule la suppression
+     * reste (après vérification) ; s'il en a une autre version, c'est un conflit et rien n'est supprimé.
+     */
+    MoveToDestination,
+
+    /** « Réception puis suppression » : comme [MoveToDestination], du distant vers le téléphone. */
+    MoveToSource,
+
+    /**
+     * « Les deux » : la version du côté qui reçoit est renommée « nom (conflit AAAA-MM-JJ HHmm).ext », puis copie sous
+     * le nom d'origine ; à double sens, la copie renommée va aussi de l'autre côté.
+     */
     KeepBoth,
 
     /** Conflit non tranché : rien n'est touché, il reste « À trancher ». */
@@ -115,7 +133,7 @@ enum class ItemStatus { Pending, Done, Failed, Skipped }
  *
  * @property key clé de comparaison ([com.allsync.storage.StoragePaths.matchKey]).
  * @property path chemin relatif (casse du côté qui fait foi pour l'action).
- * @property source état actuel côté source (null = absent) ; [destination] idem.
+ * @property source état actuel côté local (téléphone, null = absent) ; [destination] idem côté distant.
  * @property size octets à transférer (0 pour les actions sans transfert).
  */
 data class PlannedAction(
@@ -134,7 +152,8 @@ data class PlannedAction(
  * @property actions tout ce qui change, dans l'ordre d'exécution (dossiers créés avant leur contenu, suppressions de
  *   dossiers après leur contenu) ; sans les fichiers identiques non modifiés (comptés dans [identical]).
  * @property conflicts conflits trouvés (avec les choix déjà enregistrés), pour l'écran Analyse.
- * @property jobSignature empreinte des réglages du job qui changent le plan (chemins, mode, filtres, politique).
+ * @property jobSignature empreinte des réglages du job qui changent le plan (chemins, méthode, filtres, politique).
+ * @property sourceFiles fichiers vus côté local (téléphone) ; [sourceBytes] leur taille ; [destinationBytes] côté distant.
  */
 data class SyncPlan(
     val jobId: Long,
@@ -159,23 +178,28 @@ data class SyncPlan(
      * suppressions : c'est la seule confirmation qui lève le garde-fou de suppression massive (§5.3).
      */
     val deletionsConfirmed: Boolean = false,
-    /** Fichiers vus côté destination, et premier passage du job : pour le garde-fou quand le plan est réutilisé. */
+    /** Fichiers vus côté distant, et premier passage du job : pour le garde-fou quand le plan est réutilisé. */
     val destinationFiles: Int = -1,
     val firstSync: Boolean = false,
 ) {
-    /** Fichiers à transférer (« À copier »). */
+    /** Fichiers à transférer (« À copier »), déplacements compris. */
     val toCopy: Int
         get() = actions.count {
-            !it.isDirectory && (it.type == ActionType.CopyToDestination || it.type == ActionType.CopyToSource)
+            !it.isDirectory && (it.type == ActionType.CopyToDestination || it.type == ActionType.CopyToSource ||
+                it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource)
         }
 
-    /** Fichiers à supprimer côté destination ; [toDeleteOnSource] côté source. */
-    val toDeleteOnDestination: Int
+    /** Parmi [toCopy], fichiers déplacés (copiés, vérifiés, puis supprimés du côté qui envoie). */
+    val toMove: Int
+        get() = actions.count { it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource }
+
+    /** Fichiers à supprimer sur le distant (miroir, double sens) ; [toDeleteOnLocal] sur le téléphone. */
+    val toDeleteOnRemote: Int
         get() = actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
-    val toDeleteOnSource: Int
+    val toDeleteOnLocal: Int
         get() = actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
 
-    /** Fichiers et dossiers à supprimer. */
+    /** Fichiers et dossiers à supprimer (sans les suppressions qui suivent un déplacement). */
     val toDelete: Int
         get() = actions.count { it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource }
 

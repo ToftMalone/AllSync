@@ -22,7 +22,8 @@ import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.Triggers
 import com.allsync.sync.RunState
 import java.time.Duration
@@ -117,9 +118,10 @@ fun JobEntity.toModel(
 ): Job = Job(
     id = id,
     name = name,
-    source = Endpoint(sourceStorageId, sourcePath),
-    destination = Endpoint(destinationStorageId, destinationPath),
-    mode = enumOr(mode, SyncMode.Sauvegarde),
+    remote = Endpoint(remoteStorageId, remotePath),
+    local = Endpoint(localStorageId, localPath),
+    // Valeur inconnue (base écrite par une version plus récente) : la plus prudente, qui ne supprime rien.
+    method = enumOr(method, SyncMethod.SendOnly),
     triggers = Triggers(
         scheduled = scheduled,
         interval = SyncInterval.entries.firstOrNull { it.minutes == intervalMinutes } ?: SyncInterval.Hourly,
@@ -139,19 +141,20 @@ fun JobEntity.toModel(
     lastRunId = lastRunId,
     pendingConflicts = pendingConflicts,
     nextRunAt = nextRunAt?.toLocalDateTime(),
-    enabled = enabled,
+    enabled = enabled && invalidReason == null,
+    invalidReason = invalidReason?.let { enumOr(it, JobInvalidReason.BothRemote) },
 )
 
 /** La ligne à enregistrer pour [this], en gardant de [existing] ce que le moteur et le planificateur y ont écrit. */
 fun Job.toEntity(existing: JobEntity?, position: Int, now: Long): JobEntity = JobEntity(
     id = id,
     name = name.trim(),
-    sourceStorageId = source.storageId,
-    sourcePath = source.path,
-    destinationStorageId = destination.storageId,
-    destinationPath = destination.path,
-    mode = mode.name,
-    enabled = enabled,
+    remoteStorageId = remote.storageId,
+    remotePath = remote.path,
+    localStorageId = local.storageId,
+    localPath = local.path,
+    method = method.name,
+    enabled = enabled && invalidReason == null,
     scheduled = triggers.scheduled,
     intervalMinutes = triggers.interval.minutes,
     wifiOnly = triggers.wifiOnly,
@@ -169,9 +172,9 @@ fun Job.toEntity(existing: JobEntity?, position: Int, now: Long): JobEntity = Jo
     lastRunAt = existing?.lastRunAt,
     lastSuccessAt = existing?.lastSuccessAt,
     nextRunAt = existing?.nextRunAt,
+    invalidReason = invalidReason?.name,
 )
 
-/** Vrai si la source ou la destination ont changé : l'état de la dernière synchro doit être oublié. */
 /**
  * Vrai si [other] désigne un autre endroit (type, adresse, port, partage ou chemin de base, compte) : les fichiers vus
  * à travers ce stockage ne sont plus les mêmes, l'état des jobs qui l'utilisent ne veut plus rien dire.
@@ -181,9 +184,10 @@ fun StorageEntity.targetDiffers(other: StorageEntity): Boolean =
         share?.trim()?.trim('/') != other.share?.trim()?.trim('/') || username?.trim() != other.username?.trim() ||
         domain?.trim()?.lowercase() != other.domain?.trim()?.lowercase()
 
+/** Vrai si le dossier distant ou le dossier local ont changé : l'état de la dernière synchro doit être oublié. */
 fun JobEntity.endpointsDiffer(other: JobEntity): Boolean =
-    sourceStorageId != other.sourceStorageId || sourcePath != other.sourcePath ||
-        destinationStorageId != other.destinationStorageId || destinationPath != other.destinationPath
+    remoteStorageId != other.remoteStorageId || remotePath != other.remotePath ||
+        localStorageId != other.localStorageId || localPath != other.localPath
 
 // ---- Exécutions -----------------------------------------------------------------------------------------------------
 
@@ -257,7 +261,7 @@ fun ConflictEntity.toModel(): Conflict = Conflict(
     id = id,
     fileName = path,
     reason = enumOr(reason, ConflictReason.ModifiedBothSides),
-    source = srcSize?.let { FileVersion((srcModified ?: 0L).toLocalDateTime(), it) },
-    destination = dstSize?.let { FileVersion((dstModified ?: 0L).toLocalDateTime(), it) },
+    local = srcSize?.let { FileVersion((srcModified ?: 0L).toLocalDateTime(), it) },
+    remote = dstSize?.let { FileVersion((dstModified ?: 0L).toLocalDateTime(), it) },
     choice = choice?.let { enumOr<ConflictChoice>(it, ConflictChoice.Both) },
 )

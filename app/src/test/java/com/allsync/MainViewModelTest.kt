@@ -4,7 +4,7 @@ import android.os.Looper
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.Endpoint
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -28,10 +28,11 @@ class MainViewModelTest {
         val app = RuntimeEnvironment.getApplication() as AllSyncApplication
         val db = app.container.database
         val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
         val vm = MainViewModel(app)
         vm.newJob()
         vm.updateDraft {
-            it.copy(name = "Photos", source = Endpoint(phone, "/DCIM"), destination = Endpoint(phone, "/Copie"), mode = SyncMode.Sauvegarde)
+            it.copy(name = "Photos", remote = Endpoint(nas, "/Copie"), local = Endpoint(phone, "/DCIM"), method = SyncMethod.SendOnly)
         }
         vm.saveDraft()
         vm.saveDraft()
@@ -52,8 +53,9 @@ class MainViewModelTest {
         val app = RuntimeEnvironment.getApplication() as AllSyncApplication
         val db = app.container.database
         val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
         val jobId = db.jobs().insert(
-            JobEntity(name = "Photos", sourceStorageId = phone, sourcePath = "/DCIM", destinationStorageId = phone, destinationPath = "/Copie", mode = "Sauvegarde"),
+            JobEntity(name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas, remotePath = "/Copie", method = "SendOnly"),
         )
         val vm = MainViewModel(app)
         vm.openResult(jobId, runId = 7) // la liste des jobs n'est pas encore lue

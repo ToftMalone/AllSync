@@ -5,7 +5,7 @@ import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
@@ -29,11 +29,11 @@ class DefaultSyncEngineTest : EngineTestBase() {
     // ---- Premier passage -------------------------------------------------------------------------------------------
 
     @Test
-    fun `premiere synchro Sauvegarde copie tout, fixe les dates et enregistre l'etat`() {
+    fun `premiere synchro Envoyer uniquement copie tout, fixe les dates et enregistre l'etat`() {
         src.write("/Photos/a.jpg", "AAA", t1)
         src.write("/Photos/2025/b.jpg", "BB", t2)
         mkdir(src, "/Photos/vide")
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Success, out.state)
         assertEquals(mapOf("a.jpg" to "AAA", "2025/b.jpg" to "BB"), tree(dst, "/Backup"))
@@ -53,7 +53,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `deuxieme synchro sans changement ne transfere rien`() {
         src.write("/Photos/a.jpg", "AAA", t1)
         src.write("/Photos/b.jpg", "B", t1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         sync(id)
         hooks.reads.clear()
         val out = sync(id)
@@ -68,7 +68,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `premiere synchro, fichiers identiques des deux cotes = etat enregistre sans copie`() {
         src.write("/Photos/a.jpg", "AAA", t1)
         dst.write("/Backup/a.jpg", "AAA", t1 + 800) // dans la tolérance d'une seconde
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         val out = sync(id)
         assertEquals(RunState.Success, out.state)
         assertTrue(hooks.reads.isEmpty())
@@ -76,12 +76,12 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `premiere synchro Bidirectionnel = union, conflit si les deux different`() {
+    fun `premiere synchro a double sens = union, conflit si les deux different`() {
         src.write("/Photos/s.txt", "S", t1)
         dst.write("/Backup/d.txt", "D", t1)
         src.write("/Photos/x.txt", "S-x", t1)
         dst.write("/Backup/x.txt", "D-xx", t2)
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         val out = sync(id)
         assertEquals(RunState.Conflicts, out.state)
         assertEquals(mapOf("s.txt" to "S", "d.txt" to "D", "x.txt" to "S-x"), tree(src, "/Photos"))
@@ -93,7 +93,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(1, run(out.runId).conflicts)
 
         // L'utilisateur choisit le téléphone : la version NAS part dans .allsync/versions.
-        runBlocking { db.conflicts().setChoice(c.id, "Source") }
+        runBlocking { db.conflicts().setChoice(c.id, "Local") }
         val again = sync(id)
         assertEquals(RunState.Success, again.state)
         assertEquals("S-x", dst.read("/Backup/x.txt"))
@@ -105,7 +105,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `la racine de destination est creee au premier passage seulement`() {
         src.write("/Photos/a.jpg", "A", t1)
-        val id = job(SyncMode.Sauvegarde, destinationPath = "/Nouveau/Dossier")
+        val id = job(SyncMethod.SendOnly, destinationPath = "/Nouveau/Dossier")
         val plan = analyze(id) // l'analyse n'écrit rien
         assertEquals(1, plan.toCopy)
         assertFalse("/Nouveau" in dst.dirs)
@@ -123,7 +123,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `racine source absente = dossier introuvable, rien n'est touche`() {
         dst.write("/Backup/a.jpg", "A", t1)
-        val id = job(SyncMode.Miroir, sourcePath = "/Absent")
+        val id = job(SyncMethod.SendMirror, sourcePath = "/Absent")
         val out = sync(id)
         assertEquals(RunState.Failed, out.state)
         assertEquals(RunFailure.FolderMissing(1, "/Absent"), out.failure)
@@ -142,13 +142,13 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         src.write("/Photos/c.txt", "C", t1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         assertEquals(RunState.Success, sync(id).state)
         return id
     }
 
     @Test
-    fun `Miroir propage creations, modifications et suppressions de la source`() {
+    fun `Envoi miroir propage creations, modifications et suppressions de la source`() {
         val id = mirrorWithBase()
         src.write("/Photos/new.txt", "N", t2)
         src.write("/Photos/a.txt", "A2", t2)
@@ -163,7 +163,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `Miroir remplace une modification de la destination et supprime ce qu'elle seule a`() {
+    fun `Envoi miroir remplace une modification de la destination et supprime ce qu'elle seule a`() {
         val id = mirrorWithBase()
         dst.write("/Backup/a.txt", "modifié sur le NAS", t2)
         dst.write("/Backup/extra/x.txt", "X", t2)
@@ -176,7 +176,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `Miroir recopie ce qui a ete supprime de la destination, et modifie des deux cotes = la source gagne`() {
+    fun `Envoi miroir recopie ce qui a ete supprime de la destination, et modifie des deux cotes = la source gagne`() {
         val id = mirrorWithBase()
         dst.files.remove("/Backup/b.txt")
         src.write("/Photos/c.txt", "C-src", t2)
@@ -204,13 +204,13 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         src.write("/Photos/c.txt", "C", t1)
-        val id = job(SyncMode.Bidirectionnel, policy)
+        val id = job(SyncMethod.TwoWay, policy)
         assertEquals(RunState.Success, sync(id).state)
         return id
     }
 
     @Test
-    fun `Bidirectionnel propage dans les deux sens, suppressions comprises`() {
+    fun `a double sens propage dans les deux sens, suppressions comprises`() {
         val id = bidirWithBase()
         src.write("/Photos/a.txt", "A-src", t2)
         dst.write("/Backup/b.txt", "B-dst", t2)
@@ -233,7 +233,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `Bidirectionnel, conflit Me demander puis le plus recent gagne`() {
+    fun `a double sens, conflit Me demander puis le plus recent gagne`() {
         val id = bidirWithBase()
         src.write("/Photos/a.txt", "A-src", t2)
         dst.write("/Backup/a.txt", "A-dst", t3)
@@ -259,13 +259,13 @@ class DefaultSyncEngineTest : EngineTestBase() {
 
     @Test
     fun `Telephone gagne et Stockage gagne`() {
-        val id = bidirWithBase(ConflictPolicy.SourceWins)
+        val id = bidirWithBase(ConflictPolicy.LocalWins)
         src.write("/Photos/a.txt", "A-src", t2)
         dst.write("/Backup/a.txt", "A-dst", t3)
         assertEquals(RunState.Success, sync(id).state)
         assertEquals("A-src", dst.read("/Backup/a.txt"))
 
-        runBlocking { db.jobs().upsert(db.jobs().get(id)!!.copy(conflictPolicy = ConflictPolicy.DestinationWins.name)) }
+        runBlocking { db.jobs().upsert(db.jobs().get(id)!!.copy(conflictPolicy = ConflictPolicy.RemoteWins.name)) }
         src.write("/Photos/b.txt", "B-src", t3)
         dst.write("/Backup/b.txt", "B-dst", t2)
         assertEquals(RunState.Success, sync(id).state)
@@ -306,7 +306,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals("A-dst", src.read("/Photos/a.txt"))
 
         // Téléphone gagne : la suppression côté téléphone est appliquée au NAS.
-        runBlocking { db.jobs().upsert(db.jobs().get(id)!!.copy(conflictPolicy = ConflictPolicy.SourceWins.name)) }
+        runBlocking { db.jobs().upsert(db.jobs().get(id)!!.copy(conflictPolicy = ConflictPolicy.LocalWins.name)) }
         src.files.remove("/Photos/b.txt")
         dst.write("/Backup/b.txt", "B-dst", t2)
         assertEquals(RunState.Success, sync(id).state)
@@ -314,7 +314,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `dossiers vides crees de chaque cote en Bidirectionnel, dossier fichier = conflit`() {
+    fun `dossiers vides crees de chaque cote en a double sens, dossier fichier = conflit`() {
         val id = bidirWithBase()
         mkdir(src, "/Photos/vide-src")
         mkdir(dst, "/Backup/vide-dst")
@@ -342,11 +342,11 @@ class DefaultSyncEngineTest : EngineTestBase() {
     // ---- Sauvegarde ------------------------------------------------------------------------------------------------
 
     @Test
-    fun `Sauvegarde ne supprime jamais rien et n'ecrase pas une modification du stockage`() {
+    fun `Envoyer uniquement ne supprime jamais rien et n'ecrase pas une modification du stockage`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         src.write("/Photos/c.txt", "C", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         sync(id)
         src.files.remove("/Photos/a.txt") // supprimé à la source
         dst.write("/Backup/b.txt", "B modifié sur le NAS", t2) // modifié à la destination seulement
@@ -369,15 +369,15 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(RunState.Conflicts, sync(id).state)
         assertEquals("B modifié sur le NAS", dst.read("/Backup/b.txt"))
         // Choix explicite « NAS » : copie vers le téléphone, même en Sauvegarde.
-        runBlocking { db.conflicts().setChoice(conflicts(id).single().id, "Destination") }
+        runBlocking { db.conflicts().setChoice(conflicts(id).single().id, "Remote") }
         assertEquals(RunState.Success, sync(id).state)
         assertEquals("B modifié sur le NAS", src.read("/Photos/b.txt"))
     }
 
     @Test
-    fun `Sauvegarde, Stockage gagne = rien`() {
+    fun `Envoyer uniquement, Stockage gagne = rien`() {
         src.write("/Photos/b.txt", "B", t1)
-        val id = job(SyncMode.Sauvegarde, ConflictPolicy.DestinationWins)
+        val id = job(SyncMethod.SendOnly, ConflictPolicy.RemoteWins)
         sync(id)
         src.write("/Photos/b.txt", "B-src", t2)
         dst.write("/Backup/b.txt", "B-dst", t3)
@@ -389,7 +389,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     // ---- Filtres -----------------------------------------------------------------------------------------------------
 
     @Test
-    fun `filtres - les fichiers filtres ne sont ni copies ni supprimes, meme en Miroir`() {
+    fun `filtres - les fichiers filtres ne sont ni copies ni supprimes, meme en Envoi miroir`() {
         src.write("/Photos/a.jpg", "A", t1)
         src.write("/Photos/x.tmp", "T", t1)
         src.write("/Photos/cache/c.bin", "C", t1)
@@ -397,7 +397,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/.z.jpg.allsync-part", "partiel", t1)
         dst.write("/Backup/y.tmp", "Y", t1)
         dst.write("/Backup/cache/old.bin", "O", t1)
-        val id = job(SyncMode.Miroir, exclude = "*.tmp\ncache/")
+        val id = job(SyncMethod.SendMirror, exclude = "*.tmp\ncache/")
         val plan = analyze(id)
         assertEquals(1, plan.toCopy)
         assertEquals(0, plan.toDelete)
@@ -413,7 +413,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/2025/sous/b.jpg", "B", t1)
         src.write("/Photos/2024/c.jpg", "C", t1)
         src.write("/Photos/d.jpg", "D", t1)
-        val id = job(SyncMode.Sauvegarde, include = "2025/**")
+        val id = job(SyncMethod.SendOnly, include = "2025/**")
         assertEquals(RunState.Success, sync(id).state)
         assertEquals(mapOf("2025/a.jpg" to "A", "2025/sous/b.jpg" to "B"), tree(dst, "/Backup"))
     }
@@ -433,7 +433,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `suppression massive refusee en automatique, acceptee depuis l'Analyse`() {
         repeat(150) { src.write("/Photos/f$it.txt", "x$it", t1) }
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         assertEquals(RunState.Success, sync(id).state)
         repeat(120) { src.files.remove("/Photos/f$it.txt") }
         val auto = sync(id, RunTrigger.Scheduled)
@@ -454,15 +454,15 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `Miroir au premier passage sur un dossier deja rempli = refuse sans confirmation`() {
+    fun `Envoi miroir au premier passage sur un dossier deja rempli = refuse sans confirmation`() {
         src.write("/Photos/a.txt", "A", t1)
         dst.write("/Backup/autre1.txt", "1", t1)
         dst.write("/Backup/autre2.txt", "2", t1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         assertEquals(RunState.Failed, sync(id).state)
         assertEquals(setOf("autre1.txt", "autre2.txt"), tree(dst, "/Backup").keys)
         val plan = analyze(id)
-        assertEquals(2, plan.toDeleteOnDestination)
+        assertEquals(2, plan.toDeleteOnRemote)
         assertEquals(RunState.Failed, sync(id, RunTrigger.Manual, plan).state)
         assertEquals(RunState.Success, sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true)).state)
         assertEquals(setOf("a.txt"), tree(dst, "/Backup").keys)
@@ -470,17 +470,21 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `dossiers imbriques sur le meme stockage refuses`() {
+    fun `un job invalide (deux dossiers sur le telephone) est refuse sans rien toucher`() {
+        src.write("/Photos/a.txt", "A", t1)
         runBlocking {
             db.jobs().insert(
                 com.allsync.data.db.JobEntity(
-                    name = "Boucle", sourceStorageId = 1, sourcePath = "/Photos", destinationStorageId = 1,
-                    destinationPath = "/Photos/copie", mode = "Sauvegarde",
+                    name = "Boucle", localStorageId = 1, localPath = "/Photos", remoteStorageId = 1,
+                    remotePath = "/Photos/copie", method = "SendOnly", invalidReason = "BothOnPhone",
                 ),
             )
         }.let { id ->
             val out = sync(id)
             assertEquals(RunState.Failed, out.state)
+            assertEquals(com.allsync.data.model.RunFailure.Unexpected(com.allsync.data.model.RunFailure.JOB_INVALID), out.failure)
+            assertEquals(0L, out.runId)
+            assertEquals(setOf("a.txt"), tree(src, "/Photos").keys)
         }
     }
 
@@ -489,7 +493,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `on garde au plus N anciennes versions`() {
         src.write("/Photos/a.txt", "v0", t1)
-        val id = job(SyncMode.Miroir, keepVersions = 2)
+        val id = job(SyncMethod.SendMirror, keepVersions = 2)
         sync(id)
         for (i in 1..4) {
             now += 60_000
@@ -510,7 +514,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         dst.write("/Backup/a.txt", "xyz", t2)
         src.write("/Photos/b.txt", "abc", t1)
         dst.write("/Backup/b.txt", "abd", t1)
-        val id = job(SyncMode.Bidirectionnel, compareByHash = true)
+        val id = job(SyncMethod.TwoWay, compareByHash = true)
         val out = sync(id)
         assertEquals(RunState.Conflicts, out.state)
         assertEquals(listOf("b.txt"), conflicts(id).map { it.path })
@@ -520,7 +524,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `comparer par empreinte - copie verifiee et empreinte memorisee`() {
         src.write("/Photos/a.txt", "contenu", t1)
-        val id = job(SyncMode.Sauvegarde, compareByHash = true)
+        val id = job(SyncMethod.SendOnly, compareByHash = true)
         assertEquals(RunState.Success, sync(id).state)
         val st = states(id).single()
         assertEquals(st.srcHash, st.dstHash)
@@ -534,7 +538,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         val big = "0123456789".repeat(1000)
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/big.bin", big, t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         hooks.upload = { c, path, stream, _, _ ->
             if (path.endsWith(".big.bin.allsync-part")) {
@@ -572,7 +576,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `reprise - source modifiee depuis la coupure = copie refaite depuis le debut`() {
         src.write("/Photos/big.bin", "0".repeat(10_000), t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         hooks.upload = { c, path, stream, _, _ ->
             if (path.endsWith(".big.bin.allsync-part")) {
@@ -601,7 +605,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         src.write("/Photos/c.txt", "C", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         hooks.upload = { c, path, stream, _, _ ->
             if (path.endsWith(".b.txt.allsync-part")) {
@@ -627,7 +631,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `pause entre deux fichiers puis reprise`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         val seen = CopyOnWriteArrayList<String>()
         val listener = SyncListener { p ->
@@ -651,7 +655,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `avancement - fichiers, octets et activite`() {
         src.write("/Photos/a.txt", "AAAA", t1)
         src.write("/Photos/b.txt", "BB", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val events = CopyOnWriteArrayList<SyncProgress>()
         val out = sync(id, listener = { events += it })
         val last = events.last()
@@ -672,7 +676,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         dst.failNext["/Backup/.b.txt.allsync-part"] = StorageError.AccessDenied("/Backup/.b.txt.allsync-part")
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Partial, out.state)
         assertEquals("A", dst.read("/Backup/a.txt"))
@@ -688,7 +692,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `erreur passagere = nouvel essai`() {
         src.write("/Photos/a.txt", "A", t1)
         dst.failNext["/Backup/.a.txt.allsync-part"] = StorageError.Io("coupure")
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         assertEquals(RunState.Success, sync(id).state)
         assertEquals("A", dst.read("/Backup/a.txt"))
     }
@@ -697,7 +701,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `stockage injoignable = echec et stockage hors ligne`() {
         src.write("/Photos/a.txt", "A", t1)
         dst.offline = true
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Failed, out.state)
         assertEquals(RunFailure.StorageUnreachable(2), out.failure)
@@ -720,7 +724,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `plus de place trois fois de suite = arret`() {
         repeat(5) { src.write("/Photos/f$it.txt", "12345", t1) }
         dst.space = SpaceInfo(freeBytes = 2, totalBytes = 100)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Failed, out.state)
         assertEquals(RunFailure.NoSpace(2), out.failure)
@@ -733,7 +737,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `choix fait apres l'analyse applique avec le plan de l'analyse`() {
         src.write("/Photos/a.txt", "S", t1)
         dst.write("/Backup/a.txt", "DD", t2)
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         val plan = analyze(id)
         assertEquals(1, plan.conflicts.size)
         assertEquals(1, conflicts(id).size)
@@ -748,7 +752,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `fichier modifie entre l'analyse et la synchro = laisse tel quel et signale`() {
         src.write("/Photos/a.txt", "A", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         sync(id)
         src.write("/Photos/a.txt", "A2", t2)
         val plan = analyze(id)
@@ -766,7 +770,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "S", t1)
         dst.write("/Backup/.vieux.txt.allsync-part", "partiel", t1)
         dst.write("/Backup/.allsync-swap-1a2b3c4d-a.txt", "original", t1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Conflicts, out.state) // l'original revenu diffère de la source
         assertEquals("original", dst.read("/Backup/a.txt"))
@@ -778,7 +782,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `remplacement coupe apres mise de cote de l'ancien = remis en place, rien n'est perdu`() {
         src.write("/Photos/a.txt", "v1", t1)
-        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.SourceWins)
+        val id = job(SyncMethod.TwoWay, policy = ConflictPolicy.LocalWins)
         sync(id)
         dst.write("/Backup/a.txt", "modif NAS", t2) // à copier vers le téléphone
         // Le temporaire est écrit, l'original du téléphone mis de côté, puis la connexion tombe avant la mise en place.
@@ -811,7 +815,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `echange interrompu - le plan de l'Analyse n'est pas reutilise et rien n'est supprime`() {
         src.write("/Photos/a.txt", "v1", t1)
-        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.DestinationWins, keepVersions = 0)
+        val id = job(SyncMethod.TwoWay, policy = ConflictPolicy.RemoteWins, keepVersions = 0)
         sync(id)
         // Modifié sur le téléphone, puis remplacement coupé côté NAS : l'original est en .allsync-swap-*, a.txt absent.
         src.write("/Photos/a.txt", "modif téléphone", t2)
@@ -829,20 +833,20 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `fichier contre dossier - un choix ne le resout pas, il reste a trancher`() {
         src.write("/Photos/X", "fichier", t1)
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         sync(id)
         src.files.remove("/Photos/X")
         src.write("/Photos/X/p.jpg", "photo", t2)
         assertEquals(RunState.Conflicts, sync(id).state)
         val c = conflicts(id).single()
-        runBlocking { db.conflicts().setChoice(c.id, "Source") }
+        runBlocking { db.conflicts().setChoice(c.id, "Local") }
         val out = sync(id)
         assertEquals(RunState.Conflicts, out.state)
         assertEquals(1, run(out.runId).conflicts)
         assertNull(conflicts(id).single().choice)
         // Même chose avec le plan d'une analyse, choix fait après coup.
         val plan = analyze(id)
-        runBlocking { db.conflicts().setChoice(plan.conflicts.single().id, "Destination") }
+        runBlocking { db.conflicts().setChoice(plan.conflicts.single().id, "Remote") }
         assertEquals(RunState.Conflicts, sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true)).state)
         assertNull(conflicts(id).single().choice)
     }
@@ -850,7 +854,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     @Test
     fun `anciennes versions - la plus recente est gardee meme dans la meme seconde`() {
         src.write("/Photos/a.txt", "v1", t1)
-        val id = job(SyncMode.Miroir, keepVersions = 1)
+        val id = job(SyncMethod.SendMirror, keepVersions = 1)
         sync(id)
         src.write("/Photos/a.txt", "v2", t2)
         sync(id) // version « v1 »
@@ -866,7 +870,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/prive/b.txt", "B", t1)
         src.failNext["/Photos/prive"] = StorageError.AccessDenied("/Photos/prive")
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val out = sync(id)
         assertEquals(RunState.Partial, out.state)
         val errors = runBlocking { db.runs().failedItems(out.runId) }
@@ -878,13 +882,13 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `reglages du job changes pendant la synchro = arret sans ecrire l'ancien etat`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         hooks.upload = { c, path, stream, _, _ ->
             c.upload(path, stream)
             if (path.endsWith(".a.txt.allsync-part")) {
                 // L'utilisateur choisit un autre dossier de destination pendant la copie.
                 val j = db.jobs().get(id)!!
-                db.jobs().upsert(j.copy(destinationPath = "/Autre"))
+                db.jobs().upsert(j.copy(remotePath = "/Autre"))
                 db.fileStates().clear(id)
             }
         }

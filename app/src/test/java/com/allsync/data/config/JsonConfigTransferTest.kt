@@ -48,8 +48,8 @@ class JsonConfigTransferTest {
         )
         db.jobs().insert(
             JobEntity(
-                name = "Photos", sourceStorageId = phoneId, sourcePath = "/DCIM", destinationStorageId = nasId,
-                destinationPath = "/Photos", mode = "Sauvegarde", includeGlobs = "*.jpg\n*.mp4", excludeGlobs = ".thumbnails/",
+                name = "Photos", localStorageId = phoneId, localPath = "/DCIM", remoteStorageId = nasId,
+                remotePath = "/Photos", method = "SendOnly", includeGlobs = "*.jpg\n*.mp4", excludeGlobs = ".thumbnails/",
                 lastRunId = 12, lastRunAt = 1_000, lastSuccessAt = 1_000, nextRunAt = 2_000,
             ),
         )
@@ -68,7 +68,7 @@ class JsonConfigTransferTest {
         assertFalse(json.contains("nextRun"))
         val root = JSONObject(json)
         assertEquals("allsync-config", root.getString("format"))
-        assertEquals(1, root.getInt("version"))
+        assertEquals(2, root.getInt("version"))
         assertEquals("2026-12-20T21:30:00Z", root.getString("exportedAt"))
         val storages = root.getJSONArray("storages")
         // Le téléphone n'est pas exporté : les jobs le désignent par « phone ».
@@ -79,8 +79,12 @@ class JsonConfigTransferTest {
             assertFalse("status" in keys || "freeBytes" in keys || "lastSeenAt" in keys)
         }
         val job = root.getJSONArray("jobs").getJSONObject(0)
-        assertEquals("phone", job.getJSONObject("source").getString("storage"))
-        assertEquals(storages.getJSONObject(0).getString("ref"), job.getJSONObject("destination").getString("storage"))
+        assertEquals("phone", job.getJSONObject("local").getString("storage"))
+        assertEquals("/DCIM", job.getJSONObject("local").getString("path"))
+        assertEquals(storages.getJSONObject(0).getString("ref"), job.getJSONObject("remote").getString("storage"))
+        assertEquals("/Photos", job.getJSONObject("remote").getString("path"))
+        assertEquals("SendOnly", job.getString("method"))
+        assertFalse(job.has("source") || job.has("destination") || job.has("mode"))
         assertEquals(2, job.getJSONObject("filters").getJSONArray("include").length())
     }
 
@@ -106,13 +110,13 @@ class JsonConfigTransferTest {
         val jobs = db.jobs().all()
         assertEquals(2, jobs.size)
         val copy = jobs.first { it.name == "Photos (2)" }
-        assertEquals(phoneId, copy.sourceStorageId)
-        assertEquals(nas2.id, copy.destinationStorageId)
+        assertEquals(phoneId, copy.localStorageId)
+        assertEquals(nas2.id, copy.remoteStorageId)
         assertEquals("*.jpg\n*.mp4", copy.includeGlobs)
         assertEquals(null, copy.lastRunId)
         assertEquals(null, copy.nextRunAt)
         // L'original n'est pas touché.
-        assertEquals(nasId, jobs.first { it.name == "Photos" }.destinationStorageId)
+        assertEquals(nasId, jobs.first { it.name == "Photos" }.remoteStorageId)
     }
 
     @Test
@@ -122,7 +126,11 @@ class JsonConfigTransferTest {
         val bad = listOf(
             "pas du json",
             """{"format":"autre","version":1}""",
-            """{"format":"allsync-config","version":2,"storages":[],"jobs":[]}""",
+            """{"format":"allsync-config","version":3,"storages":[],"jobs":[]}""",
+            """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/a"},"method":"Miroir"}]}""",
+            """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s1","path":"/b"},"mode":"SendOnly"}]}""",
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
                "jobs":[{"name":"J","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s9","path":"/b"},"mode":"Sauvegarde"}]}""",
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"USB","name":"Clé"}],"jobs":[]}""",
@@ -140,6 +148,82 @@ class JsonConfigTransferTest {
         }
         assertEquals(before, db.storages().all().size)
         assertEquals(jobsBefore, db.jobs().all().size)
+    }
+
+    @Test
+    fun `un export de la v0_1 (version 1) est converti comme la migration de la base`() = runBlocking {
+        fun job(name: String, src: String, dst: String, mode: String, policy: String = "Ask", onNewFile: Boolean = true) =
+            """{"name":"$name","source":{"storage":"$src","path":"/$src-$name"},"destination":{"storage":"$dst","path":"/$dst-$name"},
+                "mode":"$mode","triggers":{"onNewFile":$onNewFile},"options":{"conflictPolicy":"$policy"}}"""
+        val json = """{"format":"allsync-config","version":1,
+            "storages":[{"ref":"s1","type":"SMB","name":"Serveur","auth":"Password"},{"ref":"s2","type":"FTP","name":"FTP","auth":"None"}],
+            "jobs":[
+              ${job("bi", "phone", "s1", "Bidirectionnel", "SourceWins")},
+              ${job("biInverse", "s1", "phone", "Bidirectionnel", "SourceWins")},
+              ${job("sauve", "phone", "s1", "Sauvegarde", "DestinationWins")},
+              ${job("sauveInverse", "s1", "phone", "Sauvegarde", "DestinationWins")},
+              ${job("miroir", "phone", "s1", "Miroir", "NewestWins")},
+              ${job("miroirInverse", "s1", "phone", "Miroir", "KeepBoth")},
+              ${job("telephones", "phone", "phone", "Sauvegarde")},
+              ${job("serveurs", "s1", "s2", "Miroir")}
+            ]}"""
+        val result = transfer.import(json)
+        assertEquals(8, result.jobs)
+        val server = db.storages().all().first { it.name == "Serveur" }.id
+        val ftp = db.storages().all().first { it.name == "FTP" }.id
+        val jobs = db.jobs().all().associateBy { it.name }
+        data class Expected(val method: String, val local: String, val remote: String, val remoteId: Long, val policy: String)
+        val expected = mapOf(
+            "bi" to Expected("TwoWay", "/phone-bi", "/s1-bi", server, "LocalWins"),
+            "biInverse" to Expected("TwoWay", "/phone-biInverse", "/s1-biInverse", server, "RemoteWins"),
+            "sauve" to Expected("SendOnly", "/phone-sauve", "/s1-sauve", server, "RemoteWins"),
+            "sauveInverse" to Expected("ReceiveOnly", "/phone-sauveInverse", "/s1-sauveInverse", server, "LocalWins"),
+            "miroir" to Expected("SendMirror", "/phone-miroir", "/s1-miroir", server, "NewestWins"),
+            "miroirInverse" to Expected("ReceiveMirror", "/phone-miroirInverse", "/s1-miroirInverse", server, "KeepBoth"),
+        )
+        for ((name, e) in expected) {
+            val j = jobs.getValue(name)
+            assertEquals(name, e.method, j.method)
+            assertEquals(name, phoneId, j.localStorageId)
+            assertEquals(name, e.local, j.localPath)
+            assertEquals(name, e.remoteId, j.remoteStorageId)
+            assertEquals(name, e.remote, j.remotePath)
+            assertEquals(name, e.policy, j.conflictPolicy)
+            assertEquals(name, null, j.invalidReason)
+            assertTrue(name, j.enabled)
+        }
+        // « Nouveau fichier » seulement pour une méthode qui envoie depuis le téléphone.
+        assertTrue(jobs.getValue("sauve").onNewFile)
+        assertFalse(jobs.getValue("sauveInverse").onNewFile)
+        assertFalse(jobs.getValue("miroirInverse").onNewFile)
+        // Téléphone ↔ téléphone et distant ↔ distant : gardés, désactivés, à recréer.
+        with(jobs.getValue("telephones")) {
+            assertEquals("BothOnPhone", invalidReason)
+            assertFalse(enabled)
+        }
+        with(jobs.getValue("serveurs")) {
+            assertEquals("BothRemote", invalidReason)
+            assertFalse(enabled)
+            assertEquals(setOf(server, ftp), setOf(localStorageId, remoteStorageId))
+        }
+    }
+
+    @Test
+    fun `l'export v2 se reimporte a l'identique`() = runBlocking {
+        db.jobs().insert(
+            JobEntity(
+                name = "Musique", localStorageId = phoneId, localPath = "/Music", remoteStorageId = nasId,
+                remotePath = "/musique", method = "ReceiveThenDelete", conflictPolicy = "RemoteWins",
+            ),
+        )
+        transfer.import(transfer.export())
+        val copy = db.jobs().all().first { it.name == "Musique (2)" }
+        assertEquals("ReceiveThenDelete", copy.method)
+        assertEquals("/Music", copy.localPath)
+        assertEquals(phoneId, copy.localStorageId)
+        assertEquals("/musique", copy.remotePath)
+        assertEquals("RemoteWins", copy.conflictPolicy)
+        assertTrue(copy.enabled)
     }
 
     @Test

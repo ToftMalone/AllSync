@@ -15,7 +15,7 @@ import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.discovery.DeviceDiscovery
 import com.allsync.exec.InProcessSyncLauncher
 import com.allsync.exec.RunRegistry
@@ -98,7 +98,7 @@ class RealRepositoryTest {
         assertEquals(2L, nasId)
         assertTrue(secrets.get(nasId) is StorageSecret.Password)
         val jobId = repo.saveJob(
-            Job(0, "Photos", Endpoint(phone.id, "/DCIM"), Endpoint(nasId, "/Photos"), SyncMode.Sauvegarde),
+            Job(0, "Photos", remote = Endpoint(nasId, "/Photos"), local = Endpoint(phone.id, "/DCIM"), method = SyncMethod.SendOnly),
         )
         val job = await { repo.jobs.first { it.isNotEmpty() } }.single()
         assertEquals(jobId, job.id)
@@ -110,10 +110,33 @@ class RealRepositoryTest {
     }
 
     @Test
+    fun `un job sans dossier distant est garde mais invalide et reste desactive`() = runBlocking {
+        val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
+        val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
+        val bad = repo.saveJob(Job(0, "Copie", remote = Endpoint(phone.id, "/Copie"), local = Endpoint(phone.id, "/DCIM"), method = SyncMethod.SendOnly))
+        with(db.jobs().get(bad)!!) {
+            assertEquals("BothOnPhone", invalidReason)
+            assertFalse(enabled)
+        }
+        repo.setJobEnabled(bad, true)
+        assertFalse(db.jobs().get(bad)!!.enabled)
+        val model = await { repo.jobs.first { it.isNotEmpty() } }.single()
+        assertFalse(model.isValid)
+        assertFalse(model.enabled)
+
+        // Refait avec un vrai dossier distant : de nouveau valide, et réactivable.
+        repo.saveJob(model.copy(remote = Endpoint(nasId, "/Copie"), enabled = true))
+        with(db.jobs().get(bad)!!) {
+            assertEquals(null, invalidReason)
+            assertTrue(enabled)
+        }
+    }
+
+    @Test
     fun `une execution terminee arrive dans l'historique et le statut du job`() = runBlocking {
         val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
         val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
-        val jobId = repo.saveJob(Job(0, "Photos", Endpoint(phone.id, "/DCIM"), Endpoint(nasId, "/"), SyncMode.Miroir))
+        val jobId = repo.saveJob(Job(0, "Photos", remote = Endpoint(nasId, "/"), local = Endpoint(phone.id, "/DCIM"), method = SyncMethod.SendMirror))
         val end = now.minusMinutes(8).toEpochMs()
         val runId = db.runs().insert(
             RunEntity(jobId = jobId, trigger = "Scheduled", state = "Partial", startedAt = end - 60_000, endedAt = end, sent = 38, errors = 12),
@@ -150,7 +173,7 @@ class RealRepositoryTest {
     fun `changer le serveur d'un stockage oublie l'etat des jobs qui l'utilisent`() = runBlocking {
         val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
         val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas", share = "docs"))
-        val jobId = repo.saveJob(Job(0, "Docs", Endpoint(phone.id, "/Documents"), Endpoint(nasId, "/"), SyncMode.Bidirectionnel))
+        val jobId = repo.saveJob(Job(0, "Docs", remote = Endpoint(nasId, "/"), local = Endpoint(phone.id, "/Documents"), method = SyncMethod.TwoWay))
         db.fileStates().upsert(FileStateEntity(jobId, "a.txt", "a.txt", false, 1, 1, dstSize = 1, dstModified = 1, syncedAt = 1))
         val saved = db.storages().get(nasId)!!.toModel()
         repo.saveStorage(saved.copy(name = "Mon NAS")) // même cible : l'état reste

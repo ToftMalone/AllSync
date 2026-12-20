@@ -24,6 +24,7 @@ import com.allsync.data.model.FinishedRun
 import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.PermissionState
 import com.allsync.data.model.RunTrigger
@@ -195,7 +196,7 @@ class RealRepository(
         if (existing != null && existing.targetDiffers(entity)) {
             // Autre serveur, partage ou compte : ce que les jobs savaient des fichiers ne vaut plus (sinon la prochaine
             // synchro prendrait les fichiers absents du nouvel endroit pour des suppressions).
-            val users = db.jobs().all().filter { it.sourceStorageId == entity.id || it.destinationStorageId == entity.id }
+            val users = db.jobs().all().filter { it.remoteStorageId == entity.id || it.localStorageId == entity.id }
             users.forEach { stopAndWait(it.id) }
             dao.upsert(entity)
             users.forEach { forgetSyncState(it.id) }
@@ -316,7 +317,17 @@ class RealRepository(
     override suspend fun saveJob(job: Job): Long {
         val dao = db.jobs()
         val existing = if (job.id != 0L) dao.get(job.id) else null
-        val entity = job.toEntity(existing, dao.nextPosition(), nowMs())
+        // Un job a un dossier distant (jamais le téléphone) et un dossier local (toujours le téléphone) : sinon il est
+        // gardé mais invalide, donc désactivé (un job v0.1 à recréer le reste tant que ses dossiers ne sont pas refaits).
+        val remoteIsPhone = db.storages().get(job.remote.storageId)?.type?.let { it == StorageType.PHONE.name }
+        val localIsPhone = db.storages().get(job.local.storageId)?.type?.let { it == StorageType.PHONE.name }
+        val invalid = when {
+            remoteIsPhone == false && localIsPhone == true -> null
+            remoteIsPhone == null || localIsPhone == null -> job.invalidReason // stockage inconnu : FK le refusera
+            remoteIsPhone && localIsPhone -> JobInvalidReason.BothOnPhone
+            else -> JobInvalidReason.BothRemote
+        }
+        val entity = job.copy(invalidReason = invalid).toEntity(existing, dao.nextPosition(), nowMs())
         val id = if (existing == null) {
             dao.insert(entity.copy(id = 0))
         } else {
@@ -344,6 +355,8 @@ class RealRepository(
     }
 
     override suspend fun setJobEnabled(id: Long, enabled: Boolean) {
+        // Un job à recréer (v0.1, deux dossiers du même genre) reste désactivé.
+        if (enabled && db.jobs().get(id)?.invalidReason != null) return
         db.jobs().setEnabled(id, enabled)
         db.jobs().get(id)?.let { scheduler.schedule(it.toModel()) }
     }
@@ -373,8 +386,9 @@ class RealRepository(
         conflicts = conflicts,
         ignored = ignored,
         identical = identical,
-        toDeleteOnDestination = toDeleteOnDestination,
-        toDeleteOnSource = toDeleteOnSource,
+        toDeleteOnRemote = toDeleteOnRemote,
+        toDeleteOnLocal = toDeleteOnLocal,
+        toMove = toMove,
     )
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
@@ -410,7 +424,7 @@ class RealRepository(
 
     override fun startAll() {
         val running = runs.value.keys
-        launcher.startAll(jobs.value.filter { it.enabled && it.id !in running }.map { it.id })
+        launcher.startAll(jobs.value.filter { it.enabled && it.isValid && it.id !in running }.map { it.id })
     }
 
     override suspend fun fileErrors(runId: Long): List<FileError> =

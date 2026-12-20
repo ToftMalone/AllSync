@@ -14,7 +14,7 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobOptions
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageTestResult
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import com.allsync.discovery.DeviceDiscovery
 import com.allsync.exec.InProcessSyncLauncher
@@ -165,12 +165,14 @@ abstract class EndToEndScenario {
         c.delete(path)
     }
 
-    private suspend fun newJob(mode: SyncMode, policy: ConflictPolicy = ConflictPolicy.Ask): Long = repo.saveJob(
+    private suspend fun newJob(method: SyncMethod, policy: ConflictPolicy = ConflictPolicy.Ask): Long = repo.saveJob(
         Job(
-            id = 0, name = "Photos", source = Endpoint(phoneId, "/DCIM"), destination = Endpoint(remoteId, remoteFolder),
-            mode = mode, triggers = Triggers(scheduled = false), options = JobOptions(conflictPolicy = policy),
+            id = 0, name = "Photos", remote = Endpoint(remoteId, remoteFolder), local = Endpoint(phoneId, "/DCIM"),
+            method = method, triggers = Triggers(scheduled = false), options = JobOptions(conflictPolicy = policy),
         ),
     )
+
+    private suspend fun remoteExists(rel: String): Boolean = remote { c -> c.stat(if (rel.isEmpty()) remoteFolder else "$remoteFolder/$rel") != null }
 
     /** « Synchroniser » sur l'écran du job, puis attend la fin ; renvoie l'état final et l'id de l'exécution. */
     private suspend fun sync(jobId: Long): Pair<RunState, Long> {
@@ -195,10 +197,10 @@ abstract class EndToEndScenario {
     // ---- Scénarios --------------------------------------------------------------------------------------------------
 
     @Test
-    fun bidirectionnelPremiereSynchroPuisChangementsDesDeuxCotesPuisConflit() = runBlocking {
+    fun aDoubleSensPremiereSynchroPuisChangementsDesDeuxCotesPuisConflit() = runBlocking {
         writePhone("a.jpg", "photo A", ageSeconds = 3600)
         writePhone("2026/b.jpg", "photo B", ageSeconds = 3600)
-        val jobId = newJob(SyncMode.Bidirectionnel)
+        val jobId = newJob(SyncMethod.TwoWay)
 
         // Première synchro : tout part vers le serveur.
         val (s1, _) = sync(jobId)
@@ -248,22 +250,22 @@ abstract class EndToEndScenario {
     }
 
     @Test
-    fun miroirSupprimeEtGardeLAncienneVersion() = runBlocking {
+    fun envoiMiroirSupprimeEtGardeLAncienneVersion() = runBlocking {
         writePhone("a.jpg", "A", ageSeconds = 3600)
         writePhone("b.jpg", "B", ageSeconds = 3600)
         writePhone("sous/c.jpg", "C", ageSeconds = 3600)
-        val jobId = newJob(SyncMode.Miroir)
+        val jobId = newJob(SyncMethod.SendMirror)
         assertEquals(RunState.Success, sync(jobId).first)
         assertEquals("B", readRemote("b.jpg"))
 
         assertTrue(phone("b.jpg").delete())
-        // En Miroir, une modification côté destination est remplacée (ancienne version gardée).
+        // En Envoi miroir, une modification côté serveur est remplacée (ancienne version gardée).
         writeRemote("a.jpg", "modifié sur le serveur")
         assertEquals(RunState.Success, sync(jobId).first)
         assertNull("b.jpg supprimé de la destination", readRemote("b.jpg"))
         assertEquals("A", readRemote("a.jpg"))
         assertEquals("C", readRemote("sous/c.jpg"))
-        // Le téléphone (source) n'est jamais touché par un Miroir.
+        // Le téléphone n'est jamais touché par un Envoi miroir.
         assertEquals("A", phone("a.jpg").readText())
         assertFalse(phone("b.jpg").exists())
         // Les versions écartées sont dans .allsync/versions.
@@ -273,10 +275,10 @@ abstract class EndToEndScenario {
     }
 
     @Test
-    fun sauvegardeNeSupprimeJamais() = runBlocking {
+    fun envoyerUniquementNeSupprimeJamais() = runBlocking {
         writePhone("a.jpg", "A", ageSeconds = 3600)
         writePhone("b.jpg", "B", ageSeconds = 3600)
-        val jobId = newJob(SyncMode.Sauvegarde)
+        val jobId = newJob(SyncMethod.SendOnly)
         assertEquals(RunState.Success, sync(jobId).first)
 
         assertTrue(phone("a.jpg").delete())
@@ -294,10 +296,92 @@ abstract class EndToEndScenario {
     }
 
     @Test
+    fun envoyerPuisSupprimerVideLeTelephoneApresCopieVerifiee() = runBlocking {
+        writePhone("a.jpg", "A", ageSeconds = 3600)
+        writePhone("sous/b.jpg", "B", ageSeconds = 3600)
+        val jobId = newJob(SyncMethod.SendThenDelete)
+        val (s1, r1) = sync(jobId)
+        assertEquals(RunState.Success, s1)
+        assertEquals("A", readRemote("a.jpg"))
+        assertEquals("B", readRemote("sous/b.jpg"))
+        assertFalse("envoyé puis supprimé du téléphone", phone("a.jpg").exists())
+        assertFalse(phone("sous/b.jpg").exists())
+        assertFalse("le sous-dossier vidé est retiré", phone("sous").exists())
+        assertTrue("la racine du job reste", phone("").isDirectory)
+        assertEquals(2, db.runs().get(r1)!!.sent)
+
+        // Le serveur a déjà une autre version : conflit, le fichier du téléphone n'est pas supprimé.
+        writeRemote("c.jpg", "C du serveur")
+        writePhone("c.jpg", "C du téléphone, différent")
+        assertEquals(RunState.Conflicts, sync(jobId).first)
+        assertEquals("C du téléphone, différent", phone("c.jpg").readText())
+        assertEquals("C du serveur", readRemote("c.jpg"))
+        // Les fichiers déjà envoyés restent sur le serveur, rien ne revient sur le téléphone.
+        assertEquals("A", readRemote("a.jpg"))
+        assertFalse(phone("a.jpg").exists())
+    }
+
+    @Test
+    fun receptionPuisSuppressionVideLeServeurApresCopieVerifiee() = runBlocking {
+        remote { c -> c.mkdirs("$remoteFolder/sous") }
+        writeRemote("a.jpg", "A")
+        writeRemote("sous/b.jpg", "B")
+        val jobId = newJob(SyncMethod.ReceiveThenDelete)
+        val (s1, r1) = sync(jobId)
+        assertEquals(RunState.Success, s1)
+        assertEquals("A", phone("a.jpg").readText())
+        assertEquals("B", phone("sous/b.jpg").readText())
+        assertFalse("reçu puis supprimé du serveur", remoteExists("a.jpg"))
+        assertFalse(remoteExists("sous/b.jpg"))
+        assertFalse("le sous-dossier vidé est retiré", remoteExists("sous"))
+        assertTrue("la racine du job reste", remoteExists(""))
+        assertEquals(2, db.runs().get(r1)!!.received)
+
+        // Une synchro de plus ne fait rien et ne touche pas au téléphone.
+        val (s2, r2) = sync(jobId)
+        assertEquals(RunState.Success, s2)
+        assertEquals(0, db.runs().get(r2)!!.received)
+        assertEquals("A", phone("a.jpg").readText())
+    }
+
+    @Test
+    fun receptionMiroirRendLeTelephoneIdentiqueAuServeur() = runBlocking {
+        remote { c -> c.mkdirs(remoteFolder) }
+        writeRemote("a.jpg", "A")
+        writeRemote("b.jpg", "B")
+        writeRemote("c.jpg", "C")
+        writeRemote("d.jpg", "D")
+        val jobId = newJob(SyncMethod.ReceiveMirror)
+        assertEquals(RunState.Success, sync(jobId).first)
+        assertEquals("A", phone("a.jpg").readText())
+        assertEquals("D", phone("d.jpg").readText())
+
+        deleteRemote("b.jpg")
+        writePhone("a.jpg", "modifié sur le téléphone")
+        writePhone("x.jpg", "ajouté sur le téléphone")
+        val (s2, r2) = sync(jobId)
+        val run2 = db.runs().get(r2)!!
+        assertEquals("${run2.failureKind} ${run2.failureDetail}", RunState.Success, s2)
+        assertEquals("A", phone("a.jpg").readText())
+        assertFalse("b.jpg supprimé du téléphone", phone("b.jpg").exists())
+        assertFalse("x.jpg supprimé du téléphone", phone("x.jpg").exists())
+        assertEquals("C", phone("c.jpg").readText())
+        // Le serveur n'est jamais touché par une Réception miroir.
+        assertNull(readRemote("b.jpg"))
+        assertNull(readRemote("x.jpg"))
+        assertEquals("A", readRemote("a.jpg"))
+        // Les versions écartées sont gardées sur le téléphone.
+        val versions = File(phoneRoot, "DCIM/.allsync/versions").walkTopDown().filter { it.isFile }.map { it.path }.toList()
+        assertTrue("versions : $versions", versions.any { it.contains("/b.") })
+        assertTrue("versions : $versions", versions.any { it.contains("/a.") })
+        assertTrue("versions : $versions", versions.any { it.contains("/x.") })
+    }
+
+    @Test
     fun repriseApresInterruption() = runBlocking {
         val count = 24
         repeat(count) { i -> writePhone("lot/f%02d.bin".format(i), "x".repeat(20_000 + i), ageSeconds = 3600) }
-        val jobId = newJob(SyncMode.Sauvegarde)
+        val jobId = newJob(SyncMethod.SendOnly)
 
         // Une exécution arrêtée par le système (comme onStopJob) après quelques fichiers.
         val control = RunControl()
@@ -337,7 +421,7 @@ abstract class EndToEndScenario {
     @Test
     fun analyseNEcritRienPuisSynchroniserLePlan() = runBlocking {
         writePhone("a.jpg", "A", ageSeconds = 3600)
-        val jobId = newJob(SyncMode.Miroir)
+        val jobId = newJob(SyncMethod.SendMirror)
         repo.analyze(jobId)
         val analysis = withTimeout(60_000) { repo.analyses.first { jobId in it } }[jobId]!!
         assertEquals(1, analysis.toCopy)

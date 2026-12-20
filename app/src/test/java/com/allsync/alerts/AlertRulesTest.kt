@@ -13,7 +13,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import java.time.Duration
 import java.time.LocalDateTime
@@ -28,8 +28,8 @@ class AlertRulesTest {
     private val ftp = Storage(3, StorageType.FTP, "Serveur FTP", host = "ftp", status = StorageStatus.Online)
 
     private fun job(id: Long, dst: Storage, lastRunId: Long? = null, conflicts: Int = 0, next: LocalDateTime? = null) = Job(
-        id = id, name = "J$id", source = Endpoint(1, "/DCIM"), destination = Endpoint(dst.id, "/"),
-        mode = SyncMode.Sauvegarde, lastRunId = lastRunId, pendingConflicts = conflicts, nextRunAt = next,
+        id = id, name = "J$id", remote = Endpoint(dst.id, "/"), local = Endpoint(1, "/DCIM"),
+        method = SyncMethod.SendOnly, lastRunId = lastRunId, pendingConflicts = conflicts, nextRunAt = next,
         triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly),
     )
 

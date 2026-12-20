@@ -130,10 +130,10 @@ class WorkSyncScheduler(
 
     override suspend fun schedule(job: Job): Unit = withContext(Dispatchers.IO) {
         val s = currentSettings()
-        val source = db.storages().get(job.source.storageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+        val source = db.storages().get(job.local.storageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
-            db.storages().get(job.destination.storageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
-        val active = s.backgroundSync && job.enabled
+            db.storages().get(job.remote.storageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+        val active = s.backgroundSync && job.enabled && job.isValid
         val constraints = SyncConstraints.of(job, source, destination, s)
 
         // Planification périodique.
@@ -155,8 +155,9 @@ class WorkSyncScheduler(
             db.jobs().setNextRunAt(job.id, null)
         }
 
-        // « À chaque nouveau fichier » : fiable en arrière-plan seulement pour une source sur le téléphone (Q6).
-        if (active && job.triggers.onNewFile && source == StorageType.PHONE) {
+        // « À chaque nouveau fichier » : fiable en arrière-plan seulement pour le téléphone (Q6), et seulement pour une
+        // méthode qui envoie depuis lui.
+        if (active && job.triggers.onNewFile && job.method.sendsFromPhone && source == StorageType.PHONE) {
             ensureNewFile(job.id, constraints)
         } else {
             cancelNewFile(job.id)
@@ -277,9 +278,9 @@ class WorkSyncScheduler(
         val s = currentSettings()
         if (!s.backgroundSync) return@withContext
         val job = db.jobs().get(jobId) ?: return@withContext
-        val source = db.storages().get(job.sourceStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+        val source = db.storages().get(job.localStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
-            db.storages().get(job.destinationStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+            db.storages().get(job.remoteStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         // La synchro interrompue était-elle automatique ? Ses contraintes la suivent alors dans la reprise.
         val interrupted = db.runs().unfinishedForJob(jobId)?.let { enumOr(it.trigger, RunTrigger.Manual) }
         val automatic = interrupted == RunTrigger.Scheduled || interrupted == RunTrigger.NewFile

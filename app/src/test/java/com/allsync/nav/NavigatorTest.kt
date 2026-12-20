@@ -66,7 +66,7 @@ class NavigatorTest {
     fun `l assistant se ferme d un coup et laisse le detail du job cree`() {
         nav.open(Screen.Job(1))
         nav.open(Screen.Nouveau1())
-        nav.open(Screen.Dossier(Side.Source))
+        nav.open(Screen.Dossier(Side.Local))
         nav.back()
         nav.open(Screen.Nouveau2())
         nav.open(Screen.Nouveau3())

@@ -4,7 +4,8 @@ import com.allsync.data.db.FileStateEntity
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.ConflictReason
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
 import com.allsync.storage.RemoteEntry
 import kotlin.math.abs
 
@@ -77,12 +78,56 @@ internal enum class Newer { Source, Destination, Unknown }
 
 /**
  * La table de décision (docs/spec/etape2.md §5.3 et §5.5), sans effet de bord : ce qu'il faut faire d'une clé selon sa
- * situation, le mode, la politique du job et le choix éventuel de l'utilisateur. null = rien (ni action ni état).
+ * situation, la méthode, la politique du job et le choix éventuel de l'utilisateur. null = rien (ni action ni état).
+ *
+ * Le moteur range toujours le dossier local en « source » (S) et le distant en « destination » (D). Les méthodes de
+ * réception sont décidées en miroir : on retourne la situation (S ↔ D), on décide comme la méthode d'envoi
+ * équivalente, puis on retourne l'action. Ainsi « Réception miroir » est exactement « Envoi miroir » dans l'autre
+ * sens, et « Téléphone gagne » désigne toujours le téléphone.
  */
 internal object Decisions {
+    /** Ce que fait une méthode, vue dans le sens de l'envoi (S = côté qui envoie, D = côté qui reçoit). */
+    private enum class Rule { TwoWay, CopyOnly, Mirror, Move }
+
+    private fun rule(method: SyncMethod): Rule = when {
+        method == SyncMethod.TwoWay -> Rule.TwoWay
+        method.isMirror -> Rule.Mirror
+        method.deletesAfterTransfer -> Rule.Move
+        else -> Rule.CopyOnly
+    }
+
+    private fun reversed(method: SyncMethod) = method.direction == SyncDirection.Receive
+
     fun decide(
         situation: Situation,
-        mode: SyncMode,
+        method: SyncMethod,
+        isDirectory: Boolean,
+        policy: ConflictPolicy,
+        choice: ConflictChoice?,
+        newer: Newer,
+    ): ActionType? {
+        if (!reversed(method)) return decideSend(situation, rule(method), isDirectory, policy, choice, newer)
+        return decideSend(mirror(situation), rule(method), isDirectory, mirror(policy), choice?.let(::mirror), mirror(newer))
+            ?.let(::mirror)
+    }
+
+    /** Vrai si la situation passe par la politique de conflit avec cette méthode (et peut devenir « À trancher »). */
+    fun usesPolicy(situation: Situation, method: SyncMethod): Boolean {
+        val sit = if (reversed(method)) mirror(situation) else situation
+        return when (sit) {
+            Situation.TypeMismatch -> true
+            Situation.ModifiedBoth -> rule(method) != Rule.Mirror
+            Situation.ModifiedDestination -> rule(method) == Rule.Move
+            Situation.DeletedSourceModifiedDestination, Situation.DeletedDestinationModifiedSource ->
+                rule(method) == Rule.TwoWay
+            else -> false
+        }
+    }
+
+    /** Dans le sens de l'envoi : S envoie vers D. */
+    private fun decideSend(
+        situation: Situation,
+        rule: Rule,
         isDirectory: Boolean,
         policy: ConflictPolicy,
         choice: ConflictChoice?,
@@ -90,62 +135,80 @@ internal object Decisions {
     ): ActionType? {
         val toDst = if (isDirectory) ActionType.MkdirOnDestination else ActionType.CopyToDestination
         val toSrc = if (isDirectory) ActionType.MkdirOnSource else ActionType.CopyToSource
+        if (rule == Rule.Move) return decideMove(situation, isDirectory, policy, choice, newer)
         val result = when (situation) {
             Situation.Identical -> ActionType.RecordState
             Situation.Gone -> ActionType.ForgetState
             Situation.TypeMismatch -> ActionType.Conflict
             Situation.NewSource, Situation.ModifiedSource -> toDst
-            Situation.NewDestination -> when (mode) {
-                SyncMode.Miroir -> ActionType.DeleteOnDestination
-                SyncMode.Bidirectionnel -> toSrc
-                SyncMode.Sauvegarde -> null
+            Situation.NewDestination -> when (rule) {
+                Rule.Mirror -> ActionType.DeleteOnDestination
+                Rule.TwoWay -> toSrc
+                else -> null
             }
-            Situation.ModifiedDestination -> when (mode) {
-                SyncMode.Miroir -> toDst
-                SyncMode.Bidirectionnel -> toSrc
-                SyncMode.Sauvegarde -> null
+            Situation.ModifiedDestination -> when (rule) {
+                Rule.Mirror -> toDst
+                Rule.TwoWay -> toSrc
+                else -> null
             }
-            Situation.DeletedSource -> when (mode) {
-                SyncMode.Miroir, SyncMode.Bidirectionnel -> ActionType.DeleteOnDestination
-                SyncMode.Sauvegarde -> ActionType.ForgetState
+            Situation.DeletedSource -> when (rule) {
+                Rule.Mirror, Rule.TwoWay -> ActionType.DeleteOnDestination
+                else -> ActionType.ForgetState
             }
-            Situation.DeletedDestination -> when (mode) {
-                SyncMode.Miroir, SyncMode.Sauvegarde -> toDst
-                SyncMode.Bidirectionnel -> ActionType.DeleteOnSource
+            Situation.DeletedDestination -> when (rule) {
+                Rule.TwoWay -> ActionType.DeleteOnSource
+                else -> toDst
             }
-            Situation.ModifiedBoth -> when (mode) {
-                SyncMode.Miroir -> toDst
-                else -> resolve(situation, mode, policy, choice, newer, isDirectory)
+            Situation.ModifiedBoth -> when (rule) {
+                Rule.Mirror -> toDst
+                else -> resolve(situation, rule, policy, choice, newer, isDirectory)
             }
-            Situation.DeletedSourceModifiedDestination -> when (mode) {
-                SyncMode.Miroir -> ActionType.DeleteOnDestination
-                SyncMode.Sauvegarde -> ActionType.ForgetState
-                SyncMode.Bidirectionnel -> resolve(situation, mode, policy, choice, newer, isDirectory)
+            Situation.DeletedSourceModifiedDestination -> when (rule) {
+                Rule.Mirror -> ActionType.DeleteOnDestination
+                Rule.TwoWay -> resolve(situation, rule, policy, choice, newer, isDirectory)
+                else -> ActionType.ForgetState
             }
-            Situation.DeletedDestinationModifiedSource -> when (mode) {
-                SyncMode.Miroir, SyncMode.Sauvegarde -> toDst
-                SyncMode.Bidirectionnel -> resolve(situation, mode, policy, choice, newer, isDirectory)
+            Situation.DeletedDestinationModifiedSource -> when (rule) {
+                Rule.TwoWay -> resolve(situation, rule, policy, choice, newer, isDirectory)
+                else -> toDst
             }
         }
-        // Sauvegarde ne supprime jamais rien (assertion de la spec) : on ne produit aucune suppression.
-        if (mode == SyncMode.Sauvegarde && (result == ActionType.DeleteOnDestination || result == ActionType.DeleteOnSource)) {
+        // Copie seule : aucune suppression, jamais (assertion de la spec).
+        if (rule == Rule.CopyOnly && (result == ActionType.DeleteOnDestination || result == ActionType.DeleteOnSource)) {
             return null
         }
+        // Miroir : seul le côté qui reçoit perd des fichiers.
+        if (rule == Rule.Mirror && result == ActionType.DeleteOnSource) return null
         return result
     }
 
-    /** Vrai si la situation passe par la politique de conflit dans ce mode (et peut donc devenir « À trancher »). */
-    fun usesPolicy(situation: Situation, mode: SyncMode): Boolean = when (situation) {
-        Situation.TypeMismatch -> true
-        Situation.ModifiedBoth -> mode != SyncMode.Miroir
-        Situation.DeletedSourceModifiedDestination, Situation.DeletedDestinationModifiedSource ->
-            mode == SyncMode.Bidirectionnel
-        else -> false
+    /**
+     * « … puis supprimer » : l'état de la dernière synchro n'entre pas en compte (le moteur classe ces jobs sans base,
+     * et l'oublie après chaque déplacement). Un fichier présent des deux côtés et identique a déjà été copié : il ne
+     * reste qu'à le supprimer du côté qui envoie (après vérification) ; s'il diffère, c'est un conflit.
+     */
+    private fun decideMove(
+        situation: Situation,
+        isDirectory: Boolean,
+        policy: ConflictPolicy,
+        choice: ConflictChoice?,
+        newer: Newer,
+    ): ActionType? = when (situation) {
+        Situation.Identical -> if (isDirectory) null else ActionType.MoveToDestination
+        Situation.NewSource, Situation.ModifiedSource, Situation.DeletedDestination,
+        Situation.DeletedDestinationModifiedSource ->
+            if (isDirectory) ActionType.MkdirOnDestination else ActionType.MoveToDestination
+        Situation.Gone, Situation.DeletedSource, Situation.DeletedSourceModifiedDestination -> ActionType.ForgetState
+        Situation.NewDestination -> null
+        Situation.TypeMismatch -> ActionType.Conflict
+        // Le côté qui reçoit a une autre version que celle envoyée : conflit, rien n'est supprimé sans arbitrage.
+        Situation.ModifiedDestination, Situation.ModifiedBoth ->
+            if (isDirectory) null else resolve(Situation.ModifiedBoth, Rule.Move, policy, choice, newer, false)
     }
 
     private fun resolve(
         situation: Situation,
-        mode: SyncMode,
+        rule: Rule,
         policy: ConflictPolicy,
         choice: ConflictChoice?,
         newer: Newer,
@@ -153,28 +216,33 @@ internal object Decisions {
     ): ActionType? {
         val explicit = choice != null
         val effective = when (choice) {
-            ConflictChoice.Source -> ConflictPolicy.SourceWins
-            ConflictChoice.Destination -> ConflictPolicy.DestinationWins
+            ConflictChoice.Local -> ConflictPolicy.LocalWins
+            ConflictChoice.Remote -> ConflictPolicy.RemoteWins
             ConflictChoice.Both -> ConflictPolicy.KeepBoth
             null -> policy
         }
-        val toDst = if (isDirectory) ActionType.MkdirOnDestination else ActionType.CopyToDestination
+        val toDst = when {
+            isDirectory -> ActionType.MkdirOnDestination
+            rule == Rule.Move -> ActionType.MoveToDestination
+            else -> ActionType.CopyToDestination
+        }
         val toSrc = if (isDirectory) ActionType.MkdirOnSource else ActionType.CopyToSource
         return when (effective) {
             ConflictPolicy.Ask -> ActionType.Conflict
             ConflictPolicy.NewestWins -> when {
                 situation != Situation.ModifiedBoth -> ActionType.Conflict // une suppression n'est jamais « plus récente »
-                newer == Newer.Source -> resolve(situation, mode, ConflictPolicy.SourceWins, null, newer, isDirectory)
-                newer == Newer.Destination -> resolve(situation, mode, ConflictPolicy.DestinationWins, null, newer, isDirectory)
+                newer == Newer.Source -> resolve(situation, rule, ConflictPolicy.LocalWins, null, newer, isDirectory)
+                newer == Newer.Destination -> resolve(situation, rule, ConflictPolicy.RemoteWins, null, newer, isDirectory)
                 else -> ActionType.Conflict
             }
-            ConflictPolicy.SourceWins -> when (situation) {
+            // Dans le sens de l'envoi, « LocalWins » = le côté qui envoie gagne (le miroir des réceptions s'en charge).
+            ConflictPolicy.LocalWins -> when (situation) {
                 Situation.DeletedSourceModifiedDestination -> ActionType.DeleteOnDestination
                 else -> toDst
             }
-            ConflictPolicy.DestinationWins -> when (situation) {
+            ConflictPolicy.RemoteWins -> when (situation) {
                 Situation.ModifiedBoth ->
-                    if (mode == SyncMode.Bidirectionnel || explicit) toSrc else null
+                    if (rule == Rule.TwoWay || explicit) toSrc else null
                 Situation.DeletedSourceModifiedDestination -> toSrc
                 Situation.DeletedDestinationModifiedSource -> ActionType.DeleteOnSource
                 else -> null
@@ -186,6 +254,50 @@ internal object Decisions {
                 else -> ActionType.Conflict
             }
         }
+    }
+
+    // ---- Miroir (méthodes de réception) ----
+
+    fun mirror(s: Situation): Situation = when (s) {
+        Situation.NewSource -> Situation.NewDestination
+        Situation.NewDestination -> Situation.NewSource
+        Situation.ModifiedSource -> Situation.ModifiedDestination
+        Situation.ModifiedDestination -> Situation.ModifiedSource
+        Situation.DeletedSource -> Situation.DeletedDestination
+        Situation.DeletedDestination -> Situation.DeletedSource
+        Situation.DeletedSourceModifiedDestination -> Situation.DeletedDestinationModifiedSource
+        Situation.DeletedDestinationModifiedSource -> Situation.DeletedSourceModifiedDestination
+        else -> s
+    }
+
+    fun mirror(a: ActionType): ActionType = when (a) {
+        ActionType.CopyToDestination -> ActionType.CopyToSource
+        ActionType.CopyToSource -> ActionType.CopyToDestination
+        ActionType.MkdirOnDestination -> ActionType.MkdirOnSource
+        ActionType.MkdirOnSource -> ActionType.MkdirOnDestination
+        ActionType.DeleteOnDestination -> ActionType.DeleteOnSource
+        ActionType.DeleteOnSource -> ActionType.DeleteOnDestination
+        ActionType.MoveToDestination -> ActionType.MoveToSource
+        ActionType.MoveToSource -> ActionType.MoveToDestination
+        else -> a
+    }
+
+    private fun mirror(p: ConflictPolicy): ConflictPolicy = when (p) {
+        ConflictPolicy.LocalWins -> ConflictPolicy.RemoteWins
+        ConflictPolicy.RemoteWins -> ConflictPolicy.LocalWins
+        else -> p
+    }
+
+    private fun mirror(c: ConflictChoice): ConflictChoice = when (c) {
+        ConflictChoice.Local -> ConflictChoice.Remote
+        ConflictChoice.Remote -> ConflictChoice.Local
+        ConflictChoice.Both -> ConflictChoice.Both
+    }
+
+    private fun mirror(n: Newer): Newer = when (n) {
+        Newer.Source -> Newer.Destination
+        Newer.Destination -> Newer.Source
+        Newer.Unknown -> Newer.Unknown
     }
 }
 
@@ -340,7 +452,7 @@ internal object PlanOrder {
     private fun rank(a: PlannedAction): Int = when (a.type) {
         ActionType.MkdirOnDestination, ActionType.MkdirOnSource -> 0
         ActionType.KeepBoth -> 1
-        ActionType.CopyToDestination, ActionType.CopyToSource -> 2
+        ActionType.CopyToDestination, ActionType.CopyToSource, ActionType.MoveToDestination, ActionType.MoveToSource -> 2
         ActionType.Conflict -> 3
         ActionType.DeleteOnDestination, ActionType.DeleteOnSource -> if (a.isDirectory) 5 else 4
         ActionType.RecordState, ActionType.ForgetState -> 6

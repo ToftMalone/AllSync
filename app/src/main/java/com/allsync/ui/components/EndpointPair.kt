@@ -44,7 +44,8 @@ import com.allsync.R
 import com.allsync.data.model.Side
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.SyncDirection
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Shadows
 import com.allsync.ui.theme.Sym
@@ -72,7 +73,8 @@ data class EndpointInfo(
 /** Sens de la flèche centrale : `arrow_forward` ou `swap_horiz`. */
 enum class PairDirection { OneWay, TwoWay }
 
-fun SyncMode.pairDirection(): PairDirection = if (this == SyncMode.Bidirectionnel) PairDirection.TwoWay else PairDirection.OneWay
+fun SyncMethod.pairDirection(): PairDirection =
+    if (direction == SyncDirection.TwoWay) PairDirection.TwoWay else PairDirection.OneWay
 
 /** Horizontal : Détail du job et Synchro en cours. Vertical : Nouveau job 1, avec « Parcourir » et « Inverser ». */
 enum class PairLayout { Horizontal, Vertical }
@@ -110,11 +112,11 @@ private fun HorizontalPair(source: EndpointInfo, dest: EndpointInfo, direction: 
             val minHeight = if (source.detail != null || dest.detail != null) 168.dp else 148.dp
             val card = Modifier.fillMaxHeight().heightIn(min = minHeight)
             HorizontalCard(
-                Side.Source, source, RoundedCornerShape(28.dp, 6.dp, 6.dp, 28.dp), PaddingValues(16.dp),
+                Side.Local, source, RoundedCornerShape(28.dp, 6.dp, 6.dp, 28.dp), PaddingValues(16.dp),
                 card.width(sourceWidth),
             )
             HorizontalCard(
-                Side.Destination, dest, RoundedCornerShape(6.dp, 28.dp, 28.dp, 6.dp),
+                Side.Remote, dest, RoundedCornerShape(6.dp, 28.dp, 28.dp, 6.dp),
                 PaddingValues(start = 34.dp, top = 16.dp, end = 12.dp, bottom = 16.dp), card.weight(1f),
             )
         }
@@ -151,11 +153,11 @@ private fun VerticalPair(
     Box(modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             VerticalCard(
-                Side.Source, source, RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp),
+                Side.Local, source, RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp),
                 PaddingValues(start = 20.dp, top = 16.dp, end = 16.dp, bottom = 16.dp), onBrowse,
             )
             VerticalCard(
-                Side.Destination, dest, RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp),
+                Side.Remote, dest, RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp),
                 PaddingValues(start = 20.dp, top = 22.dp, end = 16.dp, bottom = 16.dp), onBrowse,
             )
         }
@@ -221,7 +223,7 @@ private fun VerticalCard(side: Side, info: EndpointInfo?, shape: Shape, padding:
 /** « SOURCE » / « DESTINATION » en petites capitales espacées. */
 @Composable
 private fun Overline(side: Side, modifier: Modifier = Modifier) {
-    val label = stringResource(if (side == Side.Source) R.string.contenu_endpoint_source else R.string.contenu_endpoint_destination)
+    val label = stringResource(if (side == Side.Local) R.string.contenu_endpoint_source else R.string.contenu_endpoint_destination)
     Text(label.uppercase(Locale.FRENCH), modifier, style = rf(12, 16, 600, tracking = 0.4f), maxLines = 1)
 }
 

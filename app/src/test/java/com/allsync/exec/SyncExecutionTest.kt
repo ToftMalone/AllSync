@@ -88,8 +88,8 @@ class SyncExecutionTest {
         db = AllSyncDatabase.inMemory(app)
         val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
         fun job(n: String) = JobEntity(
-            name = n, sourceStorageId = phone, sourcePath = "/$n", destinationStorageId = phone,
-            destinationPath = "/copie-$n", mode = "Sauvegarde",
+            name = n, localStorageId = phone, localPath = "/$n", remoteStorageId = phone,
+            remotePath = "/copie-$n", method = "SendOnly",
         )
         a = db.jobs().insert(job("a"))
         b = db.jobs().insert(job("b"))
@@ -150,8 +150,8 @@ class SyncExecutionTest {
         val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
         val id = db.jobs().insert(
             JobEntity(
-                name = "n", sourceStorageId = phone, sourcePath = "/n", destinationStorageId = nas,
-                destinationPath = "/", mode = "Sauvegarde",
+                name = "n", localStorageId = phone, localPath = "/n", remoteStorageId = nas,
+                remotePath = "/", method = "SendOnly",
             ),
         )
         launcher.start(id)
@@ -168,7 +168,7 @@ class SyncExecutionTest {
         val phone = db.storages().all().first().id
         val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
         fun nasJob(n: String) = JobEntity(
-            name = n, sourceStorageId = phone, sourcePath = "/$n", destinationStorageId = nas, destinationPath = "/", mode = "Sauvegarde",
+            name = n, localStorageId = phone, localPath = "/$n", remoteStorageId = nas, remotePath = "/", method = "SendOnly",
         )
         val x = db.jobs().insert(nasJob("x"))
         val y = db.jobs().insert(nasJob("y"))

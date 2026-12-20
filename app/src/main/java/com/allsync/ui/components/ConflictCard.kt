@@ -117,8 +117,8 @@ fun ConflictCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val newer = conflict.newerSide
-                    VersionCard(source, conflict.source, newer == Side.Source, Modifier.weight(1f).fillMaxHeight())
-                    VersionCard(destination, conflict.destination, newer == Side.Destination, Modifier.weight(1f).fillMaxHeight())
+                    VersionCard(source, conflict.local, newer == Side.Local, Modifier.weight(1f).fillMaxHeight())
+                    VersionCard(destination, conflict.remote, newer == Side.Remote, Modifier.weight(1f).fillMaxHeight())
                 }
                 ChoiceGroup(conflict.choice, source.name, destination.name, onChoose, Modifier.padding(top = 12.dp))
             }
@@ -148,8 +148,8 @@ private fun reasonText(reason: ConflictReason, destinationName: String): String 
 private fun StateChip(choice: ConflictChoice?, source: ConflictSide, destination: ConflictSide) {
     val (text, bg, fg) = when (choice) {
         null -> Triple(stringResource(R.string.contenu_conflict_unresolved), cs.errorContainer, cs.onErrorContainer)
-        ConflictChoice.Source -> Triple(source.name, cs.surfaceContainerLowest, cs.onSurface)
-        ConflictChoice.Destination -> Triple(destination.name, cs.surfaceContainerLowest, cs.onSurface)
+        ConflictChoice.Local -> Triple(source.name, cs.surfaceContainerLowest, cs.onSurface)
+        ConflictChoice.Remote -> Triple(destination.name, cs.surfaceContainerLowest, cs.onSurface)
         ConflictChoice.Both -> Triple(stringResource(R.string.contenu_conflict_keep_both), cs.surfaceContainerLowest, cs.onSurface)
     }
     StatusBadge(text, icon = if (choice != null) Sym.Check else null, bg = bg, fg = fg)
@@ -192,8 +192,8 @@ private fun ChoiceGroup(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         val options = listOf(
-            ConflictChoice.Source to sourceName,
-            ConflictChoice.Destination to destinationName,
+            ConflictChoice.Local to sourceName,
+            ConflictChoice.Remote to destinationName,
             ConflictChoice.Both to stringResource(R.string.contenu_conflict_keep_both),
         )
         options.forEachIndexed { i, (option, label) ->

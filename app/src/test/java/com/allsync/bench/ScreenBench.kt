@@ -176,7 +176,7 @@ class ScreenBench {
     @Test fun dossier() = shell("Dossier") {
         vm.startDraft(photosDraft())
         open(Screen.Nouveau1())
-        open(Screen.Dossier(Side.Destination))
+        open(Screen.Dossier(Side.Remote))
     }
 
     @Test fun nouveau2() = shell("Nouveau2") {

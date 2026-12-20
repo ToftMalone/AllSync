@@ -32,7 +32,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
+import com.allsync.ui.screens.sync.methodDetail
+import com.allsync.ui.screens.sync.methodIcon
+import com.allsync.ui.screens.sync.methodName
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.GroupedList
@@ -64,8 +67,10 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     var intervalSheet by rememberSaveable { mutableStateOf(false) }
     val triggers = draft.triggers
     val storages by vm.repository.storages.collectAsStateWithLifecycle()
-    // « À chaque nouveau fichier » ne vaut que pour une source sur le téléphone (on n'observe pas un serveur).
-    val sourceOnPhone = storages.firstOrNull { it.id == draft.source?.storageId }?.isPhone == true
+    // « À chaque nouveau fichier » ne vaut que pour une méthode qui envoie depuis le téléphone (on n'observe pas un
+    // serveur).
+    val sourceOnPhone = draft.method.sendsFromPhone &&
+        storages.firstOrNull { it.id == draft.local?.storageId }?.isPhone == true
     LaunchedEffect(storages.isNotEmpty(), sourceOnPhone, triggers.onNewFile) {
         if (storages.isNotEmpty() && !sourceOnPhone && triggers.onNewFile) vm.updateDraft { it.copy(triggers = it.triggers.copy(onNewFile = false)) }
     }
@@ -94,23 +99,20 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         WizardSection(stringResource(R.string.create_mode), Modifier.padding(top = 20.dp).rise(0))
         val modeGroup = stringResource(R.string.create_mode_group)
         GroupedList(Modifier.padding(top = 8.dp).rise(1).semantics { contentDescription = modeGroup }.selectableGroup()) {
-            val modes = listOf(
-                Triple(SyncMode.Miroir, Sym.ArrowForward, R.string.create_mode_mirror to R.string.create_mode_mirror_detail),
-                Triple(SyncMode.Bidirectionnel, Sym.SyncAlt, R.string.create_mode_two_way to R.string.create_mode_two_way_detail),
-                Triple(SyncMode.Sauvegarde, Sym.Download, R.string.create_mode_backup to R.string.create_mode_backup_detail),
-            )
-            modes.forEachIndexed { i, (mode, icon, texts) ->
+            // Liste provisoire des 7 méthodes ; les groupes « Double sens », « Envoi », « Réception » viennent avec l'écran v2.
+            val methods = SyncMethod.entries
+            methods.forEachIndexed { i, method ->
                 GroupedRadioRow(
-                    index = i, count = modes.size, icon = icon,
-                    title = stringResource(texts.first), subtitle = stringResource(texts.second),
-                    selected = draft.mode == mode,
-                    onSelect = { vm.updateDraft { it.copy(mode = mode) } },
+                    index = i, count = methods.size, icon = methodIcon(method),
+                    title = methodName(method), subtitle = methodDetail(method),
+                    selected = draft.method == method,
+                    onSelect = { vm.updateDraft { it.withMethod(method) } },
                 )
             }
         }
         // Avertissement Miroir (SPEC 10.B Q27) : apparaît comme les sections d'ART (déroulé + fondu).
         AnimatedVisibility(
-            draft.mode == SyncMode.Miroir,
+            draft.method.isMirror,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) { MirrorWarning(Modifier.padding(top = 8.dp)) }
@@ -143,7 +145,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(chargingOnly = on)) } },
             )
             // « À chaque nouvelle photo » quand la source est l'appareil photo (DCIM), sinon le libellé générique (Q30).
-            val photos = draft.source?.path?.startsWith("/DCIM", ignoreCase = true) == true
+            val photos = draft.local?.path?.startsWith("/DCIM", ignoreCase = true) == true
             if (sourceOnPhone) {
                 GroupedSwitchRow(
                     index = 3, count = 4, icon = Sym.PhotoCamera,

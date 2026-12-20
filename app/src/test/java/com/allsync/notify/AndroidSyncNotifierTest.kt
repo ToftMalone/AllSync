@@ -45,8 +45,8 @@ class AndroidSyncNotifierTest {
         val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
         jobId = db.jobs().insert(
             JobEntity(
-                name = "Photos", sourceStorageId = phone, sourcePath = "/DCIM", destinationStorageId = nas,
-                destinationPath = "/Photos", mode = "Sauvegarde", notifyWhen = NotifyWhen.OnError.name,
+                name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas,
+                remotePath = "/Photos", method = "SendOnly", notifyWhen = NotifyWhen.OnError.name,
             ),
         )
     }

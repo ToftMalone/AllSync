@@ -22,7 +22,7 @@ import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.SyncRun
 import com.allsync.data.model.Triggers
 import java.time.Duration
@@ -90,9 +90,9 @@ internal object FakeData {
         return listOf(
             Job(
                 FakeIds.JOB_PHOTOS, "Photos",
-                source = Endpoint(FakeIds.PHONE, "/DCIM/Camera"),
-                destination = Endpoint(FakeIds.NAS, "/photos/Pixel"),
-                mode = SyncMode.Sauvegarde,
+                remote = Endpoint(FakeIds.NAS, "/photos/Pixel"),
+                local = Endpoint(FakeIds.PHONE, "/DCIM/Camera"),
+                method = SyncMethod.SendOnly,
                 triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly, wifiOnly = true, chargingOnly = true),
                 filters = Filters(include = listOf("*.jpg", "*.heic", "*.mp4"), exclude = listOf(".thumbnails/", ".trashed-*")),
                 status = JobStatus.Ok,
@@ -102,9 +102,9 @@ internal object FakeData {
             ),
             Job(
                 FakeIds.JOB_DOCUMENTS, "Documents",
-                source = Endpoint(FakeIds.PHONE, "/Documents"),
-                destination = Endpoint(FakeIds.NEXTCLOUD, "/Documents"),
-                mode = SyncMode.Bidirectionnel,
+                remote = Endpoint(FakeIds.NEXTCLOUD, "/Documents"),
+                local = Endpoint(FakeIds.PHONE, "/Documents"),
+                method = SyncMethod.TwoWay,
                 triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly, wifiOnly = true),
                 status = JobStatus.Running,
                 lastRunAt = today.atTime(21, 24),
@@ -113,9 +113,9 @@ internal object FakeData {
             ),
             Job(
                 FakeIds.JOB_MUSIQUE, "Musique",
-                source = Endpoint(FakeIds.SERVEUR, "/musique"),
-                destination = Endpoint(FakeIds.PHONE, "/Music"),
-                mode = SyncMode.Miroir,
+                remote = Endpoint(FakeIds.SERVEUR, "/musique"),
+                local = Endpoint(FakeIds.PHONE, "/Music"),
+                method = SyncMethod.ReceiveMirror,
                 triggers = Triggers(scheduled = true, interval = SyncInterval.Daily, wifiOnly = true),
                 status = JobStatus.Ok,
                 lastRunAt = today.minusDays(1).atTime(23, 10),
@@ -124,9 +124,9 @@ internal object FakeData {
             ),
             Job(
                 FakeIds.JOB_SAUVEGARDES, "Sauvegardes",
-                source = Endpoint(FakeIds.PHONE, "/Documents"),
-                destination = Endpoint(FakeIds.FTP, "/sauvegardes/Pixel"),
-                mode = SyncMode.Sauvegarde,
+                remote = Endpoint(FakeIds.FTP, "/sauvegardes/Pixel"),
+                local = Endpoint(FakeIds.PHONE, "/Documents"),
+                method = SyncMethod.SendOnly,
                 triggers = Triggers(scheduled = true, interval = SyncInterval.Daily, wifiOnly = true, chargingOnly = true),
                 status = JobStatus.Conflicts,
                 lastRunAt = today.atTime(18, 40),
@@ -206,14 +206,14 @@ internal object FakeData {
             conflicts = listOf(
                 Conflict(
                     1, "PXL_20261218_1402.jpg", ConflictReason.ModifiedBothSides,
-                    source = FileVersion(yesterday.atTime(14, 2), 4_200 * KO),
-                    destination = FileVersion(yesterday.atTime(13, 40), 4_100 * KO),
-                    choice = ConflictChoice.Source,
+                    local = FileVersion(yesterday.atTime(14, 2), 4_200 * KO),
+                    remote = FileVersion(yesterday.atTime(13, 40), 4_100 * KO),
+                    choice = ConflictChoice.Local,
                 ),
                 Conflict(
                     2, "PXL_20261214_vid.mp4", ConflictReason.RenamedOnDestination,
-                    source = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
-                    destination = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
+                    local = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
+                    remote = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
                 ),
             ),
             ignored = 5,

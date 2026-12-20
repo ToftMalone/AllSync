@@ -51,7 +51,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         try {
-            if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.sourcePath)) return Result.success()
+            if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.localPath)) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
             val outcome = runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
             if (outcome == null && c.registry.isRunning(jobId)) {
@@ -133,16 +133,20 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val entity = c.database.jobs().get(jobId) ?: return null
         val job = entity.toModel()
         val settings = c.settings.settings.first()
-        val source = c.database.storages().get(entity.sourceStorageId)?.type
-        val destination = c.database.storages().get(entity.destinationStorageId)?.type
-        if (!job.enabled || !job.triggers.onNewFile || !settings.backgroundSync || source != StorageType.PHONE.name) return null
+        val source = c.database.storages().get(entity.localStorageId)?.type
+        val destination = c.database.storages().get(entity.remoteStorageId)?.type
+        if (!job.enabled || !job.isValid || !job.triggers.onNewFile || !job.method.sendsFromPhone || !settings.backgroundSync ||
+            source != StorageType.PHONE.name
+        ) {
+            return null
+        }
         return SyncConstraints.of(
             job, StorageType.PHONE, destination?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }, settings,
         )
     }
 
     /**
-     * Vrai si un des médias qui ont déclenché le travail est sous le dossier source du job. Sans détail (trop de
+     * Vrai si un des médias qui ont déclenché le travail est sous le dossier local du job. Sans détail (trop de
      * changements d'un coup) ou si le MediaStore ne répond pas, on synchronise quand même (choix prudent).
      */
     private fun newFileConcernsJob(sourcePath: String): Boolean {

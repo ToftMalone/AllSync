@@ -81,8 +81,9 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val analyses by repo.analyses.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
-    val source = storageList.firstOrNull { it.id == job.source.storageId } ?: return
-    val dest = storageList.firstOrNull { it.id == job.destination.storageId } ?: return
+    // « source » = téléphone (versions locales des conflits), « dest » = stockage distant.
+    val source = storageList.firstOrNull { it.id == job.local.storageId } ?: return
+    val dest = storageList.firstOrNull { it.id == job.remote.storageId } ?: return
     val current = analyses[jobId]
     val errors by repo.analysisErrors.collectAsStateWithLifecycle()
     val failed = errors[jobId]
@@ -241,8 +242,8 @@ private fun RuleDialogHost(
     ChoiceDialog<ConflictChoice?>(
         title = stringResource(R.string.sync_rule_all_conflicts),
         options = listOf(
-            ConflictChoice.Source to stringResource(R.string.sync_rule_keep, sourceName),
-            ConflictChoice.Destination to stringResource(R.string.sync_rule_keep, destName),
+            ConflictChoice.Local to stringResource(R.string.sync_rule_keep, sourceName),
+            ConflictChoice.Remote to stringResource(R.string.sync_rule_keep, destName),
             ConflictChoice.Both to stringResource(R.string.sync_rule_both),
         ),
         selected = null,
@@ -274,7 +275,7 @@ private fun AnalysisList(
                 Modifier.rise(index++), height = 64, radius = 20,
             )
             // Les suppressions sont toujours montrées avant « Synchroniser » (c'est ce qui lève le garde-fou).
-            listOf(analysis.toDeleteOnDestination to destName, analysis.toDeleteOnSource to sourceName)
+            listOf(analysis.toDeleteOnRemote to destName, analysis.toDeleteOnLocal to sourceName)
                 .filter { it.first > 0 }
                 .forEach { (d, where) ->
                     ListRowFrame(

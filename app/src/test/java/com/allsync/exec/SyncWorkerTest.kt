@@ -37,8 +37,8 @@ class SyncWorkerTest {
         val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
         jobId = db.jobs().insert(
             JobEntity(
-                name = "Photos", sourceStorageId = phone, sourcePath = "/DCIM", destinationStorageId = phone,
-                destinationPath = "/Copie", mode = "Sauvegarde", onNewFile = true, scheduled = false,
+                name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = phone,
+                remotePath = "/Copie", method = "SendOnly", onNewFile = true, scheduled = false,
             ),
         )
         app.container.registry.tryStart(jobId)!!

@@ -22,7 +22,7 @@ import kotlinx.coroutines.Dispatchers
         RunItemEntity::class,
         ConflictEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AllSyncDatabase : RoomDatabase() {
@@ -36,7 +36,7 @@ abstract class AllSyncDatabase : RoomDatabase() {
         const val NAME = "allsync.db"
 
         /** Migrations écrites à la main, de la plus ancienne à la plus récente. */
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        val MIGRATIONS: Array<Migration> = arrayOf(Migration1To2)
 
         fun create(context: Context): AllSyncDatabase =
             Room.databaseBuilder(context.applicationContext, AllSyncDatabase::class.java, NAME)

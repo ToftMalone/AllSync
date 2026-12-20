@@ -251,7 +251,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 
     if (deleting && existing != null) {
         val jobs by repo.jobs.collectAsStateWithLifecycle()
-        val users = jobs.count { it.source.storageId == existing.id || it.destination.storageId == existing.id }
+        val users = jobs.count { it.uses(existing.id) }
         if (users > 0) {
             InfoDialog(
                 title = stringResource(R.string.cfg_add_delete_blocked_title),

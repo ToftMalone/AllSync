@@ -66,7 +66,7 @@ import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncRun
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
@@ -353,9 +353,9 @@ private fun StatusHero(summary: DashboardSummary, now: LocalDateTime, modifier: 
 private fun RunningCard(job: Job, run: SyncRun, storages: Map<Long, Storage>, modifier: Modifier, onClick: () -> Unit) {
     val type = storages[job.accentEndpoint(storages).storageId]?.type ?: StorageType.PHONE
     val roles = AllSyncTheme.storage[type]
-    val source = storages[job.source.storageId]?.name.orEmpty()
-    val dest = storages[job.destination.storageId]?.name.orEmpty()
-    val arrow = stringResource(if (job.mode == SyncMode.Bidirectionnel) R.string.sync_arrow_two_way else R.string.sync_arrow_one_way)
+    val source = storages[job.sender.storageId]?.name.orEmpty()
+    val dest = storages[job.receiver.storageId]?.name.orEmpty()
+    val arrow = stringResource(if (job.method.direction == SyncDirection.TwoWay) R.string.sync_arrow_two_way else R.string.sync_arrow_one_way)
     val route = stringResource(R.string.sync_card_line, source, arrow, dest)
     val state = runStateText(run)
     RunCardFrame(

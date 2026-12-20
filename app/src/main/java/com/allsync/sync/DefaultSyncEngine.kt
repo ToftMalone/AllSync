@@ -22,7 +22,8 @@ import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
 import com.allsync.storage.RemoteEntry
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageClientFactory
@@ -62,6 +63,7 @@ class DefaultSyncEngine(
 
     override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan = withContext(Dispatchers.IO) {
         val setup = loadSetup(jobId) ?: throw StorageException(StorageError.NotFound("job $jobId"))
+        if (setup.invalid) throw StorageException(StorageError.Unsupported(RunFailure.JOB_INVALID))
         val started = clock()
         val progress = Progress(runId = 0, jobId = jobId, startedAt = started, listener = listener, clock = clock)
         progress.phase(SyncPhase.Connecting)
@@ -80,12 +82,19 @@ class DefaultSyncEngine(
         withContext(Dispatchers.IO) {
             val setup = loadSetup(request.jobId)
                 ?: return@withContext SyncOutcome(0, request.jobId, RunState.Failed, RunFailure.Unexpected("job introuvable"))
+            // Job v0.1 à recréer (deux dossiers du téléphone, ou deux stockages distants) : rien n'est touché.
+            if (setup.invalid) {
+                return@withContext SyncOutcome(0, request.jobId, RunState.Failed, RunFailure.Unexpected(RunFailure.JOB_INVALID))
+            }
             Execution(setup, request, control, listener).execute()
         }
 
     // ---- Préparation --------------------------------------------------------------------------------------------
 
-    /** Le job et ses deux stockages, lus dans Room. */
+    /**
+     * Le job et ses deux stockages, lus dans Room. Côté moteur, « source » = le dossier local (téléphone) et
+     * « destination » = le dossier distant, quelle que soit la méthode ; le sens vient de [method].
+     */
     private class Setup(
         val job: JobEntity,
         val sourceEntity: StorageEntity,
@@ -93,21 +102,32 @@ class DefaultSyncEngine(
     ) {
         val source: Storage = sourceEntity.toModel()
         val destination: Storage = destinationEntity.toModel()
-        val mode: SyncMode = enumOr(job.mode, SyncMode.Sauvegarde)
+        val method: SyncMethod = enumOr(job.method, SyncMethod.SendOnly)
+
+        /** Le job ne rentre pas dans le modèle : dossier local hors du téléphone, ou dossier distant sur le téléphone. */
+        val invalid: Boolean = job.invalidReason != null || sourceEntity.type != StorageType.PHONE.name ||
+            destinationEntity.type == StorageType.PHONE.name
+
+        /** Réception : le téléphone reçoit, le distant envoie. */
+        val receives: Boolean = method.direction == SyncDirection.Receive
+
+        /** Le côté local (S) reçoit des fichiers ; [writesDestination] : le distant (D) en reçoit. */
+        val writesSource: Boolean = method.direction != SyncDirection.Send
+        val writesDestination: Boolean = method.direction != SyncDirection.Receive
         val policy: ConflictPolicy = enumOr(job.conflictPolicy, ConflictPolicy.Ask)
         val include: List<String> = job.includeGlobs.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val exclude: List<String> = job.excludeGlobs.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val keepVersions: Int = job.keepVersions.coerceIn(0, 10)
         val compareByHash: Boolean = job.compareByHash
-        val sourceRoot: String = StoragePaths.normalize(job.sourcePath)
-        val destinationRoot: String = StoragePaths.normalize(job.destinationPath)
+        val sourceRoot: String = StoragePaths.normalize(job.localPath)
+        val destinationRoot: String = StoragePaths.normalize(job.remotePath)
         val signature: String = signatureOf(job)
     }
 
     private suspend fun loadSetup(jobId: Long): Setup? {
         val job = db.jobs().get(jobId) ?: return null
-        val src = db.storages().get(job.sourceStorageId) ?: return null
-        val dst = db.storages().get(job.destinationStorageId) ?: return null
+        val src = db.storages().get(job.localStorageId) ?: return null
+        val dst = db.storages().get(job.remoteStorageId) ?: return null
         return Setup(job, src, dst)
     }
 
@@ -213,23 +233,28 @@ class DefaultSyncEngine(
         val jobId = setup.job.id
         val base = db.fileStates().forJob(jobId).associateBy { it.key }
 
-        // 3. Racines.
-        val srcRoot = on(session.src) { statRoot(session.src) }
-        if (srcRoot == null || !srcRoot.isDirectory) {
-            throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
+        // 3. Racines : celle du côté qui envoie doit exister (jamais créer un dossier vide en face duquel tout serait
+        // supprimé) ; celle du côté qui reçoit est créée au premier passage seulement.
+        val creatable = creatableSide(session)
+        val required = if (creatable === session.src) session.dst else session.src
+        val requiredRoot = on(required) { statRoot(required) }
+        if (requiredRoot == null || !requiredRoot.isDirectory) {
+            throw PlanFailure(RunFailure.FolderMissing(required.storage.id, required.root))
         }
-        val dstRoot = on(session.dst) { statRoot(session.dst) }
-        var dstMissing = false
-        if (dstRoot == null || !dstRoot.isDirectory) {
-            if (dstRoot != null || base.isNotEmpty()) {
-                throw PlanFailure(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
+        val creatableRoot = on(creatable) { statRoot(creatable) }
+        var creatableMissing = false
+        if (creatableRoot == null || !creatableRoot.isDirectory) {
+            if (creatableRoot != null || !firstPass(setup, base)) {
+                throw PlanFailure(RunFailure.FolderMissing(creatable.storage.id, creatable.root))
             }
-            if (dryRun) dstMissing = true else on(session.dst) { session.dst.client.mkdirs(setup.destinationRoot) }
+            if (dryRun) creatableMissing = true else on(creatable) { creatable.client.mkdirs(creatable.root) }
         }
+        val srcMissing = creatableMissing && creatable === session.src
+        val dstMissing = creatableMissing && creatable === session.dst
 
         // 4. Parcours.
         progress.phase(SyncPhase.Scanning)
-        var srcScan = on(session.src) {
+        var srcScan = if (srcMissing) SideScan.Empty else on(session.src) {
             Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
                 session.src.scanParallelism).scan()
         }
@@ -252,9 +277,10 @@ class DefaultSyncEngine(
             dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan) }
             srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan) }
         }
-        // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en montre aucun.
+        // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en
+        // montre aucun. Pas pour « … puis supprimer », qui vide le côté qui envoie et ne supprime jamais en face.
         val baseFiles = base.values.count { !it.isDirectory && session.filter.accepts(it.path, false) }
-        if (baseFiles > 0) {
+        if (baseFiles > 0 && !setup.method.deletesAfterTransfer) {
             if (srcScan.fileCount == 0) throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
             if (dstScan.fileCount == 0) {
                 throw PlanFailure(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
@@ -316,10 +342,14 @@ class DefaultSyncEngine(
         for (c in classified) {
             val isDir = (c.source ?: c.destination)?.isDirectory ?: (c.base?.isDirectory ?: false)
             if (!isDir && (c.source != null || c.destination != null)) compared++
-            val usesPolicy = Decisions.usesPolicy(c.situation, setup.mode)
+            val usesPolicy = Decisions.usesPolicy(c.situation, setup.method)
             val row = conflictRows[c.key]
             val choice = if (usesPolicy) row?.choice?.let { enumOr(it, ConflictChoice.Both) } else null
-            val type = Decisions.decide(c.situation, setup.mode, isDir, setup.policy, choice, c.newer)
+            var type = Decisions.decide(c.situation, setup.method, isDir, setup.policy, choice, c.newer)
+            // « … puis supprimer » ne garde pas d'état : ce qui n'est pas déplacé est oublié.
+            if (setup.method.deletesAfterTransfer && c.base != null && (type == null || type == ActionType.RecordState)) {
+                type = ActionType.ForgetState
+            }
             if (usesPolicy && (type == ActionType.Conflict || choice != null)) conflictKeys += c.key
             // Choix que le moteur ne sait pas appliquer (fichier contre dossier) : le conflit reste « À trancher ».
             if (type == ActionType.Conflict && choice != null) unapplicable += c.key
@@ -369,6 +399,16 @@ class DefaultSyncEngine(
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty())
     }
+
+    /** Le côté dont la racine peut être créée au premier passage : celui qui reçoit (le distant à double sens). */
+    private fun creatableSide(session: Session): Side = if (session.setup.receives) session.src else session.dst
+
+    /**
+     * Premier passage du job : aucun état connu (et, pour « … puis supprimer », qui n'en garde pas, aucune synchro
+     * réussie : sinon un dossier disparu côté réception serait recréé vide à chaque fois).
+     */
+    private fun firstPass(setup: Setup, base: Map<String, FileStateEntity>): Boolean =
+        base.isEmpty() && (!setup.method.deletesAfterTransfer || setup.job.lastSuccessAt == null)
 
     private suspend fun statRoot(side: Side): RemoteEntry? = try {
         side.client.stat(side.root)
@@ -473,20 +513,36 @@ class DefaultSyncEngine(
     private fun action(session: Session, c: Classified, type: ActionType, isDir: Boolean): PlannedAction {
         val s = c.source
         val d = c.destination
-        val path = when (type) {
-            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination -> d?.rel ?: s?.rel
-            ActionType.DeleteOnSource -> s?.rel ?: d?.rel
-            else -> s?.rel ?: d?.rel
-        } ?: c.base?.path ?: c.key
-        val size = when (type) {
-            ActionType.CopyToDestination -> s?.entry?.size ?: 0
-            ActionType.CopyToSource -> d?.entry?.size ?: 0
-            ActionType.KeepBoth -> (s?.entry?.size ?: 0) +
-                if (session.setup.mode == SyncMode.Bidirectionnel) d?.entry?.size ?: 0 else 0
-            else -> 0
-        }
+        val path = (if (readsDestination(session.setup, type)) d?.rel ?: s?.rel else s?.rel ?: d?.rel)
+            ?: c.base?.path ?: c.key
+        val size = actionSize(session.setup, type, s?.entry, d?.entry, identical = c.situation == Situation.Identical)
         return PlannedAction(c.key, path, type, isDir, s?.entry, d?.entry, if (isDir) 0 else size)
     }
+
+    /** L'action lit (ou vise) le côté distant : chemin et date attendue pris de ce côté. */
+    private fun readsDestination(setup: Setup, type: ActionType): Boolean = when (type) {
+        ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination, ActionType.MoveToSource -> true
+        ActionType.KeepBoth -> setup.receives
+        else -> false
+    }
+
+    /**
+     * Octets à transférer. Un déplacement dont la copie est déjà faite ([identical] : le côté qui reçoit a le même
+     * fichier) ne transfère rien : 0, et c'est à cela que l'exécution reconnaît qu'il ne reste qu'à supprimer.
+     */
+    private fun actionSize(setup: Setup, type: ActionType, s: RemoteEntry?, d: RemoteEntry?, identical: Boolean): Long =
+        when (type) {
+            ActionType.CopyToDestination -> s?.size ?: 0
+            ActionType.CopyToSource -> d?.size ?: 0
+            ActionType.MoveToDestination -> if (identical && d != null) 0 else s?.size ?: 0
+            ActionType.MoveToSource -> if (identical && s != null) 0 else d?.size ?: 0
+            ActionType.KeepBoth -> when (setup.method.direction) {
+                SyncDirection.TwoWay -> (s?.size ?: 0) + (d?.size ?: 0)
+                SyncDirection.Send -> s?.size ?: 0
+                SyncDirection.Receive -> d?.size ?: 0
+            }
+            else -> 0
+        }
 
     private fun conflictEntity(jobId: Long, c: Classified, row: ConflictEntity?, now: Long, runId: Long?) = ConflictEntity(
         id = row?.id ?: 0,
@@ -539,6 +595,8 @@ class DefaultSyncEngine(
         private var session: Session? = null
         private val versionDirs = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
         private val usedTemps = HashSet<Pair<FileComparator.SideKind, String>>()
+        /** Dossiers (relatifs) d'où « … puis supprimer » a retiré un fichier : supprimés en fin d'exécution s'ils sont vides. */
+        private val emptiedFolders = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
         private val errorKinds = HashMap<FileErrorKind, Int>()
         private var noSpaceStreak = 0
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
@@ -624,16 +682,18 @@ class DefaultSyncEngine(
             var firstSync = false
             try {
                 if (reusable != null) {
-                    if (on(s.src) { statRoot(s.src) }?.isDirectory != true) {
-                        return failed(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
+                    val creatable = creatableSide(s)
+                    val required = if (creatable === s.src) s.dst else s.src
+                    if (on(required) { statRoot(required) }?.isDirectory != true) {
+                        return failed(RunFailure.FolderMissing(required.storage.id, required.root))
                     }
-                    val dstRoot = on(s.dst) { statRoot(s.dst) }
-                    if (dstRoot?.isDirectory != true) {
-                        // Comme sans plan : la racine de destination n'est créée qu'au tout premier passage (§5.6).
-                        if (dstRoot != null || db.fileStates().forJob(jobId).isNotEmpty()) {
-                            return failed(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
+                    val root = on(creatable) { statRoot(creatable) }
+                    if (root?.isDirectory != true) {
+                        // Comme sans plan : la racine du côté qui reçoit n'est créée qu'au tout premier passage (§5.6).
+                        if (root != null || !firstPass(setup, db.fileStates().forJob(jobId).associateBy { it.key })) {
+                            return failed(RunFailure.FolderMissing(creatable.storage.id, creatable.root))
                         }
-                        on(s.dst) { s.dst.client.mkdirs(setup.destinationRoot) }
+                        on(creatable) { creatable.client.mkdirs(creatable.root) }
                     }
                     plan = refreshChoices(reusable)
                     dstFiles = reusable.destinationFiles
@@ -646,8 +706,9 @@ class DefaultSyncEngine(
                     dstFiles = r.dstScan.fileCount
                     firstSync = r.firstSync
                     // Restes à nettoyer : seulement du côté que ce job écrit.
-                    val srcLeft = if (setup.mode == SyncMode.Bidirectionnel) r.srcScan.leftovers else emptyList()
-                    leftovers = srcLeft.map { s.src to it } + r.dstScan.leftovers.map { s.dst to it }
+                    val srcLeft = if (setup.writesSource) r.srcScan.leftovers else emptyList()
+                    val dstLeft = if (setup.writesDestination) r.dstScan.leftovers else emptyList()
+                    leftovers = srcLeft.map { s.src to it } + dstLeft.map { s.dst to it }
                     notes = scanNotes(r.srcScan, s.src) + scanNotes(r.dstScan, s.dst)
                 }
             } catch (e: PlanFailure) {
@@ -656,14 +717,13 @@ class DefaultSyncEngine(
                 return failed(failureOf(e.error, e.storageId, e.root))
             }
 
-            // Garde-fous.
-            if (setup.mode == SyncMode.Sauvegarde && plan.actions.any {
-                    it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource
-                }
-            ) {
-                return failed(RunFailure.Unexpected("garde-fou : suppression en Sauvegarde"))
+            // Garde-fous. Une méthode ne supprime que là où elle le dit (« … uniquement » : jamais).
+            if (plan.actions.any { !allowed(it.type) }) {
+                return failed(RunFailure.Unexpected("garde-fou : suppression non prévue par la méthode"))
             }
-            // Seule une synchro lancée depuis l'écran Analyse, qui a montré les suppressions, passe le garde-fou.
+            // Seule une synchro lancée depuis l'écran Analyse, qui a montré les suppressions, passe le garde-fou. Les
+            // suppressions qui suivent un déplacement vérifié (« … puis supprimer ») n'y entrent pas : ce sont des
+            // déplacements, pas des suppressions.
             val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual
             if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
 
@@ -716,6 +776,7 @@ class DefaultSyncEngine(
             progress.phase(SyncPhase.Finalizing)
             pruneVersions()
             cleanLeftovers(leftovers)
+            cleanEmptiedFolders()
             return finished()
         }
 
@@ -747,22 +808,39 @@ class DefaultSyncEngine(
 
         // -- garde-fous --
 
+        /** L'action est permise par la méthode du job (suppressions et déplacements seulement là où elle le dit). */
+        private fun allowed(type: ActionType): Boolean {
+            val m = setup.method
+            return when (type) {
+                ActionType.DeleteOnDestination -> m == SyncMethod.TwoWay || m == SyncMethod.SendMirror
+                ActionType.DeleteOnSource -> m == SyncMethod.TwoWay || m == SyncMethod.ReceiveMirror
+                ActionType.MoveToDestination -> m == SyncMethod.SendThenDelete
+                ActionType.MoveToSource -> m == SyncMethod.ReceiveThenDelete
+                // Les copies vont dans le sens de la méthode, ou dans l'autre sur un choix explicite d'un conflit.
+                else -> true
+            }
+        }
+
         /**
-         * Suppression massive : plus de 100 fichiers et plus de la moitié d'un côté, ou toute la destination quand
-         * c'est le premier passage (dossier de destination mal choisi) ou que rien ne la remplace.
+         * Suppression massive : plus de 100 fichiers et plus de la moitié d'un côté, ou tout un côté quand c'est le
+         * premier passage (dossier mal choisi) ou que rien ne remplace ce qui est supprimé.
          */
         private fun massDeletion(plan: SyncPlan, dstFiles: Int, firstSync: Boolean): RunFailure? {
             val delDst = plan.actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
             val delSrc = plan.actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
             val srcFiles = plan.sourceFiles
             val tooMany = { del: Int, known: Int -> del > MASS_DELETE_MIN && del * 2 > known }
-            val copiesToDst = plan.actions.any { it.type == ActionType.CopyToDestination || it.type == ActionType.KeepBoth }
-            val all = dstFiles > 0 && delDst == dstFiles && (firstSync || !copiesToDst)
+            val keepBothTo = if (setup.receives) ActionType.CopyToSource else ActionType.CopyToDestination
+            fun writes(t: ActionType, copy: ActionType) = t == copy || (t == ActionType.KeepBoth && keepBothTo == copy)
+            val copiesToDst = plan.actions.any { writes(it.type, ActionType.CopyToDestination) }
+            val copiesToSrc = plan.actions.any { writes(it.type, ActionType.CopyToSource) }
+            val allDst = dstFiles > 0 && delDst == dstFiles && (firstSync || !copiesToDst)
+            val allSrc = srcFiles > 0 && delSrc == srcFiles && (firstSync || !copiesToSrc)
             return when {
-                tooMany(delDst, dstFiles) || all ->
-                    RunFailure.Unexpected("garde-fou : suppression massive ($delDst fichiers côté destination)")
-                tooMany(delSrc, srcFiles) ->
-                    RunFailure.Unexpected("garde-fou : suppression massive ($delSrc fichiers côté source)")
+                tooMany(delDst, dstFiles) || allDst ->
+                    RunFailure.Unexpected("garde-fou : suppression massive ($delDst fichiers sur le stockage distant)")
+                tooMany(delSrc, srcFiles) || allSrc ->
+                    RunFailure.Unexpected("garde-fou : suppression massive ($delSrc fichiers sur le téléphone)")
                 else -> null
             }
         }
@@ -776,21 +854,15 @@ class DefaultSyncEngine(
                 val situation = situationOf(a, enumOr(row.reason, ConflictReason.ModifiedBothSides))
                 val choice = row.choice?.let { enumOr(it, ConflictChoice.Both) }
                 val newer = newerOf(a)
-                val type = Decisions.decide(situation, setup.mode, a.isDirectory, setup.policy, choice, newer)
+                val type = Decisions.decide(situation, setup.method, a.isDirectory, setup.policy, choice, newer)
                     ?: return@map null
                 // Choix impossible à appliquer (fichier contre dossier) : de nouveau « À trancher ».
                 if (type == ActionType.Conflict && choice != null) db.conflicts().setChoice(row.id, null)
-                val size = when (type) {
-                    ActionType.CopyToDestination -> a.source?.size ?: 0
-                    ActionType.CopyToSource -> a.destination?.size ?: 0
-                    ActionType.KeepBoth -> (a.source?.size ?: 0) +
-                        if (setup.mode == SyncMode.Bidirectionnel) a.destination?.size ?: 0 else 0
-                    else -> 0
-                }
-                val path = when (type) {
-                    ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination ->
-                        a.destination?.let { session!!.dst.rel(it) } ?: a.path
-                    else -> a.source?.let { session!!.src.rel(it) } ?: a.path
+                val size = if (a.isDirectory) 0 else actionSize(setup, type, a.source, a.destination, identical = false)
+                val path = if (readsDestination(setup, type)) {
+                    a.destination?.let { session!!.dst.rel(it) } ?: a.path
+                } else {
+                    a.source?.let { session!!.src.rel(it) } ?: a.path
                 }
                 a.copy(type = type, size = size, path = path)
             }.filterNotNull().sortedWith(PlanOrder.comparator)
@@ -871,10 +943,7 @@ class DefaultSyncEngine(
         )
 
         private fun itemOf(a: PlannedAction, seq: Int): RunItemEntity {
-            val expected = when (a.type) {
-                ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination -> a.destination
-                else -> a.source
-            }
+            val expected = if (readsDestination(setup, a.type)) a.destination else a.source
             val size = when (a.type) {
                 ActionType.DeleteOnDestination -> a.destination?.size ?: 0
                 ActionType.DeleteOnSource -> a.source?.size ?: 0
@@ -916,8 +985,11 @@ class DefaultSyncEngine(
             finish(a, item, result)
         }
 
+        /** Le stockage écrit par l'action (celui à nommer dans un échec). */
         private fun storageOf(a: PlannedAction): Long = when (a.type) {
-            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource -> setup.source.id
+            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource, ActionType.MoveToSource ->
+                setup.source.id
+            ActionType.KeepBoth -> if (setup.receives) setup.source.id else setup.destination.id
             else -> setup.destination.id
         }
 
@@ -936,8 +1008,12 @@ class DefaultSyncEngine(
                 noSpaceStreak = 0
             }
             val done = result == ItemResult.Done
-            val sent = done && (a.type == ActionType.CopyToDestination || a.type == ActionType.KeepBoth) && !a.isDirectory
-            val received = done && a.type == ActionType.CopyToSource && !a.isDirectory
+            // Un déplacement dont la copie était déjà faite (taille 0 au plan, l'autre côté déjà là) n'a rien transféré.
+            val moved = a.size > 0 || (if (a.type == ActionType.MoveToDestination) a.destination else a.source) == null
+            val sent = done && !a.isDirectory && (a.type == ActionType.CopyToDestination ||
+                (a.type == ActionType.MoveToDestination && moved) || (a.type == ActionType.KeepBoth && !setup.receives))
+            val received = done && !a.isDirectory && (a.type == ActionType.CopyToSource ||
+                (a.type == ActionType.MoveToSource && moved) || (a.type == ActionType.KeepBoth && setup.receives))
             val deleted = done && (a.type == ActionType.DeleteOnDestination || a.type == ActionType.DeleteOnSource)
             val bytes = if (done) a.size else 0
             run = run.copy(
@@ -1000,6 +1076,8 @@ class DefaultSyncEngine(
                 ActionType.MkdirOnSource -> mkdirAction(a, s.src)
                 ActionType.DeleteOnDestination -> deleteAction(a, s.dst, a.destination)
                 ActionType.DeleteOnSource -> deleteAction(a, s.src, a.source)
+                ActionType.MoveToDestination -> moveAction(a, s.src, s.dst, a.source, a.destination, item, firstTry)
+                ActionType.MoveToSource -> moveAction(a, s.dst, s.src, a.destination, a.source, item, firstTry)
                 ActionType.KeepBoth -> keepBothAction(a, item, firstTry)
                 ActionType.Conflict, ActionType.RecordState, ActionType.ForgetState -> ItemResult.Done
             }
@@ -1052,7 +1130,7 @@ class DefaultSyncEngine(
         }
 
         private suspend fun deleteAction(a: PlannedAction, on: Side, expected: RemoteEntry?): ItemResult {
-            check(setup.mode != SyncMode.Sauvegarde) { "Sauvegarde ne supprime jamais" }
+            check(allowed(a.type)) { "suppression non prévue par la méthode ${setup.method}" }
             val rel = expected?.let { on.rel(it) } ?: a.path
             guardWrite(rel)
             check(rel.isNotEmpty()) { "suppression de la racine refusée" }
@@ -1087,39 +1165,47 @@ class DefaultSyncEngine(
             else db.fileStates().delete(jobId, a.key)
         }
 
+        /**
+         * « Les deux » : la version du côté qui reçoit est renommée « nom (conflit …).ext », puis la version du côté
+         * qui envoie est copiée sous le nom d'origine ; à double sens, la copie renommée va aussi de l'autre côté ;
+         * avec « … puis supprimer », le fichier envoyé est ensuite supprimé (copie vérifiée).
+         */
         private suspend fun keepBothAction(a: PlannedAction, item: RunItemEntity, firstTry: Boolean): ItemResult {
             val s = session!!
-            val srcEntry = a.source ?: return ItemResult.Skipped("source absente")
-            val dstEntry = a.destination ?: return ItemResult.Skipped("destination absente")
-            val srcRel = s.src.rel(srcEntry)
-            val dstRel = s.dst.rel(dstEntry)
-            guardWrite(dstRel)
-            val curSrc = s.src.client.stat(s.src.abs(srcRel))
-            val curDst = s.dst.client.stat(s.dst.abs(dstRel))
-            if (firstTry || curDst != null) {
-                if (curSrc == null || !sameEntry(curSrc, srcEntry, s.src.caps.mtimeToleranceMs)) {
+            val reversed = setup.receives
+            val from = if (reversed) s.dst else s.src
+            val to = if (reversed) s.src else s.dst
+            val fromEntry = (if (reversed) a.destination else a.source) ?: return ItemResult.Skipped("envoi absent")
+            val toEntry = (if (reversed) a.source else a.destination) ?: return ItemResult.Skipped("réception absente")
+            val fromRel = from.rel(fromEntry)
+            val toRel = to.rel(toEntry)
+            guardWrite(toRel)
+            val curFrom = from.client.stat(from.abs(fromRel))
+            val curTo = to.client.stat(to.abs(toRel))
+            if (firstTry || curTo != null) {
+                if (curFrom == null || !sameEntry(curFrom, fromEntry, from.caps.mtimeToleranceMs)) {
                     return ItemResult.Skipped("source modifiée depuis l'analyse")
                 }
-                if (curDst == null || !sameEntry(curDst, dstEntry, s.dst.caps.mtimeToleranceMs)) {
+                if (curTo == null || !sameEntry(curTo, toEntry, to.caps.mtimeToleranceMs)) {
                     return ItemResult.Skipped("destination modifiée depuis l'analyse")
                 }
             }
-            val bidir = setup.mode == SyncMode.Bidirectionnel
-            val parent = dstRel.substringBeforeLast('/', "")
-            val conflictName = uniqueConflictName(StoragePaths.name(dstRel), dstEntry.modifiedAt ?: clock(), parent,
-                srcParent = srcRel.substringBeforeLast('/', ""), checkSource = bidir)
+            val bidir = setup.method == SyncMethod.TwoWay
+            val parent = toRel.substringBeforeLast('/', "")
+            val conflictName = uniqueConflictName(StoragePaths.name(toRel), toEntry.modifiedAt ?: clock(), to, parent,
+                from, fromParent = fromRel.substringBeforeLast('/', ""), checkFrom = bidir)
             val conflictRel = if (parent.isEmpty()) conflictName else "$parent/$conflictName"
-            if (curDst != null) {
-                checkName(s.dst, conflictName)?.let { return it }
-                s.dst.client.rename(s.dst.abs(dstRel), s.dst.abs(conflictRel))
+            if (curTo != null) {
+                checkName(to, conflictName)?.let { return it }
+                to.client.rename(to.abs(toRel), to.abs(conflictRel))
             }
             val copied = try {
-                copyFile(a.key, s.src, s.dst, srcRel, dstRel, srcEntry, null, checkTarget = false, item = item)
+                copyFile(a.key, from, to, fromRel, toRel, fromEntry, null, checkTarget = false, item = item)
             } catch (e: Exception) {
-                // Remet la version destination à sa place si la copie n'a pas abouti.
+                // Remet la version renommée à sa place si la copie n'a pas abouti.
                 withContext(NonCancellable) {
                     runCatching {
-                        if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                        if (to.client.stat(to.abs(toRel)) == null) to.client.rename(to.abs(conflictRel), to.abs(toRel))
                     }
                 }
                 throw e
@@ -1127,43 +1213,168 @@ class DefaultSyncEngine(
             if (copied !is CopyResult.Copied) {
                 withContext(NonCancellable) {
                     runCatching {
-                        if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                        if (to.client.stat(to.abs(toRel)) == null) to.client.rename(to.abs(conflictRel), to.abs(toRel))
                     }
                 }
                 return copied.result
             }
-            recordCopy(a.key, s.src, copied)
+            recordCopy(a.key, from, copied)
             db.conflicts().deleteByKey(jobId, a.key)
             if (bidir) {
-                val srcParent = srcRel.substringBeforeLast('/', "")
-                val srcConflictRel = if (srcParent.isEmpty()) conflictName else "$srcParent/$conflictName"
-                val renamed = s.dst.client.stat(s.dst.abs(conflictRel))
+                val fromParent = fromRel.substringBeforeLast('/', "")
+                val fromConflictRel = if (fromParent.isEmpty()) conflictName else "$fromParent/$conflictName"
+                val renamed = to.client.stat(to.abs(conflictRel))
                 if (renamed != null) {
-                    val back = copyFile(s.key(srcConflictRel), s.dst, s.src, conflictRel, srcConflictRel, renamed, null,
+                    val back = copyFile(s.key(fromConflictRel), to, from, conflictRel, fromConflictRel, renamed, null,
                         checkTarget = true, item = null)
-                    if (back is CopyResult.Copied) recordCopy(s.key(srcConflictRel), s.dst, back) else return back.result
+                    if (back is CopyResult.Copied) recordCopy(s.key(fromConflictRel), to, back) else return back.result
                 }
             }
+            if (setup.method.deletesAfterTransfer) return deleteSent(a.key, from, fromRel, copied.from)
+            return ItemResult.Done
+        }
+
+        /**
+         * « … puis supprimer » (docs/spec/etape2.md §5.3) : copie du côté [from] (qui envoie) vers [to], copie
+         * vérifiée (taille, + SHA-256 avec l'option), puis seulement alors suppression du fichier envoyé. Si [to] a
+         * déjà le même fichier (plan : taille 0 et fichier présent des deux côtés), il ne reste que la vérification et
+         * la suppression ; s'il en a une autre version, rien n'est supprimé (conflit). Une coupure à n'importe quel
+         * moment laisse au pire le fichier des deux côtés, jamais d'aucun.
+         */
+        private suspend fun moveAction(
+            a: PlannedAction,
+            from: Side,
+            to: Side,
+            fromEntry: RemoteEntry?,
+            toEntry: RemoteEntry?,
+            item: RunItemEntity,
+            firstTry: Boolean,
+        ): ItemResult {
+            check(allowed(a.type)) { "déplacement non prévu par la méthode ${setup.method}" }
+            val fromRel = fromEntry?.let { from.rel(it) } ?: a.path
+            val toRel = targetRel(from, to, fromEntry, toEntry, a.path)
+            guardWrite(fromRel)
+            check(fromRel.isNotEmpty()) { "suppression de la racine refusée" }
+            val alreadyCopied = toEntry != null && !toEntry.isDirectory && a.size == 0L
+            if (alreadyCopied) {
+                val src = from.client.stat(from.abs(fromRel)) ?: run {
+                    forget(a)
+                    return ItemResult.Skipped("source disparue")
+                }
+                val dst = to.client.stat(to.abs(toRel))
+                // Les deux côtés doivent être restés ce qu'ils étaient à l'analyse, qui les a trouvés identiques.
+                if (fromEntry == null || !sameEntry(src, fromEntry, from.caps.mtimeToleranceMs) || dst == null ||
+                    !sameEntry(dst, toEntry, to.caps.mtimeToleranceMs)
+                ) {
+                    if (dst != null && !dst.isDirectory) changedConflict(a.key, to)
+                    return ItemResult.Skipped("modifié depuis l'analyse")
+                }
+                if (!verifiedCopy(from, fromRel, src, to, toRel, dst)) {
+                    changedConflict(a.key, to)
+                    return ItemResult.Skipped("versions différentes des deux côtés")
+                }
+                return deleteSent(a.key, from, fromRel, src)
+            }
+            // Reprise d'une exécution coupée entre la copie et la suppression : la copie est déjà faite et enregistrée.
+            copiedBefore(a.key, from, fromRel, to, toRel)?.let { (f, t) ->
+                if (verifiedCopy(from, fromRel, f, to, toRel, t)) return deleteSent(a.key, from, fromRel, f)
+            }
+            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item)
+            if (r !is CopyResult.Copied) return r.result
+            // copyFile a vérifié le temporaire (taille, empreinte avec l'option) avant de le mettre en place ; on
+            // revérifie le fichier final avant de supprimer quoi que ce soit.
+            if (r.to.isDirectory || r.to.size != r.from.size) {
+                throw StorageException(StorageError.Io("copie de ${r.toRel} : taille ${r.to.size} au lieu de ${r.from.size}"))
+            }
+            // L'état des deux côtés d'abord : une coupure avant la suppression laisse un fichier « identique » que la
+            // prochaine exécution supprimera, au lieu d'un conflit.
+            recordCopy(a.key, from, r)
+            db.conflicts().deleteByKey(jobId, a.key)
+            return deleteSent(a.key, from, r.fromRel, r.from)
+        }
+
+        /**
+         * Les deux fichiers sont encore ceux que l'état enregistré après une copie décrit (taille et date de chaque
+         * côté) : la copie a eu lieu, seule la suppression manque. null sinon.
+         */
+        private suspend fun copiedBefore(
+            key: String,
+            from: Side,
+            fromRel: String,
+            to: Side,
+            toRel: String,
+        ): Pair<RemoteEntry, RemoteEntry>? {
+            val st = db.fileStates().get(jobId, key) ?: return null
+            if (st.isDirectory) return null
+            val f = from.client.stat(from.abs(fromRel)) ?: return null
+            val t = to.client.stat(to.abs(toRel)) ?: return null
+            if (f.isDirectory || t.isDirectory) return null
+            val fromIsSrc = from.kind == FileComparator.SideKind.Source
+            fun matches(e: RemoteEntry, side: Side, isSrc: Boolean): Boolean {
+                val size = if (isSrc) st.srcSize else st.dstSize
+                val modified = if (isSrc) st.srcModified else st.dstModified
+                return e.size == size && FileComparator.sameTime(e.modifiedAt, modified, side.caps.mtimeToleranceMs)
+            }
+            return if (matches(f, from, fromIsSrc) && matches(t, to, !fromIsSrc)) f to t else null
+        }
+
+        /** Mêmes octets des deux côtés : même taille, et même SHA-256 avec l'option « Comparer par empreinte ». */
+        private suspend fun verifiedCopy(
+            from: Side,
+            fromRel: String,
+            src: RemoteEntry,
+            to: Side,
+            toRel: String,
+            dst: RemoteEntry,
+        ): Boolean {
+            if (src.isDirectory || dst.isDirectory || src.size != dst.size) return false
+            if (!setup.compareByHash) return true
+            val job = currentCoroutineContext()[Job]
+            return Sha256.of(from.client, from.abs(fromRel), job) == Sha256.of(to.client, to.abs(toRel), job)
+        }
+
+        /**
+         * Supprime le fichier envoyé [rel] du côté [from], seulement s'il est encore celui qui a été copié ([sent]) ;
+         * son dossier parent sera supprimé en fin d'exécution s'il est vide (jamais la racine du job). Pas d'ancienne
+         * version : le fichier est de l'autre côté.
+         */
+        private suspend fun deleteSent(key: String, from: Side, rel: String, sent: RemoteEntry): ItemResult {
+            guardWrite(rel)
+            check(rel.isNotEmpty()) { "suppression de la racine refusée" }
+            val current = from.client.stat(from.abs(rel))
+            if (current != null) {
+                if (current.isDirectory || !sameEntry(current, sent, from.caps.mtimeToleranceMs)) {
+                    // Modifié pendant l'envoi : on garde les deux, la prochaine exécution verra un conflit.
+                    db.fileStates().delete(jobId, key)
+                    return ItemResult.Skipped("modifié pendant l'envoi")
+                }
+                from.client.delete(from.abs(rel))
+            }
+            db.fileStates().delete(jobId, key)
+            db.conflicts().deleteByKey(jobId, key)
+            val parent = rel.substringBeforeLast('/', "")
+            if (parent.isNotEmpty()) emptiedFolders += from.kind to parent
             return ItemResult.Done
         }
 
         private suspend fun uniqueConflictName(
             name: String,
             modifiedAt: Long,
-            dstParent: String,
-            srcParent: String,
-            checkSource: Boolean,
+            to: Side,
+            toParent: String,
+            from: Side,
+            fromParent: String,
+            checkFrom: Boolean,
         ): String {
-            val s = session!!
             val stamp = CONFLICT_STAMP.format(Instant.ofEpochMilli(modifiedAt).atZone(ZoneId.systemDefault()))
             val (base, ext) = splitName(name)
             var n = 1
             while (true) {
                 val candidate = if (n == 1) "$base (conflit $stamp)$ext" else "$base (conflit $stamp $n)$ext"
-                val dstRel = if (dstParent.isEmpty()) candidate else "$dstParent/$candidate"
-                val srcRel = if (srcParent.isEmpty()) candidate else "$srcParent/$candidate"
-                val taken = s.dst.client.stat(s.dst.abs(dstRel)) != null ||
-                    (checkSource && s.src.client.stat(s.src.abs(srcRel)) != null)
+                val toRel = if (toParent.isEmpty()) candidate else "$toParent/$candidate"
+                val fromRel = if (fromParent.isEmpty()) candidate else "$fromParent/$candidate"
+                val taken = to.client.stat(to.abs(toRel)) != null ||
+                    (checkFrom && from.client.stat(from.abs(fromRel)) != null)
                 if (!taken) return candidate
                 n++
             }
@@ -1171,7 +1382,7 @@ class DefaultSyncEngine(
 
         /** Le fichier a changé entre l'analyse et l'action : on ne touche à rien et on le signale (sauf en Miroir). */
         private suspend fun changedConflict(key: String, on: Side) {
-            if (setup.mode == SyncMode.Miroir) return
+            if (setup.method.isMirror) return
             val s = session!!
             val existing = db.conflicts().get(jobId, key)
             val rel = existing?.path ?: key
@@ -1368,6 +1579,37 @@ class DefaultSyncEngine(
             }
         }
 
+        /**
+         * Les sous-dossiers vidés par « … puis supprimer » sont supprimés, les plus profonds d'abord, en remontant
+         * tant qu'ils sont vides ; jamais la racine du job, jamais un dossier où il reste quelque chose (fichier
+         * filtré, caché, ou ajouté entre-temps).
+         */
+        private suspend fun cleanEmptiedFolders() {
+            if (emptiedFolders.isEmpty()) return
+            val s = session ?: return
+            val candidates = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
+            for ((kind, dir) in emptiedFolders) {
+                var d = dir
+                while (d.isNotEmpty()) {
+                    candidates += kind to d
+                    d = d.substringBeforeLast('/', "")
+                }
+            }
+            for ((kind, rel) in candidates.sortedByDescending { it.second.count { c -> c == '/' } }) {
+                if (rel.isEmpty() || GlobFilter.isInsideInternal(rel)) continue
+                val side = s.side(kind)
+                try {
+                    val path = side.abs(rel)
+                    if (side.client.stat(path)?.isDirectory != true) continue
+                    if (side.client.list(path).isNotEmpty()) continue
+                    side.client.delete(path)
+                    db.fileStates().deleteTree(jobId, s.key(rel), likePrefix(s.key(rel)))
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) return
+                }
+            }
+        }
+
         private suspend fun checkpoint() {
             if (control.paused.value) {
                 db.runs().setState(run.id, RunState.Paused.name)
@@ -1387,9 +1629,9 @@ class DefaultSyncEngine(
         private suspend fun ensureSetupCurrent() {
             val job = db.jobs().get(jobId)
             val changed = job == null || signatureOf(job) != setup.signature ||
-                listOf(setup.job.sourceStorageId, setup.job.destinationStorageId).any { id ->
+                listOf(setup.job.localStorageId, setup.job.remoteStorageId).any { id ->
                     val now = db.storages().get(id)
-                    val before = if (id == setup.job.sourceStorageId) setup.sourceEntity else setup.destinationEntity
+                    val before = if (id == setup.job.localStorageId) setup.sourceEntity else setup.destinationEntity
                     now == null || now.targetDiffers(before)
                 }
             if (changed) throw FatalError(RunFailure.Unexpected("réglages du job modifiés pendant la synchro"))
@@ -1454,7 +1696,7 @@ class DefaultSyncEngine(
         /** Empreinte des réglages qui changent le plan. */
         internal fun signatureOf(job: JobEntity): String {
             val text = listOf(
-                job.sourceStorageId, job.sourcePath, job.destinationStorageId, job.destinationPath, job.mode,
+                job.localStorageId, job.localPath, job.remoteStorageId, job.remotePath, job.method,
                 job.includeGlobs, job.excludeGlobs, job.conflictPolicy, job.compareByHash,
             ).joinToString("\u0000")
             val d = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

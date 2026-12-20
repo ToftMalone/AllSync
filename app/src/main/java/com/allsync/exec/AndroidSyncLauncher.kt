@@ -169,7 +169,7 @@ class AndroidSyncLauncher(
 
     private suspend fun needsNetwork(jobId: Long): Boolean {
         val job = db.jobs().get(jobId) ?: return false
-        val types = listOf(job.sourceStorageId, job.destinationStorageId).map { db.storages().get(it)?.type }
+        val types = listOf(job.localStorageId, job.remoteStorageId).map { db.storages().get(it)?.type }
         return types.any { it != StorageType.PHONE.name }
     }
 

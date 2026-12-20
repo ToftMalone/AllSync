@@ -2,7 +2,7 @@ package com.allsync.sync
 
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.FileErrorKind
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageError
 import kotlinx.coroutines.runBlocking
@@ -23,7 +23,7 @@ class EngineFtpLikeTest : EngineTestBase() {
     fun `sans setModified - la date relue est memorisee, pas de recopie ensuite (decalage d'horloge)`() {
         dst.now = T1 + 7 * 3_600_000 // horloge du serveur décalée de 7 h
         src.write("/Photos/a.txt", "A", T1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         assertEquals(RunState.Success, sync(id).state)
         assertEquals(dst.now, mtime(dst, "/Backup/a.txt"))
         hooks.reads.clear()
@@ -42,7 +42,7 @@ class EngineFtpLikeTest : EngineTestBase() {
         dst.write("/Backup/a.txt", "B", T1 + 30_000)
         src.write("/Photos/b.txt", "B", T1)
         dst.write("/Backup/b.txt", "C", T1 + 90_000)
-        val id = job(SyncMode.Bidirectionnel)
+        val id = job(SyncMethod.TwoWay)
         assertEquals(RunState.Conflicts, sync(id).state)
         assertEquals(listOf("b.txt"), conflicts(id).map { it.path })
     }
@@ -50,7 +50,7 @@ class EngineFtpLikeTest : EngineTestBase() {
     @Test
     fun `dates a la minute - le plus recent gagne ne tranche pas, le conflit reste a trancher`() {
         src.write("/Photos/a.txt", "A", T1)
-        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.NewestWins)
+        val id = job(SyncMethod.TwoWay, policy = ConflictPolicy.NewestWins)
         sync(id)
         // LIST lu dans le mauvais fuseau : la copie du serveur paraît plus récente de deux heures.
         src.write("/Photos/a.txt", "téléphone", T2)
@@ -63,7 +63,7 @@ class EngineFtpLikeTest : EngineTestBase() {
     @Test
     fun `sans versions et sans remplacement atomique - echange en trois renommages, aucun reste`() {
         src.write("/Photos/a.txt", "A", T1)
-        val id = job(SyncMode.Miroir, keepVersions = 0)
+        val id = job(SyncMethod.SendMirror, keepVersions = 0)
         sync(id)
         src.write("/Photos/a.txt", "A-nouveau", T2)
         assertEquals(RunState.Success, sync(id).state)
@@ -81,7 +81,7 @@ class EngineCaseInsensitiveTest : EngineTestBase() {
     fun `casse differente = meme fichier, ecrit sous le nom existant`() {
         src.write("/Photos/IMG.JPG", "A", T1)
         dst.write("/Backup/img.jpg", "A", T1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         assertEquals(RunState.Success, sync(id).state)
         assertTrue(hooks.reads.isEmpty())
         src.write("/Photos/IMG.JPG", "A2", T2)
@@ -94,7 +94,7 @@ class EngineCaseInsensitiveTest : EngineTestBase() {
     fun `deux noms qui ne different que par la casse - un seul synchronise, l'autre en erreur de fichier`() {
         src.write("/Photos/a.txt", "1", T1)
         src.write("/Photos/A.txt", "22", T1)
-        val id = job(SyncMode.Sauvegarde)
+        val id = job(SyncMethod.SendOnly)
         val plan = analyze(id)
         assertEquals(1, plan.toCopy)
         assertEquals(0, plan.ignored)
@@ -113,7 +113,7 @@ class EngineMiscTest : EngineTestBase() {
     fun `sous-dossier illisible - son contenu n'est ni compare ni supprime`() {
         src.write("/Photos/a.txt", "A", T1)
         src.write("/Photos/prive/p.txt", "P", T1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         sync(id)
         src.failNext["/Photos/prive"] = StorageError.AccessDenied("/Photos/prive")
         src.files.remove("/Photos/a.txt")
@@ -128,7 +128,7 @@ class EngineMiscTest : EngineTestBase() {
     @Test
     fun `Miroir - un dossier avec un fichier filtre n'est pas supprime`() {
         src.write("/Photos/a.txt", "A", T1)
-        val id = job(SyncMode.Miroir, exclude = "*.tmp")
+        val id = job(SyncMethod.SendMirror, exclude = "*.tmp")
         sync(id)
         dst.write("/Backup/extra/garde.tmp", "T", T1)
         dst.write("/Backup/extra/x.txt", "X", T1)
@@ -143,7 +143,7 @@ class EngineMiscTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", T1)
         dst.write("/Backup/b.txt", "B", T1)
         dst.write("/Backup/.c.txt.allsync-part", "reste", T1)
-        val id = job(SyncMode.Miroir)
+        val id = job(SyncMethod.SendMirror)
         val before = dst.files.mapValues { it.value.bytes.decodeToString() }
         val plan = analyze(id)
         assertEquals(1, plan.toCopy)

@@ -35,7 +35,7 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncDirection
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BarButton
@@ -82,8 +82,8 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val history by repo.history.collectAsStateWithLifecycle()
     val job = rememberLast(jobs.firstOrNull { it.id == jobId }) ?: return
     val storages = remember(storageList) { storageList.associateBy { it.id } }
-    val source = storages[job.source.storageId] ?: return
-    val dest = storages[job.destination.storageId] ?: return
+    val source = storages[job.sender.storageId] ?: return
+    val dest = storages[job.receiver.storageId] ?: return
     val lastRun = job.lastRunId?.let { id -> history.firstOrNull { it.runId == id } }
     val haptics = AllSyncTheme.haptics
     val toaster = LocalToaster.current
@@ -130,9 +130,9 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             }
 
             EndpointPair(
-                source = EndpointInfo(source.type, endpointTitle(source), job.source.path),
-                dest = EndpointInfo(dest.type, endpointTitle(dest), job.destination.path),
-                direction = job.mode.pairDirection(),
+                source = EndpointInfo(source.type, endpointTitle(source), job.sender.path),
+                dest = EndpointInfo(dest.type, endpointTitle(dest), job.receiver.path),
+                direction = job.method.pairDirection(),
                 layout = PairLayout.Horizontal,
                 modifier = Modifier.padding(top = 16.dp),
             )
@@ -148,9 +148,9 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             SectionTitle(stringResource(R.string.sync_job_settings), Modifier.padding(top = 20.dp))
             GroupedList(Modifier.padding(top = 8.dp)) {
                 GroupedRow(
-                    0, 3, modeName(job.mode),
-                    subtitle = modeDescription(job.mode, dest),
-                    leading = { GroupedRowIcon(modeIcon(job.mode)) },
+                    0, 3, methodName(job.method),
+                    subtitle = methodDetail(job.method),
+                    leading = { GroupedRowIcon(methodIcon(job.method)) },
                     trailing = { RowChevron() },
                     onClick = { vm.editJob(jobId, step = 2) },
                 )
@@ -230,12 +230,6 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 private fun endpointTitle(storage: Storage): String =
     protocolName(storage)?.let { stringResource(R.string.sync_title_with_proto, storage.name, it) } ?: storage.name
 
-@Composable
-private fun modeDescription(mode: SyncMode, dest: Storage): String = when (mode) {
-    SyncMode.Sauvegarde -> stringResource(R.string.sync_mode_desc_sauvegarde, storageRef(dest.name))
-    SyncMode.Miroir -> stringResource(R.string.sync_mode_desc_miroir, storageRef(dest.name, NameForm.Capital))
-    SyncMode.Bidirectionnel -> stringResource(R.string.sync_mode_desc_bidirectionnel)
-}
 
 /**
  * « Photos et vidéos · sans .thumbnails, .trashed-* » : les extensions incluses deviennent des genres quand elles en

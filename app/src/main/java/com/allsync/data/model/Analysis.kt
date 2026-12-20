@@ -16,18 +16,28 @@ enum class ConflictReason {
 }
 
 /** La version à garder d'un fichier en conflit (« Téléphone », « NAS », « Les deux »). */
-enum class ConflictChoice { Source, Destination, Both }
+enum class ConflictChoice {
+    /** La version du téléphone (dossier local). */
+    Local,
+
+    /** La version du stockage distant. */
+    Remote,
+    Both,
+}
 
 /** Une version d'un fichier d'un côté du job. */
 data class FileVersion(val modifiedAt: LocalDateTime, val sizeBytes: Long)
 
-/** Un conflit à trancher. [choice] null tant qu'il n'est pas tranché (« À trancher »). */
+/**
+ * Un conflit à trancher. [choice] null tant qu'il n'est pas tranché (« À trancher »). [local] = version du téléphone,
+ * [remote] = version du stockage distant (null = absente de ce côté).
+ */
 data class Conflict(
     val id: Long,
     val fileName: String,
     val reason: ConflictReason,
-    val source: FileVersion?,
-    val destination: FileVersion?,
+    val local: FileVersion?,
+    val remote: FileVersion?,
     val choice: ConflictChoice? = null,
 ) {
     val kind: FileKind get() = FileKind.of(fileName)
@@ -35,11 +45,11 @@ data class Conflict(
     /** Le côté le plus récent, null si égalité ou version manquante. */
     val newerSide: Side?
         get() {
-            val s = source?.modifiedAt ?: return null
-            val d = destination?.modifiedAt ?: return null
+            val s = local?.modifiedAt ?: return null
+            val d = remote?.modifiedAt ?: return null
             return when {
-                s.isAfter(d) -> Side.Source
-                d.isAfter(s) -> Side.Destination
+                s.isAfter(d) -> Side.Local
+                d.isAfter(s) -> Side.Remote
                 else -> null
             }
         }
@@ -54,12 +64,17 @@ data class Analysis(
     val conflicts: List<Conflict>,
     val ignored: Int,
     val identical: Int,
-    /** Fichiers qui seront supprimés côté destination (Miroir, Bidirectionnel). */
-    val toDeleteOnDestination: Int = 0,
-    /** Fichiers qui seront supprimés côté source (Bidirectionnel). */
-    val toDeleteOnSource: Int = 0,
+    /** Fichiers qui seront supprimés sur le stockage distant (Envoi miroir, À double sens). */
+    val toDeleteOnRemote: Int = 0,
+    /** Fichiers qui seront supprimés sur le téléphone (Réception miroir, À double sens). */
+    val toDeleteOnLocal: Int = 0,
+    /**
+     * Parmi [toCopy], fichiers déplacés (« Envoyer puis supprimer », « Réception puis suppression ») : copiés, vérifiés,
+     * puis supprimés du côté qui envoie. Ces suppressions-là ne sont pas comptées dans [toDelete].
+     */
+    val toMove: Int = 0,
 ) {
-    val toDelete: Int get() = toDeleteOnDestination + toDeleteOnSource
+    val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
 
     /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à supprimer, conflits tranchés. */
     val filesToSync: Int get() = toCopy + toDelete + conflicts.count { it.choice != null }

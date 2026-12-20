@@ -8,7 +8,7 @@ import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Storage
-import com.allsync.data.model.SyncMode
+import com.allsync.data.model.SyncMethod
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageClientFactory
@@ -26,8 +26,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Banc du moteur : Room en mémoire (Robolectric), deux [MemoryStorage] (1 = source « téléphone », 2 = destination
- * « NAS »), horloge figée, nouveaux essais sans attente. Les clients passent par [Hooks] pour simuler pannes et coupures.
+ * Banc du moteur : Room en mémoire (Robolectric), deux [MemoryStorage] (1 = dossier local « téléphone », rangé en
+ * source par le moteur ; 2 = dossier distant « NAS », rangé en destination), horloge figée, nouveaux essais sans attente. Les clients passent par [Hooks] pour simuler pannes et coupures.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
@@ -68,7 +68,7 @@ abstract class EngineTestBase {
     protected fun mkdir(storage: MemoryStorage, path: String) = runBlocking { storage.client().mkdirs(path) }
 
     protected fun job(
-        mode: SyncMode,
+        method: SyncMethod,
         policy: ConflictPolicy = ConflictPolicy.Ask,
         include: String = "",
         exclude: String = "",
@@ -79,8 +79,8 @@ abstract class EngineTestBase {
     ): Long = runBlocking {
         db.jobs().insert(
             JobEntity(
-                name = "Job", sourceStorageId = 1, sourcePath = sourcePath, destinationStorageId = 2,
-                destinationPath = destinationPath, mode = mode.name, includeGlobs = include, excludeGlobs = exclude,
+                name = "Job", localStorageId = 1, localPath = sourcePath, remoteStorageId = 2,
+                remotePath = destinationPath, method = method.name, includeGlobs = include, excludeGlobs = exclude,
                 conflictPolicy = policy.name, keepVersions = keepVersions, compareByHash = compareByHash,
             ),
         )
@@ -122,6 +122,9 @@ class Hooks {
     /** Appelé à la place de `upload` ; null = comportement normal. */
     @Volatile var upload: (suspend (StorageClient, String, InputStream, Long, Boolean) -> Unit)? = null
 
+    /** Appelé avant `delete` ; peut lever une erreur pour simuler une panne ou une coupure. */
+    @Volatile var delete: (suspend (String) -> Unit)? = null
+
     /** Décalages demandés à `openRead`, par chemin. */
     val reads = CopyOnWriteArrayList<Pair<String, Long>>()
 }
@@ -135,6 +138,11 @@ private class Hooked(private val d: StorageClient, private val hooks: Hooks) : S
     override suspend fun openRead(path: String, offset: Long): InputStream {
         hooks.reads += path to offset
         return d.openRead(path, offset)
+    }
+
+    override suspend fun delete(path: String) {
+        hooks.delete?.invoke(path)
+        d.delete(path)
     }
 
     override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) {

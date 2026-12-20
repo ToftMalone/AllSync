@@ -35,7 +35,7 @@ interface StorageDao {
     @Query("DELETE FROM storages WHERE id = :id")
     suspend fun delete(id: Long): Int
 
-    @Query("SELECT COUNT(*) FROM jobs WHERE source_storage_id = :id OR destination_storage_id = :id")
+    @Query("SELECT COUNT(*) FROM jobs WHERE remote_storage_id = :id OR local_storage_id = :id")
     suspend fun jobCount(id: Long): Int
 
     /** Le stockage a répondu : en ligne, espace mis à jour s'il est connu, alerte « ignorée » oubliée. */
@@ -127,7 +127,7 @@ interface FileStateDao {
     @Query("DELETE FROM job_file_state WHERE job_id = :jobId AND (key = :key OR key LIKE :prefix || '%' ESCAPE '\\')")
     suspend fun deleteTree(jobId: Long, key: String, prefix: String)
 
-    /** Source ou destination du job changée : l'ancien état ne veut plus rien dire. */
+    /** Dossier distant ou local du job changé : l'ancien état ne veut plus rien dire. */
     @Query("DELETE FROM job_file_state WHERE job_id = :jobId")
     suspend fun clear(jobId: Long)
 }

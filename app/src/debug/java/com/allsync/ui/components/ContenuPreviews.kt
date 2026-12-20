@@ -160,7 +160,7 @@ private fun ConflictCardPreview() = AllSyncTheme(AppSettings(dynamicColor = fals
                 1, "PXL_20261218_1402.jpg", ConflictReason.ModifiedBothSides,
                 FileVersion(LocalDateTime.of(2026, 12, 18, 14, 2), 4_200_000),
                 FileVersion(LocalDateTime.of(2026, 12, 18, 13, 40), 4_100_000),
-                ConflictChoice.Source,
+                ConflictChoice.Local,
             ),
         )
     }

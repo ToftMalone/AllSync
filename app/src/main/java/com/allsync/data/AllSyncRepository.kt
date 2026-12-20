@@ -86,7 +86,8 @@ interface AllSyncRepository {
 
     // ---- Jobs ----
 
-    /** Ajoute (id 0) ou remplace un job, le reprogramme ; renvoie son id. Changer source ou destination oublie l'état. */
+    /** Ajoute (id 0) ou remplace un job, le reprogramme ; renvoie son id. Changer le dossier distant ou local oublie l'état ;
+     * un job dont le dossier distant est sur le téléphone ou le dossier local ailleurs est enregistré invalide (désactivé). */
     suspend fun saveJob(job: Job): Long
 
     /** Supprime un job, son historique, ses conflits et sa planification (arrête sa synchro si elle tourne). */
