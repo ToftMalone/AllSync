@@ -42,7 +42,9 @@ import kotlin.coroutines.resumeWithException
  * - Lecture : GET (+ `Range` pour reprendre) ; envoi : PUT en flux ; MKCOL ; DELETE (refusé sur un dossier non vide,
  *   car DELETE WebDAV est récursif) ; MOVE avec `Overwrite: F`, ou `T` pour remplacer un fichier (jamais un dossier).
  * - Dates : `getlastmodified` (à la seconde). [setModified] : PROPPATCH `lastmodified` (Nextcloud / ownCloud) puis
- *   `getlastmodified` (wsgidav), toujours vérifié par une relecture ; faux si le serveur ne l'a pas appliqué.
+ *   `getlastmodified` (wsgidav), vérifié par une relecture ; faux si le serveur ne l'a pas appliqué. La propriété qui
+ *   marche (ou le fait qu'aucune ne marche) est retenue pour les fichiers suivants, sans nouvelle relecture : le moteur
+ *   relit de toute façon le fichier ensuite.
  * - Espace : `quota-available-bytes` / `quota-used-bytes` (RFC 4331).
  * - Auth Basic ou Digest ([DavAuth]) ; TLS : confiance système, sinon empreinte épinglée ([PinningTrustManager]).
  *
@@ -102,6 +104,14 @@ class WebDavStorageClient(
 
     @Volatile
     private var closed = false
+
+    /** Propriété de date que ce serveur a appliquée (vérifié une fois), ou null si pas encore connue. */
+    @Volatile
+    private var mtimeProp: String? = null
+
+    /** Le serveur a refusé ou ignoré les deux propriétés de date : inutile de redemander pour chaque fichier. */
+    @Volatile
+    private var mtimeUnsupported = false
 
     // ---------------------------------------------------------------------------------------------------------------
 
@@ -283,28 +293,54 @@ class WebDavStorageClient(
 
     override suspend fun setModified(path: String, modifiedAt: Long): Boolean = op("setModified", path) {
         val p = StoragePaths.normalize(path)
-        val attempts = listOf(
-            "lastmodified" to (modifiedAt / 1000).toString(), // Nextcloud / ownCloud : secondes epoch
-            "getlastmodified" to DavXml.formatHttpDate(modifiedAt), // wsgidav et serveurs qui l'acceptent
-        )
-        for ((prop, value) in attempts) {
-            val body = DavXml.propPatch(prop, value).toRequestBody(XML)
-            val r = execute(Request.Builder().url(url(p)).method("PROPPATCH", body).build())
-            val ok = r.use {
-                when (it.code) {
-                    207 -> DavXml.parseMultiStatus(it.body.byteStream()).firstOrNull()?.propStatus?.get(prop) in 200..299
-                    200, 204 -> true
-                    404 -> throw StorageException(StorageError.NotFound(p))
-                    401 -> throw StorageException(StorageError.AuthFailed)
-                    else -> false
+        if (mtimeUnsupported) return@op false
+        mtimeProp?.let { known ->
+            // Déjà vérifiée sur ce serveur : une seule requête. Un refus imprévu repasse par l'essai complet.
+            if (propPatch(p, known, modifiedAt) == PatchResult.Accepted) return@op true
+        }
+        var refusedByAll = true
+        for (prop in MTIME_PROPS) {
+            when (propPatch(p, prop, modifiedAt)) {
+                PatchResult.Accepted -> {
+                    val now = statBlocking(p)?.modifiedAt ?: throw StorageException(StorageError.NotFound(p))
+                    if (kotlin.math.abs(now - modifiedAt) < 2_000) {
+                        mtimeProp = prop
+                        return@op true
+                    }
                 }
-            }
-            if (ok) {
-                val now = statBlocking(p)?.modifiedAt ?: throw StorageException(StorageError.NotFound(p))
-                if (kotlin.math.abs(now - modifiedAt) < 2_000) return@op true
+                PatchResult.Refused -> {}
+                PatchResult.Failed -> refusedByAll = false
             }
         }
+        // Les deux propriétés refusées (ou acceptées sans effet) par le serveur lui-même, pas par un incident : c'est
+        // sa règle, elle vaudra pour les fichiers suivants.
+        if (refusedByAll) mtimeUnsupported = true
         false
+    }
+
+    private enum class PatchResult { Accepted, Refused, Failed }
+
+    /** PROPPATCH de [prop] : accepté, refusé par le serveur (propriété protégée), ou échec ponctuel (verrou, erreur…). */
+    private suspend fun propPatch(p: String, prop: String, modifiedAt: Long): PatchResult {
+        val value = if (prop == "lastmodified") (modifiedAt / 1000).toString() else DavXml.formatHttpDate(modifiedAt)
+        val body = DavXml.propPatch(prop, value).toRequestBody(XML)
+        val r = execute(Request.Builder().url(url(p)).method("PROPPATCH", body).build())
+        return r.use {
+            when (it.code) {
+                207 -> {
+                    val status = DavXml.parseMultiStatus(it.body.byteStream()).firstOrNull()?.propStatus?.get(prop)
+                    when (status) {
+                        in 200..299 -> PatchResult.Accepted
+                        403, 409 -> PatchResult.Refused
+                        else -> PatchResult.Failed
+                    }
+                }
+                200, 204 -> PatchResult.Accepted
+                404 -> throw StorageException(StorageError.NotFound(p))
+                401 -> throw StorageException(StorageError.AuthFailed)
+                else -> PatchResult.Failed
+            }
+        }
     }
 
     override suspend fun space(path: String): SpaceInfo? = op("space", path) {
@@ -489,6 +525,10 @@ class WebDavStorageClient(
     companion object {
         private val XML = "application/xml; charset=utf-8".toMediaType()
         private val OCTET = "application/octet-stream".toMediaType()
+
+        /** `lastmodified` (Nextcloud / ownCloud : secondes epoch), puis `getlastmodified` (wsgidav, date HTTP). */
+        private val MTIME_PROPS = listOf("lastmodified", "getlastmodified")
+
 
         /** Client de base partagé (connexions, fils) ; chaque stockage en dérive sa config TLS et son auth. */
         private val shared: OkHttpClient by lazy {
