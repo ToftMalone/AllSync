@@ -199,6 +199,7 @@
     <string name="cfg_settings_source_url" translatable="false">https://github.com/ToftMalone/AllSync</string>
 
     <!-- Ajouter un stockage : champs propres à un type, empreinte du serveur -->
+    <string name="cfg_add_advanced">Options avancées</string>
     <string name="cfg_add_domain">Domaine (facultatif)</string>
     <string name="cfg_add_ftp_mode">Mode de connexion</string>
     <string name="cfg_add_ftp_passive">Passif</string>

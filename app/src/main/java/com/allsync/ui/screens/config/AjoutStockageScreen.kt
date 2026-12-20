@@ -382,12 +382,6 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
         Appear(type == StorageType.SFTP) {
             FieldHint(stringResource(R.string.cfg_add_sftp_base_help))
         }
-        Appear(type == StorageType.SMB) {
-            FilledField(
-                form.domain, form::updateDomain, label = stringResource(R.string.cfg_add_domain),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-            )
-        }
         Appear(type == StorageType.FTP) {
             ChoiceChips(
                 label = stringResource(R.string.cfg_add_ftp_security),
@@ -398,17 +392,6 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                 ),
                 selected = form.ftp,
                 onSelect = form::updateFtp,
-            )
-        }
-        Appear(type == StorageType.FTP) {
-            ChoiceChips(
-                label = stringResource(R.string.cfg_add_ftp_mode),
-                options = listOf(
-                    true to stringResource(R.string.cfg_add_ftp_passive),
-                    false to stringResource(R.string.cfg_add_ftp_active),
-                ),
-                selected = form.passive,
-                onSelect = form::updatePassive,
             )
         }
         Spacer12()
@@ -437,16 +420,44 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                     onClick = onPickKey,
                     icon = Sym.Key,
                 )
-                Box(Modifier.height(12.dp))
-                PasswordField(
-                    form.passphrase, form::updatePassphrase, label = stringResource(R.string.cfg_add_passphrase),
-                    placeholder = stringResource(R.string.cfg_add_password_hint),
-                )
             }
         }
         Appear(!usesKey) {
             PasswordField(
                 form.password, form::updatePassword, label = stringResource(R.string.cfg_add_password),
+                placeholder = stringResource(R.string.cfg_add_password_hint),
+            )
+        }
+
+        // Options avancées, repliées : déjà ouvertes si l'une d'elles n'a pas sa valeur par défaut.
+        var advanced by rememberSaveable { mutableStateOf(form.domain.isNotEmpty() || !form.passive) }
+        Appear(type == StorageType.SMB || type == StorageType.FTP || usesKey) {
+            TextPillButton(
+                stringResource(R.string.cfg_add_advanced),
+                onClick = { advanced = !advanced },
+                icon = if (advanced) Sym.ExpandLess else Sym.ExpandMore,
+            )
+        }
+        Appear(advanced && type == StorageType.SMB) {
+            FilledField(
+                form.domain, form::updateDomain, label = stringResource(R.string.cfg_add_domain),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        }
+        Appear(advanced && type == StorageType.FTP) {
+            ChoiceChips(
+                label = stringResource(R.string.cfg_add_ftp_mode),
+                options = listOf(
+                    true to stringResource(R.string.cfg_add_ftp_passive),
+                    false to stringResource(R.string.cfg_add_ftp_active),
+                ),
+                selected = form.passive,
+                onSelect = form::updatePassive,
+            )
+        }
+        Appear(advanced && usesKey) {
+            PasswordField(
+                form.passphrase, form::updatePassphrase, label = stringResource(R.string.cfg_add_passphrase),
                 placeholder = stringResource(R.string.cfg_add_password_hint),
             )
         }
