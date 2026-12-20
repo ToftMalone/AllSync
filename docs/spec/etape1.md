@@ -408,7 +408,7 @@ Variantes maquette : conteneur r28 p4 gap2 + lignes blanches 24/8 (Réglages h56
 - Analyse Photos : 128 / 2 / 5 / 4 010 (= 4 145, 6 s) ; conflits `PXL_20261218_1402.jpg` (Téléphone 18 déc. 14:02 4,2 Mo / NAS 13:40 4,1 Mo), `PXL_20261214_vid.mp4` (Renommé sur le NAS).
 - Run Documents : 152 envoyés · 312 Mo, 144 reçus · 96 Mo, 0 conflit, 952 inchangés, 21:24, 1 min 48 s, prochaine 22:24. Activité : `Facture_2026-12.pdf`, `Notes réunion.md`, `Plan_reseau.drawio`.
 - Historique : 5 lignes (Aujourd'hui ×3, Hier ×2), « 126 synchros en décembre ».
-- Dossier : `/photos/Pixel` → 2024 (2 318), 2025 (3 041), 2026 (4 012 · modifié aujourd'hui), Captures (412), `.nomedia` (fichier, 0 o).
+- Dossier : `/photos/Pixel` → 2024 (2 318), 2025 (3 041), 2026 (4 012 · modifié aujourd'hui), Captures (412). `.nomedia` (fichier, 0 o) reste dans les données mais est masqué : fichiers cachés masqués (décision de Thomas).
 - Découverte : NAS-MAISON (SMB 192.168.1.20), raspberrypi.local (SFTP 192.168.1.42).
 - Formats FR : séparateur de milliers et espace avant « ! ? : » = U+202F/U+00A0 (`NumberFormat` `Locale.FRANCE`), apostrophe typographique ’, pluriels via `plurals` (« 0 conflit », « 2 conflits »).
 
@@ -503,7 +503,7 @@ Variantes maquette : conteneur r28 p4 gap2 + lignes blanches 24/8 (Réglages h56
 31. **Filtres inclure/exclure** : syntaxe glob, `/` final = dossier, liste vide = tout ; « Ajouter » = petit champ en ligne.
 32. **« Garder les anciennes versions »** : nombre (0–10), dossier `.allsync/` côté destination ? reco oui.
 33. **« Notifier à la fin »** : 3 choix (Jamais / En cas d'erreur / Toujours) affichés en sous-titre ; reco oui.
-34. **Dossier** : fichiers visibles mais grisés (oui), fichiers cachés affichés ? (reco non, interrupteur plus tard), tri alphabétique, « Nouveau dossier ici » = dialogue avec champ, fil d'Ariane défilant horizontalement, états chargement / vide / stockage injoignable à dessiner.
+34. **Dossier** : fichiers visibles mais grisés (oui), fichiers cachés masqués (✅ décidé par Thomas), tri alphabétique, « Nouveau dossier ici » = dialogue avec champ, fil d'Ariane défilant horizontalement, états chargement / vide / stockage injoignable à dessiner.
 35. **AjoutStockage par type** : SMB → ajouter le champ **Partage** (absent de la maquette) et domaine optionnel ; SFTP → mot de passe ou clé (import fichier), empreinte d'hôte à confirmer au premier contact ; WebDAV → URL complète ; FTP → explicite/implicite, passif ; port auto (445/22/443/21/990). « Tester » : résultat dans le bouton (chargement → coche verte / message d'erreur sous le formulaire) ; « Enregistrer » possible sans test ? reco oui. « Chercher sur le réseau local » : feuille avec les appareils mDNS/NetBIOS.
 36. **Stockages** : toucher une carte → édition (formulaire d'ajout pré-rempli + Supprimer) ; barre de capacité quand le serveur donne l'espace libre ; états « Hors ligne » / « Erreur d'identification » à dessiner ; fréquence du test de joignabilité (reco à l'ouverture de l'onglet).
 37. **Historique** : filtres à choix unique (reco oui) ; regroupement Aujourd'hui / Hier / date ; conservation 90 jours ; export CSV = toutes les lignes du filtre courant via le sélecteur « Enregistrer sous ».

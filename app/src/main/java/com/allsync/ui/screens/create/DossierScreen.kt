@@ -95,9 +95,9 @@ private data class Listing(val storageId: Long, val path: String, val entries: L
 
 /**
  * Choix d'un dossier pour le côté [side] du job en préparation (maquette `Dossier.dc.html`) : puces des stockages, fil
- * d'Ariane, contenu du dossier par `repository.listFolder` (les dossiers s'ouvrent, les fichiers restent grisés),
- * « Nouveau dossier ici », et la barre « Dossier choisi » / « Choisir », qui écrit le dossier dans `vm.draft` puis
- * revient à l'étape 1. La descente dans les dossiers passe par `ToolBack` : le retour remonte d'un dossier.
+ * d'Ariane, contenu du dossier par `repository.listFolder` sans ses fichiers cachés (les dossiers s'ouvrent, les fichiers
+ * restent grisés), « Nouveau dossier ici », et la barre « Dossier choisi » / « Choisir », qui écrit le dossier dans
+ * `vm.draft` puis revient à l'étape 1. La descente dans les dossiers passe par `ToolBack` : le retour remonte d'un dossier.
  */
 @Composable
 fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
@@ -137,7 +137,8 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val ready = listing?.takeIf { it.storageId == storageId && it.path == path }
     val shown = listing
     val entries = shown?.let { l ->
-        (l.entries + created[l.storageId to l.path].orEmpty().map { FolderEntry(it, isDirectory = true, itemCount = 0) })
+        // Les fichiers cachés (`.nomedia`…) sont masqués, décision de Thomas (SPEC Q34).
+        (l.entries.filterNot { it.isHidden } + created[l.storageId to l.path].orEmpty().map { FolderEntry(it, isDirectory = true, itemCount = 0) })
             .sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }.orEmpty()
 

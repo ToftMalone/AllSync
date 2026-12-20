@@ -227,12 +227,13 @@ internal object FakeData {
             (FakeIds.PHONE to "/") to listOf(dir("DCIM", 2), dir("Documents", 1_248), dir("Download", 37), dir("Music", 860), dir("Pictures", 3)),
             (FakeIds.PHONE to "/DCIM") to listOf(dir("Camera", 9_771, now), dir("Screenshots", 412)),
             (FakeIds.NAS to "/") to listOf(dir("musique", 1_240), dir("photos", 1), dir("sauvegardes", 2)),
-            (FakeIds.NAS to "/photos") to listOf(dir("Pixel", 5)),
+            (FakeIds.NAS to "/photos") to listOf(dir("Pixel", 4)),
             (FakeIds.NAS to "/photos/Pixel") to listOf(
                 dir("2024", 2_318),
                 dir("2025", 3_041),
                 dir("2026", 4_012, now),
                 dir("Captures", 412),
+                // Caché : le choix de dossier ne le montre pas, et il ne compte pas dans les 4 éléments de Pixel.
                 FolderEntry(".nomedia", isDirectory = false, sizeBytes = 0),
             ),
             (FakeIds.SERVEUR to "/") to listOf(dir("musique", 1_240), dir("projets", 18)),

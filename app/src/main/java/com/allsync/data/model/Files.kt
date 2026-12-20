@@ -31,7 +31,10 @@ data class FolderEntry(
     /** Taille d'un fichier. */
     val sizeBytes: Long? = null,
     val modifiedAt: LocalDateTime? = null,
-)
+) {
+    /** Fichier ou dossier caché (nom en point : `.nomedia`, `.thumbnails`) : masqué dans le choix de dossier. */
+    val isHidden: Boolean get() = name.startsWith('.')
+}
 
 /** Un appareil trouvé sur le réseau local (Premier stockage, « Chercher sur le réseau local »). */
 data class DiscoveredDevice(val name: String, val type: StorageType, val host: String)
