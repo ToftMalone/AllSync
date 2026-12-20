@@ -13,7 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -36,6 +38,7 @@ import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.Side
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import com.allsync.nav.Tab
 import com.allsync.ui.MainShell
@@ -59,6 +62,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDateTime
 
 /** L'heure des maquettes : samedi 19 décembre 2026, 21:30 (« Bonsoir », Documents à 62 %). */
@@ -120,6 +124,7 @@ class ScreenBench {
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordAttention", "jobs" -> FakeScenario.Attention
+            "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer" -> FakeScenario.Migrated
             "tableauDeBordOk" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
@@ -152,6 +157,22 @@ class ScreenBench {
 
     @Test fun jobs() = shell("Jobs") { selectTab(Tab.Jobs) }
 
+    /** Après la migration v1 → v2 : un job de la v0.1 à recréer (deux stockages réseau). */
+    @Test fun tableauDeBordRecreer() = shell("TableauDeBord-recreer")
+
+    @Test fun jobsRecreer() = shell("Jobs-recreer") { selectTab(Tab.Jobs) }
+
+    @Test fun jobRecreer() = shell("Job-recreer") {
+        selectTab(Tab.Jobs)
+        open(Screen.Job(FakeIds.JOB_ARCHIVES))
+    }
+
+    /** « Recréer » : l'étape 1 en modification, le dossier local (sur le serveur) retiré. */
+    @Test fun nouveau1Recreer() {
+        vm.recreateJob(FakeIds.JOB_ARCHIVES)
+        shell("Nouveau1-recreer")
+    }
+
     /** L'ancien Accueil de l'étape 1, aujourd'hui l'onglet Jobs, avec les données de l'étape 1. */
     @Test fun accueil() = shell("Accueil") { selectTab(Tab.Jobs) }
 
@@ -162,9 +183,24 @@ class ScreenBench {
         open(Screen.Analyse(FakeIds.JOB_PHOTOS))
     }
 
+    /** « Envoyer puis supprimer » : les fichiers à déplacer montrés à part des copies. */
+    @Test fun analyseDeplacement() {
+        val photos = checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS))
+        runBlocking { vm.repository.saveJob(photos.copy(method = SyncMethod.SendThenDelete)) }
+        vm.repository.analyze(FakeIds.JOB_PHOTOS)
+        // Puce « Tout » : les fichiers à envoyer, ceux à déplacer et les conflits.
+        shell("Analyse-deplacement", interact = { rule.onNodeWithText("Tout").performClick() }) {
+            open(Screen.Job(FakeIds.JOB_PHOTOS))
+            open(Screen.Analyse(FakeIds.JOB_PHOTOS))
+        }
+    }
+
     @Test fun enCours() = shell("EnCours") { open(Screen.EnCours(FakeIds.JOB_DOCUMENTS)) }
 
     @Test fun termine() = shell("Termine") { open(Screen.Termine(FakeIds.RUN_DOCUMENTS)) }
+
+    /** Une synchro « Envoyer uniquement » (Photos) : envoyés, non copiés, conflits, inchangés. */
+    @Test fun termineEnvoi() = shell("Termine-envoi") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
 
     // ---- 2 · Créer un job ----------------------------------------------------------------------------------------
 
@@ -185,6 +221,34 @@ class ScreenBench {
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
     }
+
+    /** « Envoyer puis supprimer » : l'avertissement de suppression après transfert, sous le groupe Envoi. */
+    @Test fun nouveau2Deplacement() = shell("Nouveau2-deplacement") {
+        vm.startDraft(photosDraft().withMethod(SyncMethod.SendThenDelete))
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    /** « Réception miroir » : pas de « nouvelle photo », avertissement de suppression sur le téléphone. */
+    @Test fun nouveau2Reception() = shell("Nouveau2-reception") {
+        vm.startDraft(photosDraft().withMethod(SyncMethod.ReceiveMirror))
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    /** Nouveau job vide : les deux cartes neutres, distant en haut. */
+    @Test fun nouveau1Vide() = shell("Nouveau1-vide") {
+        vm.startDraft()
+        open(Screen.Nouveau1())
+    }
+
+    @Test fun dossierLocal() = shell("Dossier-local") {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+        open(Screen.Dossier(Side.Local))
+    }
+
+    @Test fun jobMusique() = shell("Job-reception") { open(Screen.Job(FakeIds.JOB_MUSIQUE)) }
 
     @Test fun nouveau3() = shell("Nouveau3") {
         vm.startDraft(photosDraft())
@@ -216,12 +280,13 @@ class ScreenBench {
     private fun photosDraft(): JobDraft = JobDraft.from(checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS)))
 
     /** Un écran de la coquille : onglets et dock, ou pages ouvertes par [navigate] par-dessus. */
-    private fun shell(name: String, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
+    private fun shell(name: String, interact: () -> Unit = {}, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
         vm.nav.navigate()
-        shot(name) { MainShell(vm) }
+        shot(name, interact = interact) { MainShell(vm) }
     }
 
-    private fun shot(name: String, settleMs: Long = 2_000, content: @Composable () -> Unit) {
+    /** [interact] : touches faites avant la capture (puce de filtre…), une fois l'écran posé. */
+    private fun shot(name: String, settleMs: Long = 2_000, interact: () -> Unit = {}, content: @Composable () -> Unit) {
         val activity = rule.activity
         rule.setContent {
             val toaster = remember { Toaster() }
@@ -239,6 +304,9 @@ class ScreenBench {
                 .build()
             ViewCompat.dispatchApplyWindowInsets(activity.window.decorView, insets)
         }
+        rule.mainClock.advanceTimeBy(settleMs)
+        rule.waitForIdle()
+        interact()
         rule.mainClock.advanceTimeBy(settleMs)
         rule.waitForIdle()
         val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()

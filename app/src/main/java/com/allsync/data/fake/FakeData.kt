@@ -14,6 +14,7 @@ import com.allsync.data.model.Filters
 import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
@@ -41,6 +42,9 @@ object FakeIds {
     const val JOB_DOCUMENTS = 2L
     const val JOB_MUSIQUE = 3L
     const val JOB_SAUVEGARDES = 4L
+
+    /** Job venu de la v0.1 entre deux stockages réseau, à recréer (scénario [FakeScenario.Migrated]). */
+    const val JOB_ARCHIVES = 5L
 
     const val RUN_DOCUMENTS = 101L
     const val RUN_PHOTOS = 102L
@@ -262,9 +266,10 @@ internal object FakeData {
  * - [Step1] : les 17 écrans de la Direction A (étape 1) ;
  * - [Attention] : `docs/design/A2/TableauDeBord-attention` et `Jobs` (3 choses à vérifier : 2 conflits de
  *   Sauvegardes, le serveur FTP injoignable depuis 3 jours, 12 photos non copiées) ;
- * - [AllGood] : `docs/design/A2/TableauDeBord-ok` (tout est à jour, aucune synchro en cours).
+ * - [AllGood] : `docs/design/A2/TableauDeBord-ok` (tout est à jour, aucune synchro en cours) ;
+ * - [Migrated] : [Attention] plus un job de la v0.1 à recréer (« Archives », du serveur vers le NAS), désactivé.
  */
-enum class FakeScenario { Step1, Attention, AllGood }
+enum class FakeScenario { Step1, Attention, AllGood, Migrated }
 
 /** Les données de [scenario] à partir de celles de l'étape 1. */
 internal fun FakeData.forScenario(
@@ -293,9 +298,10 @@ internal fun FakeData.forScenario(
     // « Prochaine synchro : Photos à 22:12 » (une heure après sa dernière synchro).
     val photosNext = today.atTime(22, 12)
     return when (scenario) {
-        FakeScenario.Attention -> Triple(
+        FakeScenario.Attention, FakeScenario.Migrated -> Triple(
             withSpace,
-            jobs.map { if (it.id == FakeIds.JOB_PHOTOS) it.copy(nextRunAt = photosNext) else it },
+            jobs.map { if (it.id == FakeIds.JOB_PHOTOS) it.copy(nextRunAt = photosNext) else it } +
+                if (scenario == FakeScenario.Migrated) listOf(archivesJob()) else emptyList(),
             // Documents se synchronise : sa ligne de 21:24 n'existe pas encore ; Photos a laissé 12 fichiers.
             history.filterNot { it.runId == FakeIds.RUN_DOCUMENTS }.map {
                 if (it.runId == FakeIds.RUN_PHOTOS) it.copy(errors = 12, mainErrorKind = FileErrorKind.AccessDenied) else it
@@ -322,6 +328,17 @@ internal fun FakeData.forScenario(
         )
     }
 }
+
+/** Un ancien job « Serveur → NAS » de la v0.1 : deux stockages réseau, gardé désactivé par la migration. */
+private fun archivesJob() = Job(
+    FakeIds.JOB_ARCHIVES, "Archives",
+    remote = Endpoint(FakeIds.NAS, "/archives"),
+    local = Endpoint(FakeIds.SERVEUR, "/projets"),
+    method = SyncMethod.SendMirror,
+    triggers = Triggers(scheduled = true, interval = SyncInterval.Daily, wifiOnly = true),
+    enabled = false,
+    invalidReason = JobInvalidReason.BothRemote,
+)
 
 /**
  * Comment se répartit une synchro simulée.
