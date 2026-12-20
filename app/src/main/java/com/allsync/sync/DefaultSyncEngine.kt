@@ -1,12 +1,48 @@
 package com.allsync.sync
 
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.ConflictEntity
+import com.allsync.data.db.FileStateEntity
+import com.allsync.data.db.JobEntity
+import com.allsync.data.db.RunEntity
+import com.allsync.data.db.RunItemEntity
+import com.allsync.data.db.enumOr
+import com.allsync.data.db.toColumns
+import com.allsync.data.db.toModel
+import com.allsync.data.model.ActivityDirection
+import com.allsync.data.model.ActivityItem
+import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.ConflictPolicy
+import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncMode
+import com.allsync.storage.RemoteEntry
+import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageClientFactory
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
+import com.allsync.storage.StoragePaths
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
- * Le moteur de l'app (lot C, docs/spec/etape2.md §5). Signature du constructeur figée (AppContainer).
+ * Le moteur de l'app (lot C, docs/spec/etape2.md §5). Signature du constructeur figée (AppContainer) ; [retryDelaysMs]
+ * (délais des nouveaux essais d'un fichier après une erreur passagère) n'existe que pour les tests.
  *
  * @param db jobs, stockages, état de la dernière synchro, exécutions, conflits.
  * @param clients ouvre un client par côté (deux clients distincts même si les deux côtés sont le même stockage).
@@ -16,10 +52,1404 @@ class DefaultSyncEngine(
     private val db: AllSyncDatabase,
     private val clients: StorageClientFactory,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val retryDelaysMs: List<Long> = listOf(1_000L, 5_000L),
 ) : SyncEngine {
-    override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan =
-        throw StorageException(StorageError.Unsupported("moteur : lot C"))
+
+    // ---- API ----------------------------------------------------------------------------------------------------
+
+    override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan = withContext(Dispatchers.IO) {
+        val setup = loadSetup(jobId) ?: throw StorageException(StorageError.NotFound("job $jobId"))
+        val started = clock()
+        val progress = Progress(runId = 0, jobId = jobId, startedAt = started, listener = listener, clock = clock)
+        progress.phase(SyncPhase.Connecting)
+        try {
+            openSession(setup, markStorages = true).use { session ->
+                buildPlan(session, dryRun = true, progress = progress, started = started).plan
+            }
+        } catch (e: PlanFailure) {
+            throw StorageException(e.asStorageError(), e)
+        } catch (e: SideFailure) {
+            throw StorageException(e.error, e)
+        }
+    }
 
     override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome =
-        throw StorageException(StorageError.Unsupported("moteur : lot C"))
+        withContext(Dispatchers.IO) {
+            val setup = loadSetup(request.jobId)
+                ?: return@withContext SyncOutcome(0, request.jobId, RunState.Failed, RunFailure.Unexpected("job introuvable"))
+            Execution(setup, request, control, listener).execute()
+        }
+
+    // ---- Préparation --------------------------------------------------------------------------------------------
+
+    /** Le job et ses deux stockages, lus dans Room. */
+    private class Setup(
+        val job: JobEntity,
+        val source: Storage,
+        val destination: Storage,
+    ) {
+        val mode: SyncMode = enumOr(job.mode, SyncMode.Sauvegarde)
+        val policy: ConflictPolicy = enumOr(job.conflictPolicy, ConflictPolicy.Ask)
+        val include: List<String> = job.includeGlobs.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val exclude: List<String> = job.excludeGlobs.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val keepVersions: Int = job.keepVersions.coerceIn(0, 10)
+        val compareByHash: Boolean = job.compareByHash
+        val sourceRoot: String = StoragePaths.normalize(job.sourcePath)
+        val destinationRoot: String = StoragePaths.normalize(job.destinationPath)
+        val signature: String = signatureOf(job)
+    }
+
+    private suspend fun loadSetup(jobId: Long): Setup? {
+        val job = db.jobs().get(jobId) ?: return null
+        val src = db.storages().get(job.sourceStorageId)?.toModel() ?: return null
+        val dst = db.storages().get(job.destinationStorageId)?.toModel() ?: return null
+        return Setup(job, src, dst)
+    }
+
+    /** Un côté du job : son stockage, son client, sa racine. */
+    private class Side(val kind: FileComparator.SideKind, val storage: Storage, val client: StorageClient, val root: String) {
+        val caps get() = client.capabilities
+        fun abs(rel: String): String = StoragePaths.join(root, rel)
+        fun rel(entry: RemoteEntry): String = StoragePaths.relativize(root, entry.path) ?: entry.path.trimStart('/')
+        val scanParallelism: Int get() = if (storage.type == StorageType.FTP) 1 else 4
+    }
+
+    private inner class Session(val setup: Setup, val src: Side, val dst: Side) : AutoCloseable {
+        val caseInsensitive: Boolean = src.caps.caseInsensitive || dst.caps.caseInsensitive
+        val filter = GlobFilter(setup.include, setup.exclude, caseInsensitive)
+        fun key(rel: String) = StoragePaths.matchKey(rel, caseInsensitive)
+        fun side(kind: FileComparator.SideKind) = if (kind == FileComparator.SideKind.Source) src else dst
+
+        override fun close() {
+            runCatching { src.client.close() }
+            runCatching { dst.client.close() }
+        }
+    }
+
+    /** Un échec qui empêche toute la synchro (connexion, racine absente, garde-fou). */
+    private class PlanFailure(val failure: RunFailure, val error: StorageError? = null) : Exception(failure.toString()) {
+        fun asStorageError(): StorageError = error ?: when (failure) {
+            is RunFailure.FolderMissing -> StorageError.NotFound(failure.path)
+            else -> StorageError.Unsupported(failure.toString())
+        }
+    }
+
+    /** Erreur de stockage d'un côté précis (pour savoir quel stockage nommer dans l'échec). */
+    private class SideFailure(val storageId: Long, val root: String, val error: StorageError, cause: Throwable) :
+        Exception(error.toString(), cause)
+
+    /** Exécute [block] en attribuant ses erreurs de stockage au côté [side]. */
+    private suspend fun <T> on(side: Side, block: suspend () -> T): T = try {
+        block()
+    } catch (e: StorageException) {
+        throw SideFailure(side.storage.id, side.root, e.error, e)
+    }
+
+    /** Ouvre et teste les deux côtés ; met à jour la joignabilité des stockages. */
+    private suspend fun openSession(setup: Setup, markStorages: Boolean): Session {
+        if (setup.source.id == setup.destination.id && nested(setup.sourceRoot, setup.destinationRoot)) {
+            throw PlanFailure(RunFailure.Unexpected("garde-fou : dossiers imbriqués"), StorageError.Unsupported("dossiers imbriqués"))
+        }
+        val src = connect(setup.source, setup.sourceRoot, FileComparator.SideKind.Source, markStorages)
+        val dst = try {
+            connect(setup.destination, setup.destinationRoot, FileComparator.SideKind.Destination, markStorages)
+        } catch (e: Throwable) {
+            runCatching { src.client.close() }
+            throw e
+        }
+        return Session(setup, src, dst)
+    }
+
+    private suspend fun connect(storage: Storage, root: String, kind: FileComparator.SideKind, mark: Boolean): Side {
+        val client = try {
+            clients.create(storage)
+        } catch (e: StorageException) {
+            if (mark) markFailed(storage, e.error)
+            throw SideFailure(storage.id, root, e.error, e)
+        }
+        try {
+            val info = client.testConnection()
+            if (mark) db.storages().markOnline(storage.id, clock(), info.space?.freeBytes, info.space?.totalBytes)
+        } catch (e: StorageException) {
+            runCatching { client.close() }
+            if (mark) markFailed(storage, e.error)
+            throw SideFailure(storage.id, root, e.error, e)
+        }
+        return Side(kind, storage, client, root)
+    }
+
+    private suspend fun markFailed(storage: Storage, error: StorageError) {
+        val status = when (error) {
+            is StorageError.Unreachable -> StorageStatus.Offline
+            StorageError.AuthFailed, StorageError.SecretMissing -> StorageStatus.AuthError
+            else -> return
+        }
+        db.storages().markFailed(storage.id, clock(), status.name, error::class.simpleName)
+    }
+
+    // ---- Analyse : parcours, classement, plan ------------------------------------------------------------------
+
+    private class PlanResult(
+        val plan: SyncPlan,
+        val srcScan: SideScan,
+        val dstScan: SideScan,
+        /** Empreintes calculées pendant la comparaison (rel → hash), pour l'état. */
+        val srcHashes: Map<String, String>,
+        val dstHashes: Map<String, String>,
+        /** Aucun état connu : premier passage du job. */
+        val firstSync: Boolean,
+    )
+
+    private suspend fun buildPlan(session: Session, dryRun: Boolean, progress: Progress, started: Long): PlanResult {
+        val setup = session.setup
+        val jobId = setup.job.id
+        val base = db.fileStates().forJob(jobId).associateBy { it.key }
+
+        // 3. Racines.
+        val srcRoot = on(session.src) { statRoot(session.src) }
+        if (srcRoot == null || !srcRoot.isDirectory) {
+            throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
+        }
+        val dstRoot = on(session.dst) { statRoot(session.dst) }
+        var dstMissing = false
+        if (dstRoot == null || !dstRoot.isDirectory) {
+            if (dstRoot != null || base.isNotEmpty()) {
+                throw PlanFailure(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
+            }
+            if (dryRun) dstMissing = true else on(session.dst) { session.dst.client.mkdirs(setup.destinationRoot) }
+        }
+
+        // 4. Parcours.
+        progress.phase(SyncPhase.Scanning)
+        var srcScan = on(session.src) {
+            Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
+                session.src.scanParallelism).scan()
+        }
+        var dstScan = if (dstMissing) SideScan.Empty else on(session.dst) {
+            Scanner(session.dst.client, setup.destinationRoot, session.filter, session.caseInsensitive,
+                session.dst.scanParallelism).scan()
+        }
+        progress.update { it.copy(sourceFiles = srcScan.fileCount, sourceBytes = srcScan.bytes, destinationBytes = dstScan.bytes) }
+
+        // Garde-fou « côté vide » : l'état connaît des fichiers mais un côté n'en montre aucun.
+        val baseFiles = base.values.count { !it.isDirectory && session.filter.accepts(it.path, false) }
+        if (baseFiles > 0) {
+            if (srcScan.fileCount == 0) throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
+            if (dstScan.fileCount == 0) {
+                throw PlanFailure(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
+            }
+        }
+
+        // Échanges interrompus (`.allsync-swap-*`) : on remet l'original à sa place avant de comparer.
+        if (!dryRun) {
+            dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan) }
+            srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan) }
+        }
+        val srcItems = srcScan
+
+        // 5. Comparaison.
+        progress.phase(SyncPhase.Comparing)
+        val srcHashes = HashMap<String, String>()
+        val dstHashes = HashMap<String, String>()
+        val job = currentCoroutineContext()[Job]
+        val cmp = FileComparator(
+            srcTolerance = session.src.caps.mtimeToleranceMs,
+            dstTolerance = session.dst.caps.mtimeToleranceMs,
+            compareByHash = setup.compareByHash,
+        ) { kind, item ->
+            val side = session.side(kind)
+            try {
+                Sha256.of(side.client, side.abs(item.rel), job).also {
+                    if (kind == FileComparator.SideKind.Source) srcHashes[item.rel] = it else dstHashes[item.rel] = it
+                }
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw SideFailure(side.storage.id, side.root, e.error, e)
+                null
+            }
+        }
+
+        val unreadableKeys = (srcItems.unreadable + dstScan.unreadable).map { session.key(it) }.toSet()
+        fun hidden(key: String) = unreadableKeys.any { key == it || key.startsWith("$it/") }
+
+        val keys = (srcItems.items.keys + dstScan.items.keys + base.keys).toSortedSet()
+        val classified = ArrayList<Classified>(keys.size)
+        val mismatched = HashSet<String>()
+        var hiddenCount = 0
+        for (key in keys) {
+            if (hidden(key)) { hiddenCount++; continue }
+            val s = srcItems.items[key]
+            val d = dstScan.items[key]
+            val b = base[key]
+            if (s == null && d == null && b != null && !session.filter.accepts(b.path, b.isDirectory)) {
+                // Filtré maintenant : l'ancien état est oublié, rien n'est touché.
+                classified += Classified(key, Situation.Gone, null, null, b, Newer.Unknown)
+                continue
+            }
+            if (mismatched.any { key.startsWith("$it/") }) continue // contenu d'un conflit fichier/dossier
+            val c = Classifier.classify(key, s, d, b, cmp)
+            if (c.situation == Situation.TypeMismatch) mismatched += key
+            classified += c
+        }
+
+        val conflictRows = db.conflicts().forJob(jobId).associateBy { it.key }
+        val actions = ArrayList<PlannedAction>()
+        val conflictKeys = HashSet<String>()
+        var identical = 0
+        var compared = 0
+        for (c in classified) {
+            val isDir = (c.source ?: c.destination)?.isDirectory ?: (c.base?.isDirectory ?: false)
+            if (!isDir && (c.source != null || c.destination != null)) compared++
+            val usesPolicy = Decisions.usesPolicy(c.situation, setup.mode)
+            val row = conflictRows[c.key]
+            val choice = if (usesPolicy) row?.choice?.let { enumOr(it, ConflictChoice.Both) } else null
+            val type = Decisions.decide(c.situation, setup.mode, isDir, setup.policy, choice, c.newer)
+            if (usesPolicy && (type == ActionType.Conflict || choice != null)) conflictKeys += c.key
+            when (type) {
+                null -> if (!isDir && c.situation != Situation.Gone) identical++
+                ActionType.RecordState -> {
+                    if (!isDir) identical++
+                    if (stateOutdated(c)) actions += action(session, c, type, isDir)
+                }
+                ActionType.ForgetState -> if (c.base != null) actions += action(session, c, type, isDir)
+                else -> actions += action(session, c, type, isDir)
+            }
+        }
+        actions.sortWith(PlanOrder.comparator)
+
+        // Conflits : on enregistre ceux à trancher (en gardant les choix déjà faits), on oublie ceux qui n'en sont plus.
+        val now = clock()
+        val byKey = classified.associateBy { it.key }
+        for ((key, row) in conflictRows) {
+            if (key !in conflictKeys && !hidden(key)) db.conflicts().delete(row.id)
+        }
+        val conflicts = conflictKeys.sorted().map { key ->
+            val c = byKey.getValue(key)
+            val row = conflictRows[key]
+            val entity = conflictEntity(jobId, c, row, now, runId = null)
+            val id = db.conflicts().upsert(entity)
+            entity.copy(id = if (row != null) row.id else id).toModel()
+        }
+
+        val plan = SyncPlan(
+            jobId = jobId,
+            createdAt = clock(),
+            durationMs = (clock() - started).coerceAtLeast(0),
+            actions = actions,
+            conflicts = conflicts,
+            compared = compared,
+            identical = identical,
+            ignored = (srcItems.ignored + dstScan.ignored).size + srcItems.duplicates.size + dstScan.duplicates.size +
+                hiddenCount,
+            sourceFiles = srcItems.fileCount,
+            sourceBytes = srcItems.bytes,
+            destinationBytes = dstScan.bytes,
+            jobSignature = setup.signature,
+        )
+        return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty())
+    }
+
+    private suspend fun statRoot(side: Side): RemoteEntry? = try {
+        side.client.stat(side.root)
+    } catch (e: StorageException) {
+        if (e.error.connectionLevel) throw e
+        when (e.error) {
+            is StorageError.NotFound, is StorageError.NotADirectory -> null
+            else -> throw e
+        }
+    }
+
+    /**
+     * Un `.allsync-swap-<n>-<nom>` est l'original mis de côté pendant un remplacement en trois renommages : s'il n'y a plus
+     * de `<nom>`, l'échange a été coupé avant la fin et on remet l'original ; sinon il est inutile et supprimé.
+     */
+    private suspend fun recoverSwaps(session: Session, side: Side, scan: SideScan): SideScan {
+        val swaps = scan.leftovers.filter { StoragePaths.name(it.rel).startsWith(GlobFilter.SWAP_PREFIX) }
+        if (swaps.isEmpty()) return scan
+        val items = HashMap(scan.items)
+        for (swap in swaps) {
+            val name = StoragePaths.name(swap.rel).removePrefix(GlobFilter.SWAP_PREFIX).substringAfter('-', "")
+            if (name.isEmpty()) continue
+            val parent = swap.rel.substringBeforeLast('/', "")
+            val rel = if (parent.isEmpty()) name else "$parent/$name"
+            val key = session.key(rel)
+            try {
+                if (items[key] == null && side.client.stat(side.abs(rel)) == null) {
+                    side.client.rename(side.abs(swap.rel), side.abs(rel))
+                    side.client.stat(side.abs(rel))?.let { if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, it) }
+                } else {
+                    side.client.delete(side.abs(swap.rel))
+                }
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw e
+            }
+        }
+        return SideScan(items, scan.ignored, scan.leftovers - swaps.toSet(), scan.duplicates, scan.unreadable)
+    }
+
+    /** L'état enregistré ne correspond plus aux deux côtés (ou n'existe pas) : il faut l'écrire. */
+    private fun stateOutdated(c: Classified): Boolean {
+        val b = c.base ?: return true
+        val src = c.source ?: return true
+        val s = src.entry
+        val d = c.destination?.entry ?: return true
+        if (b.isDirectory) return false
+        return b.srcSize != s.size || b.srcModified != s.modifiedAt || b.dstSize != d.size || b.dstModified != d.modifiedAt ||
+            b.path != src.rel
+    }
+
+    private fun action(session: Session, c: Classified, type: ActionType, isDir: Boolean): PlannedAction {
+        val s = c.source
+        val d = c.destination
+        val path = when (type) {
+            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination -> d?.rel ?: s?.rel
+            ActionType.DeleteOnSource -> s?.rel ?: d?.rel
+            else -> s?.rel ?: d?.rel
+        } ?: c.base?.path ?: c.key
+        val size = when (type) {
+            ActionType.CopyToDestination -> s?.entry?.size ?: 0
+            ActionType.CopyToSource -> d?.entry?.size ?: 0
+            ActionType.KeepBoth -> (s?.entry?.size ?: 0) +
+                if (session.setup.mode == SyncMode.Bidirectionnel) d?.entry?.size ?: 0 else 0
+            else -> 0
+        }
+        return PlannedAction(c.key, path, type, isDir, s?.entry, d?.entry, if (isDir) 0 else size)
+    }
+
+    private fun conflictEntity(jobId: Long, c: Classified, row: ConflictEntity?, now: Long, runId: Long?) = ConflictEntity(
+        id = row?.id ?: 0,
+        jobId = jobId,
+        key = c.key,
+        path = c.source?.rel ?: c.destination?.rel ?: c.base?.path ?: c.key,
+        reason = c.situation.conflictReason.name,
+        srcSize = c.source?.entry?.size,
+        srcModified = c.source?.entry?.modifiedAt,
+        dstSize = c.destination?.entry?.size,
+        dstModified = c.destination?.entry?.modifiedAt,
+        choice = row?.choice,
+        detectedAt = row?.detectedAt ?: now,
+        runId = runId ?: row?.runId,
+    )
+
+    // ---- Exécution ----------------------------------------------------------------------------------------------
+
+    /** Un fichier ou dossier traité : son issue. */
+    private sealed interface ItemResult {
+        data object Done : ItemResult
+        data class Skipped(val reason: String) : ItemResult
+        data class Failed(val kind: FileErrorKind, val message: String?, val error: StorageError?) : ItemResult
+    }
+
+    private sealed interface CopyResult {
+        val result: ItemResult
+
+        class Copied(val from: RemoteEntry, val to: RemoteEntry, val fromRel: String, val toRel: String, val hash: String?) :
+            CopyResult {
+            override val result: ItemResult get() = ItemResult.Done
+        }
+
+        class NotCopied(override val result: ItemResult) : CopyResult
+    }
+
+    /** Un arrêt de toute l'exécution pendant les transferts. */
+    private class FatalError(val failure: RunFailure) : Exception(failure.toString())
+
+    private inner class Execution(
+        private val setup: Setup,
+        private val request: SyncRequest,
+        private val control: RunControl,
+        listener: SyncListener,
+    ) {
+        private val jobId = setup.job.id
+        private lateinit var run: RunEntity
+        private lateinit var progress: Progress
+        private val listener = listener
+        private var session: Session? = null
+        private val versionDirs = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
+        private val usedTemps = HashSet<Pair<FileComparator.SideKind, String>>()
+        private val errorKinds = HashMap<FileErrorKind, Int>()
+        private var noSpaceStreak = 0
+        private var resumeTemps: Map<Pair<String, String>, String> = emptyMap()
+
+        suspend fun execute(): SyncOutcome {
+            val started = clock()
+            val resumed = takeResumableRun(started)
+            run = resumed?.copy(state = RunState.Running.name, phase = SyncPhase.Connecting.name, errors = 0)
+                ?: RunEntity(
+                    jobId = jobId,
+                    trigger = request.trigger.name,
+                    state = RunState.Running.name,
+                    phase = SyncPhase.Connecting.name,
+                    startedAt = started,
+                    failureDetail = setup.signature,
+                ).let { it.copy(id = db.runs().insert(it)) }
+            if (resumed != null) {
+                db.runs().upsert(run)
+                resumeTemps = db.runs().items(run.id)
+                    .filter { it.tempPath != null && it.status == ItemStatus.Pending.name }
+                    .associate { (it.action to it.path) to it.tempPath!! }
+                db.runs().deleteItems(run.id)
+            }
+            progress = Progress(run.id, jobId, run.startedAt, listener, clock).also {
+                it.update { p ->
+                    p.copy(
+                        sentFiles = run.sent, receivedFiles = run.received, deletedFiles = run.deleted,
+                        doneFiles = run.sent + run.received + run.deleted,
+                    )
+                }
+            }
+            try {
+                return body(resumed != null)
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { stopped() }
+                throw e
+            } catch (e: Exception) {
+                return failed(RunFailure.Unexpected(e.message ?: e.toString()))
+            } finally {
+                session?.close()
+            }
+        }
+
+        /** Exécution non finie du job : reprise si récente et pour les mêmes réglages, sinon abandonnée. */
+        private suspend fun takeResumableRun(now: Long): RunEntity? {
+            val unfinished = db.runs().unfinished().filter { it.jobId == jobId }.sortedByDescending { it.startedAt }
+            var chosen: RunEntity? = null
+            for (r in unfinished) {
+                val ok = chosen == null && now - r.startedAt < RESUME_WINDOW_MS && r.failureDetail == setup.signature
+                if (ok) {
+                    chosen = r
+                } else {
+                    db.runs().pruneItems(r.id)
+                    db.runs().upsert(r.copy(state = RunState.Cancelled.name, endedAt = now, failureDetail = null))
+                }
+            }
+            return chosen
+        }
+
+        private suspend fun body(resuming: Boolean): SyncOutcome {
+            // 2. Connexion.
+            val s = try {
+                openSession(setup, markStorages = true)
+            } catch (e: PlanFailure) {
+                return failed(e.failure)
+            } catch (e: SideFailure) {
+                return failed(failureOf(e.error, e.storageId, e.root))
+            }
+            session = s
+
+            // 3-5. Analyse (ou plan récent de l'écran Analyse).
+            val reusable = request.plan?.takeIf {
+                !resuming && it.jobId == jobId && it.jobSignature == setup.signature &&
+                    clock() - it.createdAt in 0 until SyncPlan.MAX_AGE_MS
+            }
+            var srcHashes: Map<String, String> = emptyMap()
+            var dstHashes: Map<String, String> = emptyMap()
+            var leftovers: List<Pair<Side, ScanItem>> = emptyList()
+            val plan: SyncPlan
+            var dstFiles = -1
+            var firstSync = false
+            try {
+                if (reusable != null) {
+                    if (on(s.src) { statRoot(s.src) }?.isDirectory != true) {
+                        return failed(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
+                    }
+                    val dstRoot = on(s.dst) { statRoot(s.dst) }
+                    if (dstRoot?.isDirectory != true) {
+                        // Comme sans plan : la racine de destination n'est créée qu'au tout premier passage (§5.6).
+                        if (dstRoot != null || db.fileStates().forJob(jobId).isNotEmpty()) {
+                            return failed(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
+                        }
+                        on(s.dst) { s.dst.client.mkdirs(setup.destinationRoot) }
+                    }
+                    plan = refreshChoices(reusable)
+                } else {
+                    val r = buildPlan(s, dryRun = false, progress = progress, started = clock())
+                    plan = r.plan
+                    srcHashes = r.srcHashes
+                    dstHashes = r.dstHashes
+                    dstFiles = r.dstScan.fileCount
+                    firstSync = r.firstSync
+                    // Restes à nettoyer : seulement du côté que ce job écrit.
+                    val srcLeft = if (setup.mode == SyncMode.Bidirectionnel) r.srcScan.leftovers else emptyList()
+                    leftovers = srcLeft.map { s.src to it } + r.dstScan.leftovers.map { s.dst to it }
+                }
+            } catch (e: PlanFailure) {
+                return failed(e.failure)
+            } catch (e: SideFailure) {
+                return failed(failureOf(e.error, e.storageId, e.root))
+            }
+
+            // Garde-fous.
+            if (setup.mode == SyncMode.Sauvegarde && plan.actions.any {
+                    it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource
+                }
+            ) {
+                return failed(RunFailure.Unexpected("garde-fou : suppression en Sauvegarde"))
+            }
+            val confirmed = reusable != null && request.trigger == RunTrigger.Manual
+            if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
+
+            // 6. Le plan dans run_items.
+            applyStates(plan, srcHashes, dstHashes)
+            val work = plan.actions.filter {
+                it.type != ActionType.RecordState && it.type != ActionType.ForgetState && it.type != ActionType.Conflict
+            }
+            db.runs().insertItems(work.mapIndexed { i, a -> itemOf(a, i) })
+            val items = db.runs().items(run.id)
+            val conflicts = plan.actions.count { it.type == ActionType.Conflict }
+            progress.baseBytes(run.doneBytes)
+            run = run.copy(
+                phase = SyncPhase.Transferring.name,
+                doneFiles = progress.value.doneFiles,
+                totalFiles = progress.value.doneFiles + work.size,
+                totalBytes = run.doneBytes + work.sumOf { it.size },
+                unchanged = plan.identical,
+                ignored = plan.ignored,
+                sourceFiles = plan.sourceFiles,
+                sourceBytes = plan.sourceBytes,
+                destinationBytes = plan.destinationBytes,
+                conflicts = conflicts,
+            )
+            db.runs().upsert(run)
+            progress.update {
+                it.copy(
+                    phase = SyncPhase.Transferring, totalFiles = run.totalFiles, totalBytes = run.totalBytes,
+                    doneBytes = run.doneBytes, conflicts = conflicts, sourceFiles = plan.sourceFiles,
+                    sourceBytes = plan.sourceBytes, destinationBytes = plan.destinationBytes,
+                )
+            }
+            progress.emit(force = true)
+
+            // 7. Transferts.
+            try {
+                work.forEachIndexed { i, a -> perform(a, items[i]) }
+            } catch (e: FatalError) {
+                return failed(e.failure)
+            }
+
+            // 8. Fin.
+            run = run.copy(phase = SyncPhase.Finalizing.name)
+            progress.phase(SyncPhase.Finalizing)
+            pruneVersions()
+            cleanLeftovers(leftovers)
+            return finished()
+        }
+
+        // -- garde-fous --
+
+        /**
+         * Suppression massive : plus de 100 fichiers et plus de la moitié d'un côté, ou toute la destination quand
+         * c'est le premier passage (dossier de destination mal choisi) ou que rien ne la remplace.
+         */
+        private fun massDeletion(plan: SyncPlan, dstFiles: Int, firstSync: Boolean): RunFailure? {
+            val delDst = plan.actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
+            val delSrc = plan.actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
+            val srcFiles = plan.sourceFiles
+            val tooMany = { del: Int, known: Int -> del > MASS_DELETE_MIN && del * 2 > known }
+            val copiesToDst = plan.actions.any { it.type == ActionType.CopyToDestination || it.type == ActionType.KeepBoth }
+            val all = dstFiles > 0 && delDst == dstFiles && (firstSync || !copiesToDst)
+            return when {
+                tooMany(delDst, dstFiles) || all ->
+                    RunFailure.Unexpected("garde-fou : suppression massive ($delDst fichiers côté destination)")
+                tooMany(delSrc, srcFiles) ->
+                    RunFailure.Unexpected("garde-fou : suppression massive ($delSrc fichiers côté source)")
+                else -> null
+            }
+        }
+
+        /** Plan de l'écran Analyse : les choix faits depuis sur les conflits sont relus. */
+        private suspend fun refreshChoices(plan: SyncPlan): SyncPlan {
+            val rows = db.conflicts().forJob(jobId).associateBy { it.key }
+            if (rows.isEmpty()) return plan
+            val actions = plan.actions.map { a ->
+                val row = rows[a.key] ?: return@map a
+                val situation = situationOf(a, enumOr(row.reason, ConflictReason.ModifiedBothSides))
+                val choice = row.choice?.let { enumOr(it, ConflictChoice.Both) }
+                val newer = newerOf(a)
+                val type = Decisions.decide(situation, setup.mode, a.isDirectory, setup.policy, choice, newer)
+                    ?: return@map null
+                val size = when (type) {
+                    ActionType.CopyToDestination -> a.source?.size ?: 0
+                    ActionType.CopyToSource -> a.destination?.size ?: 0
+                    ActionType.KeepBoth -> (a.source?.size ?: 0) +
+                        if (setup.mode == SyncMode.Bidirectionnel) a.destination?.size ?: 0 else 0
+                    else -> 0
+                }
+                val path = when (type) {
+                    ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination ->
+                        a.destination?.let { session!!.dst.rel(it) } ?: a.path
+                    else -> a.source?.let { session!!.src.rel(it) } ?: a.path
+                }
+                a.copy(type = type, size = size, path = path)
+            }.filterNotNull().sortedWith(PlanOrder.comparator)
+            return plan.copy(actions = actions)
+        }
+
+        private fun situationOf(a: PlannedAction, reason: ConflictReason): Situation = when {
+            a.source != null && a.destination != null && a.source.isDirectory != a.destination.isDirectory ->
+                Situation.TypeMismatch
+            reason == ConflictReason.DeletedOnOneSide && a.source == null -> Situation.DeletedSourceModifiedDestination
+            reason == ConflictReason.DeletedOnOneSide -> Situation.DeletedDestinationModifiedSource
+            else -> Situation.ModifiedBoth
+        }
+
+        private fun newerOf(a: PlannedAction): Newer {
+            val s = session!!
+            val tol = maxOf(s.src.caps.mtimeToleranceMs, s.dst.caps.mtimeToleranceMs)
+            val x = a.source?.modifiedAt ?: return Newer.Unknown
+            val y = a.destination?.modifiedAt ?: return Newer.Unknown
+            return when {
+                kotlin.math.abs(x - y) <= tol -> Newer.Unknown
+                x > y -> Newer.Source
+                else -> Newer.Destination
+            }
+        }
+
+        // -- états --
+
+        private suspend fun applyStates(plan: SyncPlan, srcHashes: Map<String, String>, dstHashes: Map<String, String>) {
+            val s = session!!
+            val now = clock()
+            val records = ArrayList<FileStateEntity>()
+            for (a in plan.actions) {
+                when (a.type) {
+                    ActionType.RecordState -> {
+                        val src = a.source ?: continue
+                        val dst = a.destination ?: continue
+                        val srcRel = s.src.rel(src)
+                        val dstRel = s.dst.rel(dst)
+                        records += stateOf(a.key, srcRel, src, dst, srcHashes[srcRel], dstHashes[dstRel], now)
+                    }
+                    ActionType.ForgetState -> {
+                        if (a.isDirectory) {
+                            db.fileStates().deleteTree(jobId, a.key, likePrefix(a.key))
+                        } else {
+                            db.fileStates().delete(jobId, a.key)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            if (records.isNotEmpty()) db.fileStates().upsertAll(records)
+        }
+
+        private fun stateOf(
+            key: String,
+            path: String,
+            src: RemoteEntry,
+            dst: RemoteEntry,
+            srcHash: String?,
+            dstHash: String?,
+            now: Long,
+        ) = FileStateEntity(
+            jobId = jobId,
+            key = key,
+            path = path,
+            isDirectory = src.isDirectory,
+            srcSize = if (src.isDirectory) 0 else src.size,
+            srcModified = if (src.isDirectory) null else src.modifiedAt,
+            srcHash = srcHash,
+            srcEtag = src.etag,
+            dstSize = if (dst.isDirectory) 0 else dst.size,
+            dstModified = if (dst.isDirectory) null else dst.modifiedAt,
+            dstHash = dstHash,
+            dstEtag = dst.etag,
+            syncedAt = now,
+        )
+
+        private fun itemOf(a: PlannedAction, seq: Int): RunItemEntity {
+            val expected = when (a.type) {
+                ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination -> a.destination
+                else -> a.source
+            }
+            val size = when (a.type) {
+                ActionType.DeleteOnDestination -> a.destination?.size ?: 0
+                ActionType.DeleteOnSource -> a.source?.size ?: 0
+                else -> a.size
+            }
+            return RunItemEntity(
+                runId = run.id, seq = seq, path = a.path, action = a.type.name, size = size,
+                tempPath = resumeTemps[a.type.name to a.path],
+                expectedModified = expected?.modifiedAt, updatedAt = clock(),
+            )
+        }
+
+        // -- une action --
+
+        private suspend fun perform(a: PlannedAction, item: RunItemEntity) {
+            checkpoint()
+            progress.update { it.copy(currentPath = a.path) }
+            progress.emit()
+            val result = try {
+                attempt(a, item)
+            } catch (e: FatalError) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw FatalError(failureOf(e.error, storageOf(a), null))
+                ItemResult.Failed(kindOf(e.error), e.error.toString(), e.error)
+            } catch (e: IllegalStateException) {
+                throw FatalError(RunFailure.Unexpected(e.message ?: "état inattendu"))
+            } catch (e: Exception) {
+                ItemResult.Failed(FileErrorKind.Other, e.toString(), null)
+            }
+            finish(a, item, result)
+        }
+
+        private fun storageOf(a: PlannedAction): Long = when (a.type) {
+            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource -> setup.source.id
+            else -> setup.destination.id
+        }
+
+        private suspend fun finish(a: PlannedAction, item: RunItemEntity, result: ItemResult) {
+            val now = clock()
+            val (status, kind, message) = when (result) {
+                ItemResult.Done -> Triple(ItemStatus.Done, null, null)
+                is ItemResult.Skipped -> Triple(ItemStatus.Skipped, null, result.reason)
+                is ItemResult.Failed -> Triple(ItemStatus.Failed, result.kind, result.message)
+            }
+            db.runs().updateItem(item.id, status.name, if (status == ItemStatus.Done) a.size else 0, null, kind?.name, message, now)
+            if (result is ItemResult.Failed) {
+                errorKinds[result.kind] = (errorKinds[result.kind] ?: 0) + 1
+                noSpaceStreak = if (result.error == StorageError.NoSpace) noSpaceStreak + 1 else 0
+            } else if (result == ItemResult.Done) {
+                noSpaceStreak = 0
+            }
+            val done = result == ItemResult.Done
+            val sent = done && (a.type == ActionType.CopyToDestination || a.type == ActionType.KeepBoth) && !a.isDirectory
+            val received = done && a.type == ActionType.CopyToSource && !a.isDirectory
+            val deleted = done && (a.type == ActionType.DeleteOnDestination || a.type == ActionType.DeleteOnSource)
+            val bytes = if (done) a.size else 0
+            run = run.copy(
+                doneFiles = run.doneFiles + 1,
+                doneBytes = run.doneBytes + a.size,
+                sent = run.sent + if (sent) 1 else 0,
+                sentBytes = run.sentBytes + if (sent) bytes else 0,
+                received = run.received + if (received) 1 else 0,
+                receivedBytes = run.receivedBytes + if (received) bytes else 0,
+                deleted = run.deleted + if (deleted) 1 else 0,
+                errors = run.errors + if (result is ItemResult.Failed) 1 else 0,
+            )
+            db.runs().upsert(run)
+            progress.fileDone(a.size)
+            progress.update { p ->
+                val recent = when {
+                    sent -> listOf(ActivityItem(nextActivity(), StoragePaths.name(a.path), ActivityDirection.Sent, a.size))
+                    received -> listOf(ActivityItem(nextActivity(), StoragePaths.name(a.path), ActivityDirection.Received, a.size))
+                    else -> emptyList()
+                }
+                p.copy(
+                    doneFiles = p.doneFiles + 1,
+                    sentFiles = run.sent,
+                    receivedFiles = run.received,
+                    deletedFiles = run.deleted,
+                    errors = run.errors,
+                    currentPath = null,
+                    recent = (recent + p.recent).take(MAX_RECENT),
+                )
+            }
+            progress.emit(force = true)
+            if (noSpaceStreak >= 3) throw FatalError(RunFailure.NoSpace(storageOf(a)))
+        }
+
+        private val activityIds = AtomicLong()
+        private fun nextActivity() = activityIds.incrementAndGet()
+
+        /** Essaie l'action, avec deux nouveaux essais après une erreur passagère (1 s puis 5 s). */
+        private suspend fun attempt(a: PlannedAction, item: RunItemEntity): ItemResult {
+            var tries = 0
+            var firstTry = true
+            while (true) {
+                try {
+                    return doAction(a, item, firstTry)
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel || !e.error.transient || tries >= retryDelaysMs.size) throw e
+                    delay(retryDelaysMs[tries++])
+                    firstTry = false
+                    checkpoint()
+                }
+            }
+        }
+
+        private suspend fun doAction(a: PlannedAction, item: RunItemEntity, firstTry: Boolean): ItemResult {
+            val s = session!!
+            return when (a.type) {
+                ActionType.CopyToDestination -> copyAction(a, s.src, s.dst, a.source, a.destination, item, firstTry)
+                ActionType.CopyToSource -> copyAction(a, s.dst, s.src, a.destination, a.source, item, firstTry)
+                ActionType.MkdirOnDestination -> mkdirAction(a, s.dst)
+                ActionType.MkdirOnSource -> mkdirAction(a, s.src)
+                ActionType.DeleteOnDestination -> deleteAction(a, s.dst, a.destination)
+                ActionType.DeleteOnSource -> deleteAction(a, s.src, a.source)
+                ActionType.KeepBoth -> keepBothAction(a, item, firstTry)
+                ActionType.Conflict, ActionType.RecordState, ActionType.ForgetState -> ItemResult.Done
+            }
+        }
+
+        private fun targetRel(from: Side, to: Side, fromEntry: RemoteEntry?, toEntry: RemoteEntry?, fallback: String): String =
+            toEntry?.let { to.rel(it) } ?: fromEntry?.let { from.rel(it) } ?: fallback
+
+        private suspend fun copyAction(
+            a: PlannedAction,
+            from: Side,
+            to: Side,
+            fromEntry: RemoteEntry?,
+            toEntry: RemoteEntry?,
+            item: RunItemEntity,
+            firstTry: Boolean,
+        ): ItemResult {
+            val fromRel = fromEntry?.let { from.rel(it) } ?: a.path
+            val toRel = targetRel(from, to, fromEntry, toEntry, a.path)
+            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item)
+            if (r is CopyResult.Copied) {
+                recordCopy(a.key, from, r)
+                db.conflicts().deleteByKey(jobId, a.key)
+            }
+            return r.result
+        }
+
+        private suspend fun recordCopy(key: String, from: Side, r: CopyResult.Copied) {
+            val srcIsFrom = from.kind == FileComparator.SideKind.Source
+            val src = if (srcIsFrom) r.from else r.to
+            val dst = if (srcIsFrom) r.to else r.from
+            val path = if (srcIsFrom) r.fromRel else r.toRel
+            val hashFrom = r.hash
+            db.fileStates().upsert(stateOf(key, path, src, dst, hashFrom, hashFrom, clock()))
+        }
+
+        private suspend fun mkdirAction(a: PlannedAction, to: Side): ItemResult {
+            val s = session!!
+            val rel = a.path
+            guardWrite(rel)
+            to.client.mkdirs(to.abs(rel))
+            val other = if (to === s.dst) s.src else s.dst
+            val here = to.client.stat(to.abs(rel)) ?: return ItemResult.Failed(FileErrorKind.Other, "dossier non créé", null)
+            val there = other.client.stat(other.abs(rel)) ?: RemoteEntry(other.abs(rel), true)
+            val (src, dst) = if (to === s.dst) there to here else here to there
+            if (src.isDirectory && dst.isDirectory) {
+                db.fileStates().upsert(stateOf(a.key, s.src.rel(src), src, dst, null, null, clock()))
+            }
+            return ItemResult.Done
+        }
+
+        private suspend fun deleteAction(a: PlannedAction, on: Side, expected: RemoteEntry?): ItemResult {
+            check(setup.mode != SyncMode.Sauvegarde) { "Sauvegarde ne supprime jamais" }
+            val rel = expected?.let { on.rel(it) } ?: a.path
+            guardWrite(rel)
+            check(rel.isNotEmpty()) { "suppression de la racine refusée" }
+            val current = on.client.stat(on.abs(rel))
+            if (current == null) {
+                forget(a)
+                return ItemResult.Done
+            }
+            if (expected != null && !sameEntry(current, expected, on.caps.mtimeToleranceMs)) {
+                if (!current.isDirectory) changedConflict(a.key, on)
+                return ItemResult.Skipped("modifié depuis l'analyse")
+            }
+            if (current.isDirectory) {
+                try {
+                    on.client.delete(on.abs(rel))
+                } catch (e: StorageException) {
+                    if (e.error is StorageError.DirectoryNotEmpty) return ItemResult.Skipped("dossier non vide")
+                    throw e
+                }
+            } else if (setup.keepVersions > 0) {
+                moveToVersions(on, rel, current)
+            } else {
+                on.client.delete(on.abs(rel))
+            }
+            forget(a)
+            db.conflicts().deleteByKey(jobId, a.key)
+            return ItemResult.Done
+        }
+
+        private suspend fun forget(a: PlannedAction) {
+            if (a.isDirectory) db.fileStates().deleteTree(jobId, a.key, likePrefix(a.key))
+            else db.fileStates().delete(jobId, a.key)
+        }
+
+        private suspend fun keepBothAction(a: PlannedAction, item: RunItemEntity, firstTry: Boolean): ItemResult {
+            val s = session!!
+            val srcEntry = a.source ?: return ItemResult.Skipped("source absente")
+            val dstEntry = a.destination ?: return ItemResult.Skipped("destination absente")
+            val srcRel = s.src.rel(srcEntry)
+            val dstRel = s.dst.rel(dstEntry)
+            guardWrite(dstRel)
+            val curSrc = s.src.client.stat(s.src.abs(srcRel))
+            val curDst = s.dst.client.stat(s.dst.abs(dstRel))
+            if (firstTry || curDst != null) {
+                if (curSrc == null || !sameEntry(curSrc, srcEntry, s.src.caps.mtimeToleranceMs)) {
+                    return ItemResult.Skipped("source modifiée depuis l'analyse")
+                }
+                if (curDst == null || !sameEntry(curDst, dstEntry, s.dst.caps.mtimeToleranceMs)) {
+                    return ItemResult.Skipped("destination modifiée depuis l'analyse")
+                }
+            }
+            val bidir = setup.mode == SyncMode.Bidirectionnel
+            val parent = dstRel.substringBeforeLast('/', "")
+            val conflictName = uniqueConflictName(StoragePaths.name(dstRel), dstEntry.modifiedAt ?: clock(), parent,
+                srcParent = srcRel.substringBeforeLast('/', ""), checkSource = bidir)
+            val conflictRel = if (parent.isEmpty()) conflictName else "$parent/$conflictName"
+            if (curDst != null) {
+                checkName(s.dst, conflictName)?.let { return it }
+                s.dst.client.rename(s.dst.abs(dstRel), s.dst.abs(conflictRel))
+            }
+            val copied = try {
+                copyFile(a.key, s.src, s.dst, srcRel, dstRel, srcEntry, null, checkTarget = false, item = item)
+            } catch (e: Exception) {
+                // Remet la version destination à sa place si la copie n'a pas abouti.
+                runCatching {
+                    if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                }
+                throw e
+            }
+            if (copied !is CopyResult.Copied) {
+                runCatching {
+                    if (s.dst.client.stat(s.dst.abs(dstRel)) == null) s.dst.client.rename(s.dst.abs(conflictRel), s.dst.abs(dstRel))
+                }
+                return copied.result
+            }
+            recordCopy(a.key, s.src, copied)
+            db.conflicts().deleteByKey(jobId, a.key)
+            if (bidir) {
+                val srcParent = srcRel.substringBeforeLast('/', "")
+                val srcConflictRel = if (srcParent.isEmpty()) conflictName else "$srcParent/$conflictName"
+                val renamed = s.dst.client.stat(s.dst.abs(conflictRel))
+                if (renamed != null) {
+                    val back = copyFile(s.key(srcConflictRel), s.dst, s.src, conflictRel, srcConflictRel, renamed, null,
+                        checkTarget = true, item = null)
+                    if (back is CopyResult.Copied) recordCopy(s.key(srcConflictRel), s.dst, back) else return back.result
+                }
+            }
+            return ItemResult.Done
+        }
+
+        private suspend fun uniqueConflictName(
+            name: String,
+            modifiedAt: Long,
+            dstParent: String,
+            srcParent: String,
+            checkSource: Boolean,
+        ): String {
+            val s = session!!
+            val stamp = CONFLICT_STAMP.format(Instant.ofEpochMilli(modifiedAt).atZone(ZoneId.systemDefault()))
+            val (base, ext) = splitName(name)
+            var n = 1
+            while (true) {
+                val candidate = if (n == 1) "$base (conflit $stamp)$ext" else "$base (conflit $stamp $n)$ext"
+                val dstRel = if (dstParent.isEmpty()) candidate else "$dstParent/$candidate"
+                val srcRel = if (srcParent.isEmpty()) candidate else "$srcParent/$candidate"
+                val taken = s.dst.client.stat(s.dst.abs(dstRel)) != null ||
+                    (checkSource && s.src.client.stat(s.src.abs(srcRel)) != null)
+                if (!taken) return candidate
+                n++
+            }
+        }
+
+        /** Le fichier a changé entre l'analyse et l'action : on ne touche à rien et on le signale (sauf en Miroir). */
+        private suspend fun changedConflict(key: String, on: Side) {
+            if (setup.mode == SyncMode.Miroir) return
+            val s = session!!
+            val existing = db.conflicts().get(jobId, key)
+            val rel = existing?.path ?: key
+            val src = runCatching { s.src.client.stat(s.src.abs(rel)) }.getOrNull()
+            val dst = runCatching { s.dst.client.stat(s.dst.abs(rel)) }.getOrNull()
+            db.conflicts().upsert(
+                ConflictEntity(
+                    id = existing?.id ?: 0, jobId = jobId, key = key, path = rel,
+                    reason = (if (src == null || dst == null) ConflictReason.DeletedOnOneSide else ConflictReason.ModifiedBothSides).name,
+                    srcSize = src?.size, srcModified = src?.modifiedAt, dstSize = dst?.size, dstModified = dst?.modifiedAt,
+                    choice = existing?.choice, detectedAt = existing?.detectedAt ?: clock(), runId = run.id,
+                ),
+            )
+        }
+
+        // -- écriture sûre --
+
+        /** Copie sûre (docs/spec/etape2.md §5.7). */
+        private suspend fun copyFile(
+            key: String,
+            from: Side,
+            to: Side,
+            fromRel: String,
+            toRel: String,
+            expectedFrom: RemoteEntry?,
+            expectedTo: RemoteEntry?,
+            checkTarget: Boolean,
+            item: RunItemEntity?,
+        ): CopyResult {
+            guardWrite(toRel)
+            val name = StoragePaths.name(toRel)
+            checkName(to, name)?.let { return CopyResult.NotCopied(it) }
+
+            // 1. Revérifications.
+            val src = from.client.stat(from.abs(fromRel))
+                ?: return CopyResult.NotCopied(ItemResult.Skipped("source disparue"))
+            if (src.isDirectory) return CopyResult.NotCopied(ItemResult.Skipped("source devenue un dossier"))
+            if (expectedFrom != null && !sameEntry(src, expectedFrom, from.caps.mtimeToleranceMs)) {
+                return CopyResult.NotCopied(ItemResult.Skipped("source modifiée depuis l'analyse"))
+            }
+            val finalPath = to.abs(toRel)
+            val existing = to.client.stat(finalPath)
+            if (existing?.isDirectory == true) return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
+            if (checkTarget) {
+                val unchanged = if (expectedTo == null) existing == null else
+                    existing != null && sameEntry(existing, expectedTo, to.caps.mtimeToleranceMs)
+                if (!unchanged) {
+                    if (existing != null) changedConflict(key, to)
+                    return CopyResult.NotCopied(ItemResult.Skipped("destination modifiée depuis l'analyse"))
+                }
+            }
+
+            // 2-3. Temporaire.
+            val parentRel = toRel.substringBeforeLast('/', "")
+            if (parentRel.isNotEmpty()) to.client.mkdirs(to.abs(parentRel))
+            val tempName = tempName(name, to.caps.maxNameBytes)
+            val tempRel = if (parentRel.isEmpty()) tempName else "$parentRel/$tempName"
+            val tempPath = to.abs(tempRel)
+            usedTemps += to.kind to tempPath
+            val hashing = setup.compareByHash
+            var offset = 0L
+            val resumeFrom = item?.tempPath
+            if (!hashing && resumeFrom == tempPath && from.caps.resumeRead && to.caps.resumeWrite) {
+                val t = runCatching { to.client.stat(tempPath) }.getOrNull()
+                if (t != null && !t.isDirectory && t.size in 1..src.size) offset = t.size
+            }
+            if (item != null) {
+                db.runs().updateItem(item.id, ItemStatus.Pending.name, offset, tempPath, null, null, clock())
+            }
+            val digest = if (hashing) MessageDigest.getInstance("SHA-256") else null
+            if (offset < src.size || src.size == 0L) {
+                val job = currentCoroutineContext()[Job]
+                val base = offset
+                val input = from.client.openRead(from.abs(fromRel), offset)
+                try {
+                    val stream = TransferInputStream(input, digest, job, control.paused) { n -> progress.live(base + n) }
+                    to.client.upload(tempPath, stream, src.size - offset, append = offset > 0)
+                } finally {
+                    runCatching { input.close() }
+                }
+            }
+
+            // 4. Vérification.
+            val temp = to.client.stat(tempPath) ?: throw StorageException(StorageError.Io("temporaire absent"))
+            if (temp.size != src.size) {
+                runCatching { to.client.delete(tempPath) }
+                throw StorageException(StorageError.Io("taille ${temp.size} au lieu de ${src.size}"))
+            }
+            var hash: String? = null
+            if (digest != null) {
+                hash = Sha256.hex(digest.digest())
+                val reread = Sha256.of(to.client, tempPath, currentCoroutineContext()[Job])
+                if (reread != hash) {
+                    runCatching { to.client.delete(tempPath) }
+                    throw StorageException(StorageError.Io("empreinte différente après envoi"))
+                }
+            }
+
+            // 5. Date.
+            if (to.caps.setModified && src.modifiedAt != null) {
+                try {
+                    to.client.setModified(tempPath, src.modifiedAt)
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) throw e
+                }
+            }
+
+            // 6. Ancienne version.
+            var current = to.client.stat(finalPath)
+            var versionPath: String? = null
+            if (current != null && !current.isDirectory && setup.keepVersions > 0) {
+                versionPath = moveToVersions(to, toRel, current)
+                current = null
+            }
+
+            // 7. Remplacement.
+            try {
+                when {
+                    current == null -> to.client.rename(tempPath, finalPath, replace = false)
+                    to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
+                    else -> swapReplace(to, tempPath, finalPath, parentRel, name)
+                }
+            } catch (e: Exception) {
+                if (versionPath != null) {
+                    runCatching { if (to.client.stat(finalPath) == null) to.client.rename(versionPath, finalPath) }
+                }
+                throw e
+            }
+
+            // 8. État.
+            val written = to.client.stat(finalPath) ?: throw StorageException(StorageError.Io("fichier final absent"))
+            return CopyResult.Copied(src, written, fromRel, toRel, hash)
+        }
+
+        private suspend fun swapReplace(to: Side, tempPath: String, finalPath: String, parentRel: String, name: String) {
+            val swapName = truncateName(
+                GlobFilter.SWAP_PREFIX + java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8) + "-" + name,
+                to.caps.maxNameBytes,
+            )
+            val swapPath = to.abs(if (parentRel.isEmpty()) swapName else "$parentRel/$swapName")
+            to.client.rename(finalPath, swapPath)
+            try {
+                to.client.rename(tempPath, finalPath)
+            } catch (e: Exception) {
+                runCatching { to.client.rename(swapPath, finalPath) }
+                throw e
+            }
+            runCatching { to.client.delete(swapPath) }
+        }
+
+        /** Déplace [entry] vers `.allsync/versions/<rel>/<nom>.<AAAAMMJJ-HHmmss>.<ext>` ; renvoie le nouveau chemin. */
+        private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry): String {
+            val dirRel = "${GlobFilter.INTERNAL_DIR}/versions/$rel"
+            val dir = on.abs(dirRel)
+            on.client.mkdirs(dir)
+            val stamp = VERSION_STAMP.format(Instant.ofEpochMilli(clock()).atZone(ZoneId.systemDefault()))
+            val (base, ext) = splitName(StoragePaths.name(rel))
+            var n = 1
+            while (true) {
+                val candidate = truncateName(if (n == 1) "$base.$stamp$ext" else "$base.$stamp-$n$ext", on.caps.maxNameBytes)
+                val target = StoragePaths.join(dir, candidate)
+                try {
+                    on.client.rename(entry.path, target)
+                    versionDirs += on.kind to dir
+                    return target
+                } catch (e: StorageException) {
+                    if (e.error !is StorageError.AlreadyExists || n > 50) throw e
+                    n++
+                }
+            }
+        }
+
+        private fun checkName(to: Side, name: String): ItemResult? {
+            val bad = to.caps.forbiddenNameChars.any { it in name } ||
+                name.toByteArray(Charsets.UTF_8).size > to.caps.maxNameBytes
+            return if (bad) ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom refusé : $name", StorageError.NameNotAllowed(name)) else null
+        }
+
+        /** Jamais d'écriture hors de la racine du job ni dans `.allsync/` (sauf versions). */
+        private fun guardWrite(rel: String) {
+            check(!GlobFilter.isInsideInternal(rel)) { "écriture dans .allsync refusée : $rel" }
+            StoragePaths.normalize(rel) // refuse « .. »
+        }
+
+        // -- fin --
+
+        private suspend fun pruneVersions() {
+            if (setup.keepVersions <= 0) return
+            val s = session ?: return
+            for ((kind, dir) in versionDirs) {
+                val side = s.side(kind)
+                try {
+                    val files = side.client.list(dir).filter { !it.isDirectory }.sortedByDescending { it.name }
+                    files.drop(setup.keepVersions).forEach { side.client.delete(it.path) }
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) return
+                }
+            }
+        }
+
+        private suspend fun cleanLeftovers(leftovers: List<Pair<Side, ScanItem>>) {
+            for ((side, item) in leftovers) {
+                if (!StoragePaths.name(item.rel).endsWith(GlobFilter.PART_SUFFIX)) continue
+                if ((side.kind to item.entry.path) in usedTemps) continue
+                try {
+                    side.client.delete(item.entry.path)
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) return
+                }
+            }
+        }
+
+        private suspend fun checkpoint() {
+            if (control.paused.value) {
+                db.runs().setState(run.id, RunState.Paused.name)
+                progress.emit(force = true)
+                control.checkpoint()
+                db.runs().setState(run.id, RunState.Running.name)
+            }
+            currentCoroutineContext()[Job]?.let { if (!it.isActive) throw CancellationException("arrêt") }
+        }
+
+        private suspend fun finished(): SyncOutcome {
+            val now = clock()
+            val pending = db.conflicts().forJob(jobId).count { it.choice == null }
+            val state = when {
+                pending > 0 -> RunState.Conflicts
+                run.errors > 0 -> RunState.Partial
+                else -> RunState.Success
+            }
+            run = run.copy(
+                state = state.name, endedAt = now, conflicts = pending, failureKind = null, failureStorageId = null,
+                failureDetail = null, mainErrorKind = errorKinds.maxByOrNull { it.value }?.key?.name,
+            )
+            db.runs().upsert(run)
+            db.runs().pruneItems(run.id)
+            db.jobs().setLastRun(jobId, run.id, now, now)
+            progress.update { it.copy(conflicts = pending, currentPath = null) }
+            progress.emit(force = true)
+            return SyncOutcome(run.id, jobId, state)
+        }
+
+        private suspend fun failed(failure: RunFailure): SyncOutcome {
+            val now = clock()
+            val (kind, sid, detail) = failure.toColumns()
+            run = run.copy(
+                state = RunState.Failed.name, endedAt = now, failureKind = kind, failureStorageId = sid, failureDetail = detail,
+                mainErrorKind = errorKinds.maxByOrNull { it.value }?.key?.name,
+            )
+            db.runs().upsert(run)
+            db.runs().pruneItems(run.id)
+            db.jobs().setLastRun(jobId, run.id, now, null)
+            return SyncOutcome(run.id, jobId, RunState.Failed, failure)
+        }
+
+        /** Arrêt (coroutine annulée) : Cancelled si l'utilisateur l'a voulu, Interrupted sinon (reprise plus tard). */
+        private suspend fun stopped() {
+            if (!::run.isInitialized) return
+            val state = if (control.stopReason == StopReason.User) RunState.Cancelled else RunState.Interrupted
+            run = run.copy(state = state.name, endedAt = if (state == RunState.Cancelled) clock() else null)
+            if (state == RunState.Cancelled) run = run.copy(failureDetail = null)
+            db.runs().upsert(run)
+            if (state == RunState.Cancelled) db.runs().pruneItems(run.id)
+        }
+    }
+
+    companion object {
+        /** Une exécution interrompue se reprend pendant 24 h. */
+        const val RESUME_WINDOW_MS = 24 * 3_600_000L
+
+        /** Garde-fou de suppression massive : plus de 100 fichiers et plus de la moitié d'un côté. */
+        const val MASS_DELETE_MIN = 100
+
+        const val MAX_RECENT = 20
+
+        private val CONFLICT_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm")
+        private val VERSION_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+
+        /** Empreinte des réglages qui changent le plan. */
+        internal fun signatureOf(job: JobEntity): String {
+            val text = listOf(
+                job.sourceStorageId, job.sourcePath, job.destinationStorageId, job.destinationPath, job.mode,
+                job.includeGlobs, job.excludeGlobs, job.conflictPolicy, job.compareByHash,
+            ).joinToString("\u0000")
+            val d = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            return "sig:" + Sha256.hex(d).take(16)
+        }
+
+        internal fun nested(a: String, b: String): Boolean =
+            StoragePaths.relativize(a, b) != null || StoragePaths.relativize(b, a) != null
+
+        /** `IMG.jpg` → (`IMG`, `.jpg`) ; `.bashrc` et `README` n'ont pas d'extension. */
+        internal fun splitName(name: String): Pair<String, String> {
+            val i = name.lastIndexOf('.')
+            return if (i <= 0) name to "" else name.substring(0, i) to name.substring(i)
+        }
+
+        /** `.<nom>.allsync-part`, nom raccourci s'il dépasse la longueur permise. */
+        internal fun tempName(name: String, maxBytes: Int): String =
+            truncateName(".$name${GlobFilter.PART_SUFFIX}", maxBytes, keepSuffix = GlobFilter.PART_SUFFIX)
+
+        internal fun truncateName(name: String, maxBytes: Int, keepSuffix: String = ""): String {
+            if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
+            val tag = "~" + Sha256.hex(MessageDigest.getInstance("SHA-256").digest(name.toByteArray())).take(8)
+            val (base, ext) = if (keepSuffix.isNotEmpty() && name.endsWith(keepSuffix)) {
+                name.removeSuffix(keepSuffix) to keepSuffix
+            } else {
+                splitName(name)
+            }
+            var b = base
+            while (b.isNotEmpty() && (b + tag + ext).toByteArray(Charsets.UTF_8).size > maxBytes) b = b.dropLast(1)
+            return b + tag + ext
+        }
+
+        /** Préfixe LIKE d'un dossier (`%` et `_` échappés), pour [com.allsync.data.db.FileStateDao.deleteTree]. */
+        internal fun likePrefix(key: String): String =
+            key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/"
+
+        internal fun sameEntry(a: RemoteEntry, b: RemoteEntry, tolerance: Long): Boolean =
+            a.isDirectory == b.isDirectory && (a.isDirectory || (a.size == b.size &&
+                FileComparator.sameTime(a.modifiedAt, b.modifiedAt, tolerance)))
+
+        internal fun kindOf(error: StorageError): FileErrorKind = when (error) {
+            is StorageError.AccessDenied -> FileErrorKind.AccessDenied
+            is StorageError.NotFound -> FileErrorKind.NotFound
+            StorageError.NoSpace -> FileErrorKind.NoSpace
+            is StorageError.NameNotAllowed -> FileErrorKind.NameNotAllowed
+            is StorageError.Io, is StorageError.Protocol, is StorageError.Unreachable -> FileErrorKind.Network
+            else -> FileErrorKind.Other
+        }
+
+        internal fun failureOf(error: StorageError, storageId: Long, path: String?): RunFailure = when (error) {
+            is StorageError.Unreachable -> RunFailure.StorageUnreachable(storageId)
+            StorageError.LocalNetworkDenied -> RunFailure.LocalNetworkDenied
+            StorageError.AuthFailed, StorageError.SecretMissing -> RunFailure.AuthRejected(storageId)
+            is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged, is StorageError.TlsError ->
+                RunFailure.IdentityChanged(storageId)
+            is StorageError.ShareNotFound -> RunFailure.FolderMissing(storageId, path ?: error.share.orEmpty())
+            is StorageError.NotFound -> RunFailure.FolderMissing(storageId, path ?: error.path)
+            is StorageError.NotADirectory -> RunFailure.FolderMissing(storageId, path ?: error.path)
+            StorageError.AllFilesAccessMissing -> RunFailure.AllFilesAccessMissing
+            StorageError.NoSpace -> RunFailure.NoSpace(storageId)
+            else -> RunFailure.Unexpected(error.toString())
+        }
+    }
+}
+
+/** Avancement d'une exécution, émis au plus toutes les 250 ms et à chaque fichier fini. */
+internal class Progress(
+    runId: Long,
+    jobId: Long,
+    startedAt: Long,
+    private val listener: SyncListener,
+    private val clock: () -> Long,
+) {
+    @Volatile
+    var value = SyncProgress(runId = runId, jobId = jobId, startedAt = startedAt, phase = SyncPhase.Connecting)
+        private set
+    private val lock = Any()
+    private var lastEmit = 0L
+    private var completedBytes = 0L
+    private val samples = ArrayDeque<Pair<Long, Long>>()
+
+    fun update(block: (SyncProgress) -> SyncProgress) = synchronized(lock) { value = block(value) }
+
+    fun phase(phase: SyncPhase) {
+        update { it.copy(phase = phase) }
+        emit(force = true)
+    }
+
+    /** Octets du fichier en cours (appelé depuis le fil du transfert). */
+    /** Octets déjà comptés avant le premier transfert (reprise). */
+    fun baseBytes(bytes: Long) = synchronized(lock) { completedBytes = bytes }
+
+    fun live(bytesInFile: Long) {
+        synchronized(lock) {
+            value = value.copy(doneBytes = completedBytes + bytesInFile, bytesPerSecond = speed(completedBytes + bytesInFile))
+        }
+        emit()
+    }
+
+    fun fileDone(size: Long) = synchronized(lock) {
+        completedBytes += size
+        value = value.copy(doneBytes = completedBytes, bytesPerSecond = speed(completedBytes))
+    }
+
+    private fun speed(total: Long): Long {
+        val now = clock()
+        samples.addLast(now to total)
+        while (samples.size > 2 && now - samples.first().first > 5_000) samples.removeFirst()
+        val (t0, b0) = samples.first()
+        val dt = now - t0
+        return if (dt < 500) value.bytesPerSecond else ((total - b0) * 1000 / dt).coerceAtLeast(0)
+    }
+
+    fun emit(force: Boolean = false) {
+        val now = clock()
+        val snapshot = synchronized(lock) {
+            if (!force && now - lastEmit < 250) return
+            lastEmit = now
+            value
+        }
+        listener.onProgress(snapshot)
+    }
 }
