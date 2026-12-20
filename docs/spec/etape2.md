@@ -94,12 +94,12 @@ fonctions non suspendues du dépôt ne bloquent jamais (elles lancent dans `appS
 
 ---
 
-## 3. Base Room (v1, `allsync.db`)
+## 3. Base Room (v2, `allsync.db`)
 
 Conventions : dates en **ms epoch UTC** (Long), énumérations en TEXT (nom Kotlin, relu avec repli prudent `enumOr`),
 chemins de stockage absolus (`/DCIM`) dans `storages`/`jobs`, chemins **relatifs à la racine du job** (`2026/IMG.jpg`,
 sans `/` initial) dans `job_file_state`, `run_items`, `conflicts`. Code : `data/db/Entities.kt`, `Daos.kt`,
-`AllSyncDatabase.kt`, `Mappers.kt` ; schéma exporté : `app/schemas/com.allsync.data.db.AllSyncDatabase/1.json`.
+`AllSyncDatabase.kt`, `Mappers.kt` ; schémas exportés : `app/schemas/com.allsync.data.db.AllSyncDatabase/1.json` (v0.1) et `2.json` (actuel).
 
 ### 3.1 `storages`
 `id` PK auto, `type` (StorageType), `name`, `host`, `port`, `username`, `share` (partage SMB ou chemin de base WebDAV),
@@ -109,17 +109,25 @@ sans `/` initial) dans `job_file_state`, `run_items`, `conflicts`. Code : `data/
 Le stockage « Téléphone » est créé au premier lancement par `RealRepository` et ne se supprime pas.
 
 ### 3.2 `jobs`
-`id`, `name`, `source_storage_id`/`destination_storage_id` (FK **RESTRICT** → un stockage utilisé ne se supprime
-pas), `source_path`, `destination_path`, `mode`, `enabled`, `scheduled`, `interval_minutes`, `wifi_only`,
+Un job a **un dossier distant** (SMB, SFTP, WebDAV, FTP — jamais le téléphone) et **un dossier local** (toujours le
+téléphone), et une **méthode** parmi 7 (§5.3).
+`id`, `name`, `remote_storage_id`/`local_storage_id` (FK **RESTRICT** → un stockage utilisé ne se supprime
+pas), `remote_path`, `local_path`, `method` (`SyncMethod` : TwoWay, SendOnly, SendThenDelete, SendMirror,
+ReceiveOnly, ReceiveThenDelete, ReceiveMirror ; défaut d'un nouveau job : SendOnly), `invalid_reason` (null, ou
+`JobInvalidReason` BothOnPhone / BothRemote : job v0.1 aux deux dossiers du même genre, gardé mais **désactivé**, à
+recréer ; le moteur refuse de l'exécuter, `RunFailure.Unexpected("job-invalid")`), `enabled`, `scheduled`, `interval_minutes`, `wifi_only`,
 `charging_only`, `on_new_file`, `include_globs`/`exclude_globs` (un motif par ligne), `conflict_policy`,
 `keep_versions` (0–10), `compare_by_hash`, `notify_when`, `position`, `created_at`, `last_run_id`, `last_run_at`,
-`last_success_at`, `next_run_at` (écrit par le planificateur). Changer source ou destination d'un job **vide son état**
-(`job_file_state`) et ses conflits (`RealRepository.saveJob`).
+`last_success_at`, `next_run_at` (écrit par le planificateur). Changer le dossier distant ou local d'un job **vide son
+état** (`job_file_state`) et ses conflits (`RealRepository.saveJob`) ; changer seulement la méthode le garde (l'état est
+rangé par côté local / distant, pas par sens). `saveJob` recalcule `invalid_reason` d'après le type des deux stockages
+et un job invalide ne se réactive pas (`setJobEnabled`).
 
 ### 3.3 `job_file_state` — l'état de la dernière synchro réussie
 PK (`job_id`, `key`), FK job CASCADE. `key` = `StoragePaths.matchKey(relatif, insensibleCasse)` (NFC, minuscules si un
 des deux côtés est insensible à la casse), `path` (casse d'origine), `is_directory`, `src_size`, `src_modified`,
-`src_hash`, `src_etag`, `dst_size`, `dst_modified`, `dst_hash`, `dst_etag`, `synced_at`.
+`src_hash`, `src_etag`, `dst_size`, `dst_modified`, `dst_hash`, `dst_etag`, `synced_at`. Depuis la v2, **`src_*` =
+côté local (téléphone) et `dst_*` = côté distant**, quelle que soit la méthode.
 Écrite **chemin par chemin**, seulement quand les deux côtés sont identiques après l'action (copie vérifiée, ou
 `RecordState`). C'est la base « avant » de la comparaison à trois points.
 
@@ -141,8 +149,8 @@ Le plan complet est écrit (Pending) **avant** le premier transfert. À la fin d
 les Failed (détail « 12 fichiers non copiés »).
 
 ### 3.6 `conflicts`
-`id`, `job_id` (FK CASCADE), `key` (unique par job), `path`, `reason` (ConflictReason), tailles/dates des deux côtés,
-`choice` (null = « À trancher »), `detected_at`, `run_id`. Un conflit vit jusqu'à ce qu'il soit appliqué (supprimé par
+`id`, `job_id` (FK CASCADE), `key` (unique par job), `path`, `reason` (ConflictReason), tailles/dates des deux côtés
+(`src_*` = local, `dst_*` = distant), `choice` (null = « À trancher », sinon `ConflictChoice` Local / Remote / Both), `detected_at`, `run_id`. Un conflit vit jusqu'à ce qu'il soit appliqué (supprimé par
 le moteur) ou que sa cause disparaisse (les deux côtés redeviennent identiques).
 
 ### 3.7 Pas de table d'alertes
@@ -152,8 +160,30 @@ Les alertes sont **calculées** (`AlertRules`), donc elles disparaissent seules.
 ### 3.8 Migrations
 `exportSchema = true` dans `app/schemas` (plugin `androidx.room3`). **Jamais** de `fallbackToDestructiveMigration`.
 Toute évolution = `version + 1`, `Migration` écrite à la main ajoutée à `AllSyncDatabase.MIGRATIONS`, test de migration.
-Pendant l'étape 2 le schéma v1 est **gelé** : on peut ajouter des requêtes aux DAO, pas de colonnes ni de tables (si un
-lot en a besoin, il le note dans ses questions ; l'intégration fera une v2).
+La v0.1 est publiée avec le schéma v1 : ses bases doivent passer en v2 sans rien perdre.
+
+**v1 → v2** (`data/db/Migration1To2.kt`, testée par `Migration1To2Test` avec `MigrationTestHelper` de
+`androidx.room3:room3-testing`, qui lit les schémas dans les assets de la variante debug). Aucune table n'est recréée
+(un `DROP TABLE jobs` viderait en cascade état, historique et conflits) : `ALTER TABLE … RENAME COLUMN` / `ADD COLUMN`
+puis des `UPDATE`. Conversion des jobs (même règle, `LegacyJobs`, pour l'import d'un export JSON version 1) :
+
+| v1 (source → destination) | v2 |
+|---|---|
+| Bidirectionnel | À double sens (TwoWay) |
+| Sauvegarde téléphone → distant | Envoyer uniquement (SendOnly) |
+| Sauvegarde distant → téléphone | Réception uniquement (ReceiveOnly), « échangé » |
+| Miroir téléphone → distant | Envoi miroir (SendMirror) |
+| Miroir distant → téléphone | Réception miroir (ReceiveMirror), « échangé » |
+| téléphone ↔ téléphone / distant ↔ distant | gardé, `invalid_reason` BothOnPhone / BothRemote, `enabled = 0`, `next_run_at = NULL` |
+
+1. `jobs` : `source_*` → `local_*`, `destination_*` → `remote_*`, `mode` → `method` ; pour un job « échangé » (source v1 =
+   le distant), local et distant sont permutés ; `SourceWins` / `DestinationWins` → `LocalWins` / `RemoteWins` selon le
+   côté qui gagnait ; index `index_jobs_remote_storage_id` / `index_jobs_local_storage_id`.
+2. `job_file_state` : **gardé** (pas de recopie au premier passage v2) ; pour un job échangé, `src_*` ↔ `dst_*`.
+3. `conflicts` : tailles/dates permutées pour un job échangé ; choix `Source` / `Destination` → `Local` / `Remote`.
+4. `runs` : `sent`/`received`, `sent_bytes`/`received_bytes`, `source_bytes`/`destination_bytes` permutés pour un job
+   échangé (historique juste). Les exécutions non finies (Running/Paused/Interrupted) passent en Cancelled : leur plan
+   suit l'ancien sens ; leurs `run_items` sont supprimés sauf les Failed. Les fichiers déjà copiés et leur état restent.
 
 ---
 
@@ -277,16 +307,25 @@ API figée : `sync/SyncApi.kt` (`SyncEngine`, `SyncRequest`, `SyncPlan`, `Planne
 `SyncPhase`, `RunState`, `SyncProgress`, `SyncOutcome`, `SyncListener`, `RunControl`, `StopReason`).
 Implémentation : `sync/DefaultSyncEngine(db, clients, clock)`.
 
+**Orientation fixe** : le moteur range toujours le dossier **local** (téléphone) en « source » (S, `src`) et le dossier
+**distant** en « destination » (D, `dst`), pour les 7 méthodes. `CopyToDestination` = envoyer, `CopyToSource` =
+recevoir, `MoveToDestination` / `MoveToSource` = envoyer / recevoir puis supprimer chez l'expéditeur. Les méthodes de
+réception sont décidées **en miroir** (`Decisions.decide`) : on retourne la situation (S ↔ D), la politique
+(« Téléphone gagne » ↔ « Stockage gagne »), le choix et le côté le plus récent, on décide comme la méthode d'envoi
+équivalente, puis on retourne l'action. Un job invalide (`invalid_reason`, dossier local hors téléphone ou distant sur
+le téléphone) est refusé sans créer d'exécution.
+
 ### 5.1 Étapes d'une exécution
 
 1. **Reprise ?** `runs.unfinishedForJob(jobId)` : s'il y a une exécution Running/Paused/Interrupted de moins de 24 h et
    la même `jobSignature`, on la reprend (§5.9) ; sinon on la passe en Cancelled et on repart.
 2. **Connecting** : ouvre un client par côté (`clients.create`), `testConnection()` des deux ; met à jour
    `storages` (`markOnline` avec l'espace / `markFailed`). Erreur de connexion → `Failed` avec `RunFailure` (§5.10).
-3. Vérifie que les **racines** existent des deux côtés. Racine source absente → `FolderMissing` (jamais créer une
-   source vide puis tout supprimer en face). Racine destination absente → créée seulement si l'état du job est vide
-   (premier passage) ; sinon `FolderMissing` (le dossier a disparu : on n'en recrée pas un vide qui ferait tout
-   recopier ou, en Bidirectionnel, tout supprimer à la source).
+3. Vérifie que les **racines** existent des deux côtés. Racine du côté qui envoie (le téléphone pour À double sens et
+   les envois, le distant pour les réceptions) absente → `FolderMissing` (jamais créer un côté vide puis tout supprimer
+   en face). Racine de l'autre côté absente → créée seulement au premier passage (état du job vide ; pour « … puis
+   supprimer », dont l'état est vide après chaque passage : aucune synchro réussie encore) ; sinon `FolderMissing` (le
+   dossier a disparu : on n'en recrée pas un vide qui ferait tout recopier ou, en À double sens, tout supprimer).
 4. **Scanning** : parcours récursif des deux côtés avec `list` (largeur d'abord, 4 dossiers listés en parallèle au plus
    par client sauf FTP : 1), en sautant `.allsync/`, les `…allsync-part` et les dossiers exclus par les filtres
    (§5.4). Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
@@ -323,30 +362,68 @@ Pour chaque clé : `S` = entrée source, `D` = entrée destination, `B` = état 
 Fichier d'un côté et dossier de l'autre sous la même clé → conflit `ModifiedBothSides`, jamais résolu automatiquement
 sauf choix explicite. `RenamedOnDestination` n'est pas détecté à l'étape 2 (un renommage = suppression + création).
 
-### 5.3 Table de décision par mode
+### 5.3 Table de décision par méthode
 
-| Situation | Miroir (S → D, D = copie exacte) | Bidirectionnel | Sauvegarde (S → D, ne supprime jamais) |
-|---|---|---|---|
-| nouveau / modifié côté S | CopyToDestination | CopyToDestination | CopyToDestination |
-| nouveau côté D | DeleteOnDestination (version gardée) | CopyToSource | rien (ignoré, compté « inchangé ») |
-| modifié côté D, S inchangé | CopyToDestination (D réécrit, version gardée) | CopyToSource | rien (on ne réécrit pas une modif de D si S n'a pas changé) |
-| supprimé côté S | DeleteOnDestination (version gardée) | DeleteOnDestination (version gardée) | rien ; l'état est oublié |
-| supprimé côté D | CopyToDestination | DeleteOnSource (version gardée **côté source** dans `.allsync/`) | CopyToDestination |
-| conflit `ModifiedBothSides` | **pas de conflit** : S gagne (CopyToDestination, version D gardée) | politique (§5.5) | politique (§5.5), où « Stockage gagne » = ne rien faire |
-| conflit `DeletedOnOneSide` (S supprimé, D modifié) | DeleteOnDestination (version gardée) | politique | rien |
-| conflit `DeletedOnOneSide` (D supprimé, S modifié) | CopyToDestination | politique | CopyToDestination |
-| dossier vide nouveau côté S | MkdirOnDestination | MkdirOnDestination | MkdirOnDestination |
-| dossier nouveau côté D | DeleteOnDestination (après son contenu) | MkdirOnSource | rien |
-| identique / convergé | RecordState | RecordState | RecordState |
+Les 7 méthodes (`SyncMethod`, libellés exacts de l'interface) :
+
+| Méthode | Sens | Supprime ? |
+|---|---|---|
+| À double sens (TwoWay) | téléphone ↔ distant | oui, dans les deux sens (version gardée) |
+| Envoyer uniquement (SendOnly, défaut) | téléphone → distant | jamais ; une modification faite seulement sur le distant n'est pas écrasée |
+| Envoyer puis supprimer (SendThenDelete) | téléphone → distant | sur le téléphone, après copie vérifiée |
+| Envoi miroir (SendMirror) | téléphone → distant, le distant devient identique | sur le distant (version gardée) |
+| Réception uniquement (ReceiveOnly) | distant → téléphone | jamais |
+| Réception puis suppression (ReceiveThenDelete) | distant → téléphone | sur le distant, après copie vérifiée |
+| Réception miroir (ReceiveMirror) | distant → téléphone, le téléphone devient identique | sur le téléphone (version gardée) |
+
+Méthodes d'envoi (S = téléphone envoie, D = distant reçoit), politique « Me demander ». Les réceptions sont exactement la
+colonne d'envoi correspondante lue en miroir (S ↔ D, `CopyToDestination` ↔ `CopyToSource`, etc. ; test
+`DecisionsTest` « une méthode de réception est exactement sa méthode d'envoi retournée »).
+
+| Situation | Envoi miroir | À double sens | Envoyer uniquement | Envoyer puis supprimer |
+|---|---|---|---|---|
+| nouveau / modifié côté S | CopyToDestination | CopyToDestination | CopyToDestination | MoveToDestination |
+| nouveau côté D | DeleteOnDestination (version gardée) | CopyToSource | rien (compté « inchangé ») | rien |
+| modifié côté D, S inchangé | CopyToDestination (D réécrit, version gardée) | CopyToSource | rien | **conflit** (politique) |
+| supprimé côté S | DeleteOnDestination (version gardée) | DeleteOnDestination (version gardée) | rien ; état oublié | rien ; état oublié |
+| supprimé côté D | CopyToDestination | DeleteOnSource (version gardée côté S) | CopyToDestination | MoveToDestination |
+| `ModifiedBothSides` (dont créé des deux côtés, différent) | pas de conflit : S gagne | politique (§5.5) | politique, « Stockage gagne » = rien | politique (rien n'est supprimé sans arbitrage) |
+| `DeletedOnOneSide` (S supprimé, D modifié) | DeleteOnDestination | politique | rien | rien |
+| `DeletedOnOneSide` (D supprimé, S modifié) | CopyToDestination | politique | CopyToDestination | MoveToDestination |
+| dossier nouveau côté S | MkdirOnDestination | MkdirOnDestination | MkdirOnDestination | MkdirOnDestination |
+| dossier nouveau côté D | DeleteOnDestination (après son contenu) | MkdirOnSource | rien | rien |
+| identique / convergé | RecordState | RecordState | RecordState | fichier : MoveToDestination (vérifier puis supprimer seulement) ; dossier : rien |
+| fichier contre dossier | conflit | conflit | conflit | conflit |
+
+**« … puis supprimer » / « … puis suppression »** (`DefaultSyncEngine.moveAction`) :
+- copie sûre (§5.7), puis **revérification** du fichier reçu (taille ; SHA-256 des deux côtés avec « Comparer par
+  empreinte ») avant de supprimer chez l'expéditeur ; l'expéditeur est restatté juste avant : modifié pendant l'envoi →
+  gardé, conflit à la synchro suivante ;
+- le receveur a **déjà une autre version** (créée ou modifiée de son côté) → conflit, **rien n'est supprimé** ; « Téléphone
+  gagne » / « Stockage gagne » / « Garder les deux » s'appliquent comme en Envoyer uniquement (la version écartée chez
+  le receveur part dans `.allsync/versions`) ;
+- déjà présent et identique (même taille et date, même empreinte avec l'option) → vérification puis suppression seule,
+  sans recopie (non compté « envoyé ») ;
+- pas d'état gardé : après la suppression, l'état du fichier est oublié (le receveur garde le fichier, la suite le voit
+  « nouveau côté D » = rien) ;
+- **coupure** entre la copie et la suppression : l'état est écrit avant la suppression ; à la reprise (même plan) ou à
+  la synchro suivante (fichier « identique »), on vérifie puis on supprime, sans recopier ;
+- les sous-dossiers vidés par les suppressions sont retirés en fin d'exécution (les plus profonds d'abord, seulement
+  s'ils sont vides) ; **jamais la racine du job**, ni `.allsync/` ; un dossier déjà vide avant n'est pas touché.
 
 Garde-fous **obligatoires** (refus de l'exécution → `Failed` avec `Unexpected("garde-fou …")`, rien n'est touché,
 l'utilisateur relance après vérification) :
-- **Suppression massive** : si le plan supprime > 50 % des fichiers connus d'un côté **et** > 100 fichiers (ou toute
-  la destination), on ne l'exécute pas sans confirmation explicite (à l'étape 2 : l'Analyse montre le nombre, et
-  « Synchroniser N fichiers » depuis l'Analyse vaut confirmation ; une synchro automatique, elle, s'arrête).
+- **Suppression massive** (À double sens et miroirs) : si le plan supprime > 50 % des fichiers connus d'un côté **et**
+  > 100 fichiers (ou tout un côté), on ne l'exécute pas sans confirmation explicite (« Synchroniser N fichiers » depuis
+  l'Analyse vaut confirmation ; une synchro automatique, elle, s'arrête). Message : « … sur le stockage distant » ou
+  « … sur le téléphone ». Les suppressions après transfert de « … puis supprimer » n'y sont **pas** soumises (elles
+  suivent une copie vérifiée) ; le garde-fou « côté vide » non plus (un téléphone vidé par la méthode est normal).
 - **Côté vide** : liste vide d'un côté alors que l'état en connaît > 0 fichiers → on suppose un montage ou un partage
   absent : `FolderMissing`, rien n'est supprimé.
-- Sauvegarde : aucune action Delete* n'est jamais produite (assertion).
+- Chaque suppression est revérifiée à l'exécution contre la méthode (`allowed`) : `DeleteOnDestination` seulement en
+  À double sens / Envoi miroir, `DeleteOnSource` seulement en À double sens / Réception miroir, `MoveTo*` seulement pour
+  la méthode « … puis supprimer » du même sens. Envoyer / Réception uniquement : aucune suppression ni déplacement
+  (assertion, `DecisionsTest`).
 - Jamais d'écriture ni de suppression hors de la racine du job, jamais dans `.allsync/` sauf la gestion des versions.
 
 ### 5.4 Filtres glob
@@ -367,12 +444,13 @@ Choix par conflit (`conflicts.choice`, écran Analyse) prioritaire ; sinon la po
 |---|---|
 | Ask (« Me demander ») | `Conflict` : rien n'est touché, le conflit reste « À trancher » (Analyse, alerte tableau de bord). |
 | NewestWins | la date la plus récente gagne ; égalité → Ask. Une suppression n'est jamais « plus récente » : `DeletedOnOneSide` → Ask. |
-| SourceWins (« Téléphone gagne ») | copie S → D (ou suppression côté D si S supprimé), version gardée. |
-| DestinationWins (« Stockage gagne ») | copie D → S en Bidirectionnel (ou suppression côté S) ; en Sauvegarde/Miroir : rien. |
-| KeepBoth (« Garder les deux ») | `KeepBoth` : la version D est renommée `nom (conflit AAAA-MM-JJ HHmm).ext` (date de la version D, heure locale, suffixe ` 2`, ` 3`… si pris) ; puis S → D sous le nom d'origine ; en Bidirectionnel, la copie renommée est aussi copiée côté S. Supprimé d'un côté → on recopie la version restante (pas de perte). |
+| LocalWins (« Téléphone gagne ») | la version du téléphone part vers le distant (ou suppression côté distant si supprimée sur le téléphone), version gardée ; en Réception uniquement / puis suppression : rien. |
+| RemoteWins (« Stockage gagne ») | la version du distant vient sur le téléphone (ou suppression côté téléphone) en À double sens et en réception ; en Envoyer uniquement / puis supprimer : rien. |
+| KeepBoth (« Garder les deux ») | `KeepBoth` : la version D est renommée `nom (conflit AAAA-MM-JJ HHmm).ext` (date de la version D, heure locale, suffixe ` 2`, ` 3`… si pris) ; puis S → D sous le nom d'origine ; en À double sens, la copie renommée est aussi copiée côté S. En réception, c'est la version du téléphone qui est renommée (miroir). Avec « … puis supprimer », l'original est ensuite supprimé chez l'expéditeur. Supprimé d'un côté → on recopie la version restante (pas de perte). |
 
-Choix explicites : `Source` = SourceWins, `Destination` = DestinationWins (même en Miroir/Sauvegarde : c'est l'utilisateur
-qui décide, D → S autorisé), `Both` = KeepBoth. Un conflit appliqué est supprimé de la table ; un conflit dont les deux
+Choix explicites : `Local` = LocalWins, `Remote` = RemoteWins (même en Envoyer / Réception uniquement : c'est
+l'utilisateur qui décide, la copie dans l'autre sens est alors autorisée), `Both` = KeepBoth. Les miroirs n'ont pas de
+conflit (sauf fichier contre dossier). Un conflit appliqué est supprimé de la table ; un conflit dont les deux
 côtés sont redevenus identiques aussi.
 
 ### 5.6 Ordre du plan
@@ -551,16 +629,18 @@ Notes : section `<!-- fr …-->` ou corps. Aucune publication de release sans le
 
 ### 10.2 Export / import JSON (lot E, `JsonConfigTransfer`)
 ```json
-{ "format": "allsync-config", "version": 1, "exportedAt": "2026-12-20T21:30:00Z",
+{ "format": "allsync-config", "version": 2, "exportedAt": "2026-12-20T21:30:00Z",
   "settings": { "theme": "System", "dynamicColor": true, "backgroundSync": true, "mobileData": "Never", "notifyIssues": true },
   "storages": [ { "ref": "s1", "type": "SMB", "name": "NAS", "host": "nas.local", "port": 445, "username": "thomas",
                   "share": "photos", "domain": null, "secure": false, "implicitTls": false, "passiveMode": true, "auth": "Password" } ],
-  "jobs": [ { "name": "Photos", "source": { "storage": "phone", "path": "/DCIM" }, "destination": { "storage": "s1", "path": "/Photos" },
-              "mode": "Sauvegarde", "enabled": true, "triggers": { … }, "filters": { "include": [], "exclude": [] }, "options": { … } } ] }
+  "jobs": [ { "name": "Photos", "remote": { "storage": "s1", "path": "/Photos" }, "local": { "storage": "phone", "path": "/DCIM" },
+              "method": "SendOnly", "enabled": true, "triggers": { … }, "filters": { "include": [], "exclude": [] }, "options": { … } } ] }
 ```
 Jamais : mot de passe, clé, empreinte épinglée, historique, état de synchro. Import : ajoute (ne remplace pas), noms en
 double suffixés « (2) », « phone » = stockage Téléphone local, stockages importés sans secret → listés dans
-`ImportResult.storagesNeedingSecret`. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
+`ImportResult.storagesNeedingSecret`. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
+converti comme la migration de la base (§3.8, `LegacyJobs`) ; un job aux deux dossiers du même genre est importé
+désactivé, à recréer. « Nouveau fichier » n'est gardé que pour une méthode qui envoie depuis le téléphone. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
 
 ### 10.3 CSV (fait, `data/HistoryCsv.kt`)
 Colonnes Q51, `;`, UTF-8 avec BOM, CRLF ; « Enregistrer sous » (`ACTION_CREATE_DOCUMENT`, `text/csv`).
@@ -759,14 +839,19 @@ Réglages › À propos.
 ### 13.3 Tests de bout en bout (`app/src/test/java/com/allsync/e2e/`)
 Un vrai job « Téléphone » (dossier temporaire servi par `LocalStorageClient`) → serveur, à travers `RealRepository`,
 Room, `DefaultSyncEngine`, `InProcessSyncLauncher` et le vrai client, avec le test de connexion et l'acceptation de
-l'empreinte comme dans « Ajouter un stockage ». Mêmes cinq scénarios pour chaque protocole :
-1. Bidirectionnel : première synchro, changements des deux côtés, synchro sans rien à faire, conflit « À trancher »
+l'empreinte comme dans « Ajouter un stockage ». Mêmes huit scénarios pour chaque protocole :
+1. À double sens : première synchro, changements des deux côtés, synchro sans rien à faire, conflit « À trancher »
    (rien d'écrasé), « Les deux » tranché puis synchronisé ;
-2. Miroir : suppression propagée, modification côté destination remplacée, anciennes versions dans `.allsync/`;
-3. Sauvegarde : rien n'est supprimé, une modification faite seulement côté destination n'est pas écrasée ;
-4. Reprise : exécution arrêtée par le système après quelques fichiers (`Interrupted`), puis reprise sous le même
+2. Envoi miroir : suppression propagée, modification côté serveur remplacée, anciennes versions dans `.allsync/`;
+3. Envoyer uniquement : rien n'est supprimé, une modification faite seulement côté serveur n'est pas écrasée ;
+4. Envoyer puis supprimer : envoyé puis supprimé du téléphone, sous-dossier vidé retiré, racine gardée ; autre
+   version déjà sur le serveur = conflit, rien de supprimé ;
+5. Réception puis suppression : reçu puis supprimé du serveur, sous-dossier vidé retiré, racine gardée ;
+6. Réception miroir : le téléphone redevient identique au serveur (suppressions et modifications du téléphone
+   annulées, versions gardées sur le téléphone), le serveur n'est pas touché ;
+7. Reprise : exécution arrêtée par le système après quelques fichiers (`Interrupted`), puis reprise sous le même
    run jusqu'à `Success`, sans reste `.allsync-part` ;
-5. Analyse : n'écrit rien, puis « Synchroniser » réutilise son plan.
+8. Analyse : n'écrit rien, puis « Synchroniser » réutilise son plan.
 
 Serveurs : SFTP = Apache MINA SSHD embarqué ; FTP, FTPS explicite et implicite = Apache FtpServer embarqué ;
 WebDAV = wsgidav (chemin `/remote.php/dav/files/thomas`, Digest), ignoré s'il n'est pas installé ; SMB = Samba réel
