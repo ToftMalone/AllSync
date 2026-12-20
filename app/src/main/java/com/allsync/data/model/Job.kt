@@ -97,6 +97,8 @@ data class Job(
     val lastRunId: Long? = null,
     val pendingConflicts: Int = 0,
     val nextRunAt: LocalDateTime? = null,
+    /** Faux après « Désactiver » (menu ⋮ du Détail) : plus de planification ni de déclencheur, le bouton reste. */
+    val enabled: Boolean = true,
 ) {
     fun endpoint(side: Side): Endpoint = if (side == Side.Source) source else destination
 

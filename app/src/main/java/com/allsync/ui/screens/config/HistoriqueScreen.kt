@@ -317,7 +317,8 @@ private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): St
                     if (retry != null) stringResource(R.string.cfg_history_auth_retry, name, retry)
                     else stringResource(R.string.cfg_history_auth, name)
                 }
-                null -> stringResource(R.string.cfg_history_failed)
+                // Les autres causes (étape 2) auront leur texte avec le tableau de bord.
+                else -> stringResource(R.string.cfg_history_failed)
             }
         }
     }

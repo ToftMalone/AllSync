@@ -37,4 +37,14 @@ data class FolderEntry(
 }
 
 /** Un appareil trouvé sur le réseau local (Premier stockage, « Chercher sur le réseau local »). */
-data class DiscoveredDevice(val name: String, val type: StorageType, val host: String)
+data class DiscoveredDevice(
+    val name: String,
+    val type: StorageType,
+    val host: String,
+    /** Port annoncé (mDNS) ou trouvé ouvert ; null = port par défaut du type. */
+    val port: Int? = null,
+    /** Chemin annoncé (TXT `path=` de `_webdav._tcp`), ou null. */
+    val path: String? = null,
+    /** HTTPS / FTPS déjà détecté. */
+    val secure: Boolean = false,
+)

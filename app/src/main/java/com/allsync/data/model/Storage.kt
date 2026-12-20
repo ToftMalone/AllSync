@@ -3,7 +3,14 @@ package com.allsync.data.model
 import java.time.LocalDateTime
 
 /** Joignabilité d'un stockage, testée à l'ouverture de l'onglet Stockages. */
-enum class StorageStatus { Online, Offline, Unknown }
+enum class StorageStatus {
+    Online,
+    Offline,
+    Unknown,
+
+    /** Joignable, mais identifiants refusés (« Erreur d'identification »). */
+    AuthError,
+}
 
 /** Comment AllSync s'identifie auprès d'un stockage distant. */
 enum class StorageAuth { None, Password, SshKey }
@@ -15,6 +22,14 @@ enum class StorageAuth { None, Password, SshKey }
  * @property share partage SMB ou chemin de base WebDAV (« /remote.php/dav/files/… »), null sinon.
  * @property secure FTPS pour FTP, HTTPS pour WebDAV.
  * @property lastSeenAt dernière fois que le stockage a répondu (« vu il y a 3 jours »).
+ * @property domain domaine Windows (SMB), facultatif.
+ * @property implicitTls FTPS implicite (port 990) plutôt qu'explicite (AUTH TLS) ; sans effet si [secure] est faux.
+ * @property passiveMode FTP passif (par défaut) ou actif.
+ * @property pinnedFingerprint empreinte SHA-256 de la clé d'hôte SSH ou du certificat TLS acceptée au premier contact
+ *   (« SHA256:… » pour SSH, hex séparé par « : » pour TLS) ; null tant que rien n'a été accepté.
+ * @property offlineSince début de l'indisponibilité en cours (null si joignable ou jamais testé).
+ * @property alertIgnoredAt « Ignorer » touché sur l'alerte « injoignable » du tableau de bord ; remis à null dès que le
+ *   stockage répond de nouveau.
  */
 data class Storage(
     val id: Long,
@@ -30,6 +45,12 @@ data class Storage(
     val totalBytes: Long? = null,
     val status: StorageStatus = StorageStatus.Unknown,
     val lastSeenAt: LocalDateTime? = null,
+    val domain: String? = null,
+    val implicitTls: Boolean = false,
+    val passiveMode: Boolean = true,
+    val pinnedFingerprint: String? = null,
+    val offlineSince: LocalDateTime? = null,
+    val alertIgnoredAt: LocalDateTime? = null,
 ) {
     /** Part occupée (0..1) quand le stockage donne sa capacité. */
     val usedFraction: Float?

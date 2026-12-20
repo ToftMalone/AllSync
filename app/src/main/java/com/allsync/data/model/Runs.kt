@@ -37,6 +37,12 @@ data class SyncRun(
     val destinationBytes: Long,
     val paused: Boolean = false,
     val activity: List<ActivityItem> = emptyList(),
+    /** Étape en cours (« Connexion… », « Comparaison… ») ; Transferring une fois le plan fait. */
+    val phase: com.allsync.sync.SyncPhase = com.allsync.sync.SyncPhase.Transferring,
+    val deletedFiles: Int = 0,
+    val errors: Int = 0,
+    val totalBytes: Long = 0,
+    val doneBytes: Long = 0,
 ) {
     /** Avancement 0..1. */
     val fraction: Float get() = if (totalFiles == 0) 1f else doneFiles.toFloat() / totalFiles
@@ -55,7 +61,60 @@ sealed interface RunFailure {
 
     /** Identifiants refusés. */
     data class AuthRejected(val storageId: Long) : RunFailure
+
+    /** Clé d'hôte SSH ou certificat TLS différent de celui accepté : rien n'est transféré (sécurité). */
+    data class IdentityChanged(val storageId: Long) : RunFailure
+
+    /** Dossier du job introuvable d'un côté (supprimé, partage renommé, clé débranchée…). */
+    data class FolderMissing(val storageId: Long, val path: String) : RunFailure
+
+    /** Plus de place sur le stockage. */
+    data class NoSpace(val storageId: Long) : RunFailure
+
+    /** Accès à tous les fichiers retiré au téléphone (MANAGE_EXTERNAL_STORAGE). */
+    data object AllFilesAccessMissing : RunFailure
+
+    /** Autorisation « Appareils à proximité / réseau local » refusée (Android 17). */
+    data object LocalNetworkDenied : RunFailure
+
+    /** Arrêtée par le système (limite de durée, contraintes perdues) sans pouvoir reprendre. */
+    data object Interrupted : RunFailure
+
+    /** Autre erreur ; [message] technique, montré seulement dans le détail. */
+    data class Unexpected(val message: String) : RunFailure
 }
+
+/** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */
+enum class RunTrigger {
+    /** « Synchroniser », « Tout lancer », « Synchroniser N fichiers ». */
+    Manual,
+
+    /** Planification périodique (WorkManager). */
+    Scheduled,
+
+    /** « À chaque nouveau fichier » (déclencheur de contenu). */
+    NewFile,
+
+    /** Nouvel essai automatique après un échec passager. */
+    Retry,
+
+    /** Reprise d'une synchro interrompue. */
+    Resume,
+    ;
+
+    val automatic: Boolean get() = this != Manual
+}
+
+/** Un fichier qu'une synchro n'a pas pu traiter (« 12 fichiers non copiés · accès refusé »). */
+data class FileError(
+    val path: String,
+    val kind: FileErrorKind,
+    /** Message technique (exception), montré seulement en détail. */
+    val message: String? = null,
+)
+
+/** Pourquoi un fichier n'a pas été copié. */
+enum class FileErrorKind { AccessDenied, NotFound, NoSpace, NameNotAllowed, TooLarge, Changed, Network, Other }
 
 /**
  * Une ligne d'historique, et le résultat d'une synchro (Synchro terminée).
@@ -81,6 +140,10 @@ data class HistoryEntry(
     val failure: RunFailure? = null,
     val retryAt: LocalDateTime? = null,
     val nextRunAt: LocalDateTime? = null,
+    /** Fichiers supprimés (Miroir : côté destination ; Bidirectionnel : des deux côtés). */
+    val deleted: Int = 0,
+    /** Erreurs de fichier les plus fréquentes, pour « accès refusé » (vide si [errors] = 0). */
+    val mainErrorKind: FileErrorKind? = null,
 ) {
     /** Fichiers transférés (« 296 fichiers »). */
     val files: Int get() = sent + received
