@@ -24,6 +24,14 @@ d'OnAir (couverts par des conditions d'attribution supplémentaires) : AllSync e
 - La préparer (numéro de version, notes de version, APK signé), puis demander :
   « Je publie la release vX.Y ? » et attendre un oui clair.
 - Un accord pour une release ne vaut pas pour la suivante.
+- Publication : le workflow `.github/workflows/release.yml` construit l'APK signé et publie la release
+  quand `.github/release-version` change (son contenu est le tag, ex. `v0.1`). `versionName` doit
+  correspondre au tag et `versionCode` augmenter à chaque release.
+- Notes de version : `.github/release-notes/vX.Y.md`, en français, sections dans cet ordre (sans les
+  sections vides) : `### ✨ Nouveautés`, `### 🐛 Résolutions de bugs`, `### 🧰 Autres` ; un émoji au début
+  de chaque point. Seulement ce qui est dans l'APK publié.
+- Secrets GitHub de signature (gérés par Thomas) : KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS,
+  KEY_PASSWORD. Les fichiers de clé ne vont jamais dans le dépôt.
 
 ## Questions
 
