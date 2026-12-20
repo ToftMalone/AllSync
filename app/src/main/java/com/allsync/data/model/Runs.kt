@@ -82,6 +82,11 @@ sealed interface RunFailure {
 
     /** Autre erreur ; [message] technique, montré seulement dans le détail. */
     data class Unexpected(val message: String) : RunFailure
+
+    companion object {
+        /** [Unexpected.message] d'un serveur FTPS qui exige la réutilisation de session TLS (texte dédié). */
+        const val TLS_SESSION_REUSE = "ftps-session-reuse"
+    }
 }
 
 /** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */

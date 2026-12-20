@@ -36,7 +36,9 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
         RunFailure.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
         RunFailure.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
         RunFailure.Interrupted -> stringResource(R.string.dash_failure_interrupted)
-        is RunFailure.Unexpected -> stringResource(R.string.dash_failure_unexpected)
+        is RunFailure.Unexpected ->
+            if (failure.message == RunFailure.TLS_SESSION_REUSE) stringResource(R.string.dash_failure_tls_reuse)
+            else stringResource(R.string.dash_failure_unexpected)
         null -> stringResource(R.string.cfg_history_failed)
     }
 }
@@ -75,7 +77,9 @@ internal fun storageErrorText(error: StorageError, name: String): String = when 
     StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, name)
     is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, name)
     is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, name)
-    is StorageError.TlsError -> stringResource(R.string.dash_error_tls, name)
+    is StorageError.TlsError ->
+        if (error.detail == StorageError.TlsError.SESSION_REUSE) stringResource(R.string.dash_error_tls_reuse, name)
+        else stringResource(R.string.dash_error_tls, name)
     is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), name)
     StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
     is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)

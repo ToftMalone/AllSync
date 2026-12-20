@@ -5,6 +5,7 @@ import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.contract.StorageClientContract
 import com.allsync.storage.tls.TestCertificates
@@ -12,6 +13,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.apache.commons.net.ftp.FTPClientConfig
+import org.apache.commons.net.ftp.parseUnixListing
 import org.junit.Test
 import java.io.File
 
@@ -83,6 +86,47 @@ open class FtpStorageClientTest : StorageClientContract() {
     @Test
     fun serverInfoIsTheBanner(): Unit = runBlocking {
         assertNotNull(client.testConnection().serverInfo)
+    }
+
+    @Test
+    fun lineBreaksInANameAreRefusedBeforeAnythingIsSent(): Unit = runBlocking {
+        put("/important.txt", "précieux")
+        expect<StorageError.NameNotAllowed> {
+            runBlocking { client.upload("/x\r\nDELE important.txt", java.io.ByteArrayInputStream(byteArrayOf(1))) }
+        }
+        expect<StorageError.NameNotAllowed> { runBlocking { client.stat("/Icon\r") } }
+        assertEquals("précieux", File(server.root, "important.txt").readText())
+        assertEquals(listOf("/important.txt"), client.list("/").map { it.path }) // canal de contrôle toujours en phase
+        assertTrue('\r' in client.capabilities.forbiddenNameChars && '\n' in client.capabilities.forbiddenNameChars)
+    }
+}
+
+/** Règles du client FTP sans serveur. */
+class FtpRulesTest {
+    @Test
+    fun anUnreadableListingLineFailsTheListingInsteadOfVanishing() {
+        val config = FTPClientConfig("").apply { unparseableEntries = true }
+        val lines = listOf(
+            "total 12",
+            "-rw-r--r--   1 u g   12 Dec 01 10:30 good.txt",
+            "drwxr-xr-x   2 u g 4096 déc. 01 10:30 Photos",
+            "-rw-r--r--   1 u g    3 Nov 30 09:00 iso.txt",
+        )
+        val e = runCatching { FtpStorageClient.checkedEntries(parseUnixListing(lines, config), "LIST", "/") }.exceptionOrNull()
+        assertTrue(e is StorageException && e.error is StorageError.Protocol)
+        val readable = parseUnixListing(lines.filter { "Photos" !in it }, config)
+        assertEquals(listOf("good.txt", "iso.txt"), FtpStorageClient.checkedEntries(readable, "LIST", "/").map { it.name })
+    }
+
+    @Test
+    fun tlsSessionReuseIsRecognised() {
+        assertTrue(FtpStorageClient.isTlsReuseRequired(522, "522 SSL connection failed: session reuse required"))
+        assertTrue(FtpStorageClient.isTlsReuseRequired(425, "425 Unable to build data connection: TLS session of data connection not resumed."))
+        assertTrue(!FtpStorageClient.isTlsReuseRequired(550, "550 No such file"))
+        assertEquals(
+            com.allsync.data.model.RunFailure.Unexpected(com.allsync.data.model.RunFailure.TLS_SESSION_REUSE),
+            com.allsync.sync.DefaultSyncEngine.failureOf(StorageError.TlsError(StorageError.TlsError.SESSION_REUSE), 1, null),
+        )
     }
 }
 

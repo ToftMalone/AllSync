@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
+import org.apache.commons.net.ftp.FTPClientConfig
 import org.apache.commons.net.ftp.FTPConnectionClosedException
 import org.apache.commons.net.ftp.FTPFile
 import org.apache.commons.net.ftp.FTPReply
@@ -65,7 +66,8 @@ class FtpStorageClient(
         resumeWrite = true,
         caseInsensitive = false,
         maxNameBytes = 255,
-        forbiddenNameChars = "/",
+        // Retour chariot, saut de ligne et NUL couperaient la commande en deux sur le canal de contrôle.
+        forbiddenNameChars = "/\r\n\u0000",
     )
     override val capabilities: StorageCapabilities get() = caps
 
@@ -96,6 +98,9 @@ class FtpStorageClient(
     // ---------------------------------------------------------------------------------------------------------------
 
     override suspend fun testConnection(): ConnectionInfo = withFtp("testConnection", "/", retry = false, fresh = true) { c ->
+        // FTPS : une connexion de données dès le test, pour signaler tout de suite un serveur qui exige la
+        // réutilisation de session TLS (sinon seule la première synchro échouerait).
+        if (trust != null) listRaw(c, StoragePaths.ROOT)
         ConnectionInfo(space = spaceWith(c, "/"), fingerprint = trust?.presented, serverInfo = serverInfo)
     }
 
@@ -192,6 +197,7 @@ class FtpStorageClient(
     override suspend fun rename(from: String, to: String, replace: Boolean) = withFtp("rename", from) { c ->
         val f = StoragePaths.normalize(from)
         val t = StoragePaths.normalize(to)
+        checkName(t)
         if (f == t) return@withFtp
         statWith(c, f) ?: throw StorageException(StorageError.NotFound(f))
         // RNTO écrase la cible sur la plupart des serveurs : on vérifie avant, et on ne remplace jamais.
@@ -234,6 +240,7 @@ class FtpStorageClient(
 
     private fun abs(path: String): String {
         val p = StoragePaths.normalize(path)
+        checkName(p)
         return if (home == "/") p else if (p == "/") home else home + p
     }
 
@@ -266,15 +273,21 @@ class FtpStorageClient(
             cwd?.let { c.changeWorkingDirectory(it) }
             return null
         }
-        val size = c.getSize(a)?.trim()?.toLongOrNull() ?: return null
+        val size = c.getSize(a)?.trim()?.toLongOrNull()
+        if (size == null) {
+            // 550 : lien cassé (cible absente), laissé de côté ; toute autre réponse fait échouer le listage.
+            if (c.replyCode == 550) return null
+            throw StorageException(replyError(c.replyCode, p, "SIZE", c.replyString))
+        }
         val mtime = c.getModificationTime(a)?.let(::parseMdtm)
         return RemoteEntry(p, false, size, mtime)
     }
 
     private fun listRaw(c: FTPClient, p: String): List<FTPFile> {
         if (!mlst) return listByList(c, p) ?: throw dirError(c, p, c.replyCode)
-        val files = c.mlistDir(abs(p)).filterNotNull().filter(::isChild)
+        val listed = c.mlistDir(abs(p))
         if (!FTPReply.isPositiveCompletion(c.replyCode)) throw dirError(c, p, c.replyCode)
+        val files = checkedEntries(listed, "MLSD", p).filter(::isChild)
         if (files.size <= 1 && p != StoragePaths.ROOT) {
             // Certains serveurs répondent 226 sans rien à un MLSD sur un dossier absent, ou listent le fichier lui-même.
             val self = statWith(c, p) ?: throw StorageException(StorageError.NotFound(p))
@@ -286,7 +299,11 @@ class FtpStorageClient(
         val hidden = (listByList(c, p) ?: emptyList()).filter { it.name.startsWith(".") && it.name !in known }
         if (hidden.isNotEmpty()) {
             mlsdShowsDotfiles = false
-            return files + hidden.mapNotNull { h -> c.mlistFile(abs(StoragePaths.join(p, h.name)))?.also { it.name = h.name } }
+            return files + hidden.map { h ->
+                val child = StoragePaths.join(p, h.name)
+                c.mlistFile(abs(child))?.also { it.name = h.name }
+                    ?: throw StorageException(replyError(c.replyCode, child, "MLST", c.replyString))
+            }
         }
         if (files.any { it.name.startsWith(".") }) mlsdShowsDotfiles = true
         return files
@@ -296,8 +313,9 @@ class FtpStorageClient(
     private fun listByList(c: FTPClient, p: String): List<FTPFile>? {
         if (!c.changeWorkingDirectory(abs(p))) return null
         val files = c.listFiles()
+        if (isTlsReuseRequired(c.replyCode, c.replyString) && trust != null) throw StorageException(replyError(c.replyCode, p, "LIST", c.replyString))
         if (!FTPReply.isPositiveCompletion(c.replyCode)) return null
-        return files.filterNotNull().filter(::isChild)
+        return checkedEntries(files, "LIST", p).filter(::isChild)
     }
 
     private fun isChild(f: FTPFile): Boolean {
@@ -356,6 +374,7 @@ class FtpStorageClient(
     ): T = withContext(Dispatchers.IO) {
         lock.withLock {
             if (closed) throw StorageException(StorageError.Io("Client fermé"))
+            checkName(path)
             if (streamOpen) throw StorageException(StorageError.Busy(path))
             if (storage.auth != StorageAuth.None && password == null) throw StorageException(StorageError.SecretMissing)
             try {
@@ -379,6 +398,12 @@ class FtpStorageClient(
             } catch (e: IOException) {
                 if (isConnectionLoss(e)) drop()
                 throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$name : ${e.message}"), e)
+            } catch (e: IllegalArgumentException) {
+                throw StorageException(StorageError.NameNotAllowed(path), e) // chemin refusé (« .. »)
+            } catch (e: RuntimeException) {
+                // commons-net (ParserInitializationException, réponse inattendue…) : le canal n'est plus sûr.
+                drop()
+                throw StorageException(StorageError.Protocol("$name : ${e.message ?: e::class.simpleName}"), e)
             }
         }
     }
@@ -399,6 +424,8 @@ class FtpStorageClient(
         } else {
             FTPClient()
         }
+        // Garder les lignes de LIST/MLSD illisibles (au lieu de les faire disparaître) pour pouvoir les refuser.
+        c.configure(FTPClientConfig("").apply { unparseableEntries = true })
         c.controlEncoding = "UTF-8"
         c.connectTimeout = 30_000
         c.defaultTimeout = 60_000
@@ -457,7 +484,12 @@ class FtpStorageClient(
         }
     }
 
-    private fun replyError(code: Int, path: String, op: String, reply: String?): StorageError = when (code) {
+    private fun replyError(code: Int, path: String, op: String, reply: String?): StorageError = when {
+        trust != null && isTlsReuseRequired(code, reply) -> StorageError.TlsError(StorageError.TlsError.SESSION_REUSE)
+        else -> replyCodeError(code, path, op, reply)
+    }
+
+    private fun replyCodeError(code: Int, path: String, op: String, reply: String?): StorageError = when (code) {
         421 -> StorageError.Unreachable("Service indisponible (421)")
         425, 426 -> StorageError.Unreachable("Connexion de données impossible ($code)")
         450 -> StorageError.Busy(path)
@@ -481,8 +513,29 @@ class FtpStorageClient(
             throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$path : ${e.message}"), e)
         }
 
-        override fun read(): Int = map { super.read() }.also { if (it < 0) eof = true }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = map { super.read(b, off, len) }.also { if (it < 0) eof = true }
+        override fun read(): Int = if (eof) -1 else map { super.read() }.also { if (it < 0) atEnd() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            if (eof) -1 else map { super.read(b, off, len) }.also { if (it < 0) atEnd() }
+
+        /**
+         * Fin des données : la réponse finale du serveur dit si le transfert est complet. Un 426/451 (connexion de
+         * données coupée, erreur de lecture) est une erreur de lecture, pas un fichier plus court.
+         */
+        private fun atEnd() {
+            if (eof) return
+            eof = true
+            done = true
+            val ok = try {
+                super.close()
+                c.completePendingCommand()
+            } catch (e: IOException) {
+                drop()
+                throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$path : ${e.message}"), e)
+            } finally {
+                streamOpen = false
+            }
+            if (!ok) throw StorageException(replyError(c.replyCode, path, "RETR", c.replyString))
+        }
 
         override fun close() {
             if (done) return
@@ -490,7 +543,6 @@ class FtpStorageClient(
             try {
                 super.close()
                 if (eof) {
-                    c.completePendingCommand()
                     streamOpen = false
                 } else {
                     synchronized(this@FtpStorageClient) { drop() } // abandon : la réponse du serveur n'est pas fiable
@@ -517,6 +569,31 @@ class FtpStorageClient(
     }
 
     companion object {
+        /** Refuse avant tout envoi un chemin qui injecterait une commande (`\r`, `\n`, NUL) sur le canal de contrôle. */
+        internal fun checkName(path: String) {
+            if (path.any { it == '\r' || it == '\n' || it == '\u0000' }) throw StorageException(StorageError.NameNotAllowed(path))
+        }
+
+        /**
+         * Les entrées d'un listage, sans en perdre une seule en silence : une ligne que commons-net n'a pas su lire
+         * (date dans une autre langue, format inconnu) fait échouer le listage, plutôt que d'en faire disparaître un
+         * fichier ou un dossier entier (que le Miroir supprimerait ensuite en face).
+         */
+        internal fun checkedEntries(files: Array<FTPFile?>?, op: String, path: String): List<FTPFile> {
+            val all = files?.filterNotNull().orEmpty()
+            val bad = all.firstOrNull { !it.isValid && !it.rawListing.isNullOrBlank() && !TOTAL_LINE.matches(it.rawListing.trim()) }
+            if (bad != null) throw StorageException(StorageError.Protocol("$op $path : ligne illisible « ${bad.rawListing.trim()} »"))
+            return all.filter { it.isValid }
+        }
+
+        private val TOTAL_LINE = Regex("""total\s+\d+""", RegexOption.IGNORE_CASE)
+
+        /** Code 522 / « session reuse » : le serveur FTPS exige la réutilisation de session TLS (vsftpd `require_ssl_reuse`). */
+        internal fun isTlsReuseRequired(code: Int, reply: String?): Boolean =
+            code == 522 || reply != null && TLS_REUSE.containsMatchIn(reply)
+
+        private val TLS_REUSE = Regex("session.*(reuse|resum)", RegexOption.IGNORE_CASE)
+
         private val MFMT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC)
 
         /** « 20261220143005 » ou « 20261220143005.123 » (UTC) → ms epoch. */

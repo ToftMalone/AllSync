@@ -47,6 +47,11 @@ sealed interface StorageError {
     /** Certificat TLS invalide pour une autre raison (expiré, mauvais nom) et non épinglé. */
     data class TlsError(val detail: String? = null) : StorageError {
         override val connectionLevel get() = true
+
+        companion object {
+            /** [detail] d'un serveur FTPS qui exige la réutilisation de session TLS (pas encore gérée, §12 Q14). */
+            const val SESSION_REUSE = "session-reuse"
+        }
     }
 
     /** Partage SMB introuvable ou URL de base WebDAV inexistante. */

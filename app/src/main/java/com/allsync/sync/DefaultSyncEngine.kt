@@ -1517,8 +1517,10 @@ class DefaultSyncEngine(
             is StorageError.Unreachable -> RunFailure.StorageUnreachable(storageId)
             StorageError.LocalNetworkDenied -> RunFailure.LocalNetworkDenied
             StorageError.AuthFailed, StorageError.SecretMissing -> RunFailure.AuthRejected(storageId)
-            is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged, is StorageError.TlsError ->
-                RunFailure.IdentityChanged(storageId)
+            is StorageError.TlsError ->
+                if (error.detail == StorageError.TlsError.SESSION_REUSE) RunFailure.Unexpected(RunFailure.TLS_SESSION_REUSE)
+                else RunFailure.IdentityChanged(storageId)
+            is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged -> RunFailure.IdentityChanged(storageId)
             is StorageError.ShareNotFound -> RunFailure.FolderMissing(storageId, path ?: error.share.orEmpty())
             is StorageError.NotFound -> RunFailure.FolderMissing(storageId, path ?: error.path)
             is StorageError.NotADirectory -> RunFailure.FolderMissing(storageId, path ?: error.path)
