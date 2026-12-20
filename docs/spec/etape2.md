@@ -650,24 +650,33 @@ Tests de bout en bout : §13.
 7. **Renommages** non détectés (suppression + copie) à l'étape 2. *Reco : plus tard.*
 8. **Parallélisme** : un fichier à la fois par job à l'étape 2. *Reco : 2–4 en parallèle plus tard (sauf FTP).*
 9. **`keepVersions = 0`** : aucune ancienne version, l'écrasement est définitif. *Reco : laisser 5 par défaut.*
+   **Fait** (validé) : 5 par défaut pour un nouveau job (modèle, entité, assistant et import).
 10. **Pause** : une synchro en pause garde son job UIDT ; au-delà de 30 min, faut-il l'interrompre (reprise plus tard) ?
     *Reco : non à l'étape 2.*
 
 Questions ajoutées par les lots (le choix prudent est appliqué) :
 
 11. **SMB sans chiffrement** (serveur qui le refuse, accès invité) : connexion en clair sans rien dire. *Reco : le
-    signaler dans le détail du stockage, sans bloquer.*
+    signaler dans le détail du stockage, sans bloquer.* **Fait** (validé) : « Connexion non chiffrée » sous le
+    formulaire du stockage pour SMB en clair (invité ou repli), FTP sans TLS et WebDAV en http ; l'enregistrement
+    reste possible. Le repli SMB exige désormais la signature.
 12. **Partage SMB interdit à ce compte** : traité comme identifiants refusés, la synchro s'arrête. *Reco : garder.*
 13. **SFTP, dossier de base** : `/` = dossier de connexion ; pas de champ dédié. *Reco : pas de champ pour l'instant.*
+    **Fait** (validé) : pas de champ ; une ligne d'aide le dit dans le formulaire SFTP, et le champ Partage SMB
+    explique « Partage ou Partage/sous-dossier ».
 14. **FTPS exigeant la réutilisation de session TLS** (vsftpd `require_ssl_reuse`, FileZilla Server) : non géré.
-    *Reco : message d'erreur clair à l'étape 2, correctif plus tard.*
+    *Reco : message d'erreur clair à l'étape 2, correctif plus tard.* **Fait** (validé) : le refus est reconnu
+    (`StorageError.TlsError(SESSION_REUSE)`, `RunFailure.TLS_SESSION_REUSE`) et expliqué en français ; la
+    réutilisation elle-même reste à faire.
 15. **FTP sans MLSD ni MDTM** : tolérance de 60 s. *Reco : accepter.*
 16. **« Les deux », nom déjà pris** : `a (conflit 2026-12-20 2130 2).txt`. *Reco : garder.*
 17. **Vider volontairement la source** en Miroir ou Bidirectionnel : toujours refusé (« dossier introuvable »).
     *Reco : plus tard, un « Je confirme » dans l'Analyse.*
 18. **Deux noms qui ne diffèrent que par la casse** vers un stockage insensible à la casse : un seul est synchronisé,
-    l'autre est compté « Ignorés ». *Reco : l'afficher comme une erreur de fichier.*
-19. **Sous-dossier illisible** : ignoré et compté « Ignorés ». *Reco : le signaler dans le bilan.*
+    l'autre est compté « Ignorés ». *Reco : l'afficher comme une erreur de fichier.* **Fait** (validé) : erreur de
+    fichier « nom refusé », la synchro finit « partielle ».
+19. **Sous-dossier illisible** : ignoré et compté « Ignorés ». *Reco : le signaler dans le bilan.* **Fait** (validé) :
+    erreur de fichier « accès refusé » dans le bilan, la synchro finit « partielle ».
 20. **Fichier contre dossier du même nom** : reste « À trancher » même après un choix. *Reco : plus tard.*
 21. **Fichier changé entre l'Analyse et la synchro** : sauté, puis conflit (sauf en Miroir). *Reco : oui.*
 22. **Reprise quand « Synchronisation en arrière-plan » est coupée** : rien ne repart seul. *Reco : oui.*
@@ -677,6 +686,9 @@ Questions ajoutées par les lots (le choix prudent est appliqué) :
     sont seulement ajoutés. *Reco : oui.*
 26. **Enregistrer un stockage sans l'avoir testé** : permis ; l'empreinte SFTP/FTPS sera demandée au premier test.
     *Reco : garder.*
+
+Validé aussi : domaine SMB, mode FTP passif/actif et phrase secrète de la clé rangés sous « Options avancées »,
+repliées (ouvertes d'office si l'une a une valeur autre que celle par défaut). **Fait.**
 
 ---
 
@@ -703,13 +715,39 @@ Cette section décrit l'état réel du code là où il s'écarte des sections pr
   fichiers cachés, le client les récupère par `LIST -a`. Les capacités FTP ne sont exactes qu'après la connexion
   (FEAT) : le moteur les lit après `testConnection()`.
 - **SFTP** : `atomicReplace = false` (le moteur fait l'échange en trois renommages) ; `share` peut servir de dossier
-  de base. **SMB** : `share` accepte `partage/sous/dossier` ; chiffrement demandé avec repli sans chiffrement.
+  de base. `*`, `?` et `\` sont échappés avant chaque appel à jsch (qui les lit comme des motifs). **SMB** : `share`
+  accepte `partage/sous/dossier` ; chiffrement demandé, repli sans chiffrement mais avec signature exigée, jamais
+  pour une session invitée. Le repli est retenu dans `storages.last_error = 'Unencrypted'` (schéma gelé) et
+  effacé à la connexion chiffrée suivante.
 - **WebDAV** : `setModified` essaie PROPPATCH `lastmodified` (Nextcloud) puis `getlastmodified`, relit la date et
   renvoie `false` si le serveur l'a ignorée.
 - **Données mobiles « Petits fichiers »** : traitée comme « Jamais » pour les synchros automatiques (WorkManager ne
   filtre pas par taille).
-- **Interface** : l'Analyse ouvre un dialogue « règle pour tous les conflits » ; les champs SMB domaine, FTP
-  passif/actif et phrase secrète sont visibles dans le formulaire ; l'icône des stockages FTP est `archive` (A2).
+- **Interface** : l'Analyse ouvre un dialogue « règle pour tous les conflits » et montre les suppressions de chaque
+  côté ; les champs SMB domaine, FTP passif/actif et phrase secrète sont sous « Options avancées » ; l'icône des
+  stockages FTP est `archive` (A2).
+
+Corrections après la relecture contradictoire (fin de l'étape 2) :
+- **`SyncApi.kt`** (figé) a reçu des champs à valeur par défaut, sans rien casser : `SyncPlan.pendingRecovery`,
+  `deletionsConfirmed`, `destinationFiles`, `firstSync`, `toDeleteOnDestination`, `toDeleteOnSource` ; et
+  `AllSyncRepository.startSync(jobId, fromAnalysis)`. Seule une synchro lancée depuis l'écran Analyse (qui montre les
+  suppressions) lève le garde-fou de suppression massive.
+- **Écriture sûre (§5.7)** : l'ancien fichier passe d'abord par l'échange, puis va dans `.allsync/versions/` ; un
+  échange retrouvé au parcours suivant est remis en place (ou rangé dans les versions), et un plan qui en dépend
+  n'est pas réutilisé. Les versions sont triées par horodatage.
+- **Reprise d'un temporaire** : seulement si la source a la même taille et la même date qu'au moment de la coupure.
+- **`StoragePaths`** : la barre oblique inverse est un caractère des noms, plus un séparateur.
+- **Dates à la minute** (FTP `LIST`) : « Le plus récent gagne » ne tranche plus, c'est un conflit.
+- **Réglages d'un job ou cible d'un stockage changés pendant une synchro** : la synchro s'arrête (le dépôt l'arrête
+  et attend), puis l'état de synchro du job est effacé ; changer l'hôte, le port, le partage, le compte ou le type
+  d'un stockage efface l'état de tous ses jobs.
+- **Arrière-plan** : les synchros automatiques demandent un réseau explicite sans `INTERNET` ni `VALIDATED`, VPN
+  compris (NAS d'un Wi-Fi sans Internet, Tailscale) ; le job UIDT aussi. « Nouveau fichier » alterne entre deux
+  travaux (`newfile-<id>` et `newfile-<id>-b`) pour observer les médias pendant une synchro, avec un rattrapage
+  (`newfile-catchup-<id>`) quand le job tournait déjà. Une reprise garde « Seulement en Wi-Fi » et « en charge » si
+  la synchro interrompue était automatique, et réessaie si le job n'est pas encore libéré.
+- **WebDAV** : en http, pas de repli de Digest vers Basic. **Coffre** : une clé Tink écrite en clair (Keystore
+  indisponible) est effacée et refusée ; le mot de passe sera redemandé.
 
 ### 13.2 Release
 R8 : règles dans `app/proguard-rules.pro` (jsch chargé par réflexion, mbassador/smbj, fournisseurs BouncyCastle,
