@@ -118,6 +118,7 @@ class JsonConfigTransferTest {
     @Test
     fun `un fichier invalide est refuse sans rien ecrire`() = runBlocking {
         val before = db.storages().all().size
+        val jobsBefore = db.jobs().all().size
         val bad = listOf(
             "pas du json",
             """{"format":"autre","version":1}""",
@@ -125,6 +126,10 @@ class JsonConfigTransferTest {
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
                "jobs":[{"name":"J","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s9","path":"/b"},"mode":"Sauvegarde"}]}""",
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"USB","name":"Clé"}],"jobs":[]}""",
+            // Réglage illisible : refusé avant d'écrire le stockage et le job (sinon un nouvel essai les doublerait).
+            """{"format":"allsync-config","version":1,"settings":{"dynamicColor":"oui"},
+               "storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","source":{"storage":"phone","path":"/a"},"destination":{"storage":"s1","path":"/b"},"mode":"Sauvegarde"}]}""",
         )
         for (json in bad) {
             try {
@@ -134,6 +139,7 @@ class JsonConfigTransferTest {
             }
         }
         assertEquals(before, db.storages().all().size)
+        assertEquals(jobsBefore, db.jobs().all().size)
     }
 
     @Test

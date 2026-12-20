@@ -1,5 +1,6 @@
 package com.allsync.data.config
 
+import androidx.room3.withWriteTransaction
 import com.allsync.data.AppSettings
 import com.allsync.data.MobileDataUse
 import com.allsync.data.SettingsRepository
@@ -54,40 +55,43 @@ class JsonConfigTransfer(
     override suspend fun import(json: String): ImportResult = withContext(Dispatchers.IO) {
         // Tout est lu et vérifié avant la première écriture : un fichier invalide ne laisse rien à moitié importé.
         val plan = parse(json)
-        val storageDao = db.storages()
-        val jobDao = db.jobs()
-        val existingStorages = storageDao.all()
-        val phoneId = existingStorages.firstOrNull { it.type == StorageType.PHONE.name }?.id
-        val takenStorageNames = existingStorages.map { it.name }.toMutableList()
-        val takenJobNames = jobDao.all().map { it.name }.toMutableList()
-        val nowMs = now().toEpochMilli()
+        // Stockages et jobs ensemble ou pas du tout ; les réglages, déjà vérifiés, ensuite.
+        val (jobs, needingSecret) = db.withWriteTransaction {
+            val storageDao = db.storages()
+            val jobDao = db.jobs()
+            val existingStorages = storageDao.all()
+            val phoneId = existingStorages.firstOrNull { it.type == StorageType.PHONE.name }?.id
+            val takenStorageNames = existingStorages.map { it.name }.toMutableList()
+            val takenJobNames = jobDao.all().map { it.name }.toMutableList()
+            val nowMs = now().toEpochMilli()
 
-        val ids = mutableMapOf<String, Long>()
-        phoneId?.let { ids[PHONE_REF] = it }
-        val needingSecret = mutableListOf<Long>()
-        var position = storageDao.nextPosition()
-        for ((ref, entity) in plan.storages) {
-            val name = uniqueName(entity.name, takenStorageNames).also(takenStorageNames::add)
-            val id = storageDao.insert(entity.copy(id = 0, name = name, position = position++, createdAt = nowMs))
-            ids[ref] = id
-            if (entity.auth != StorageAuth.None.name) needingSecret += id
+            val ids = mutableMapOf<String, Long>()
+            phoneId?.let { ids[PHONE_REF] = it }
+            val needingSecret = mutableListOf<Long>()
+            var position = storageDao.nextPosition()
+            for ((ref, entity) in plan.storages) {
+                val name = uniqueName(entity.name, takenStorageNames).also(takenStorageNames::add)
+                val id = storageDao.insert(entity.copy(id = 0, name = name, position = position++, createdAt = nowMs))
+                ids[ref] = id
+                if (entity.auth != StorageAuth.None.name) needingSecret += id
+            }
+
+            var jobs = 0
+            var jobPosition = jobDao.nextPosition()
+            for (j in plan.jobs) {
+                val source = ids[j.sourceRef] ?: continue
+                val destination = ids[j.destinationRef] ?: continue
+                val name = uniqueName(j.entity.name, takenJobNames).also(takenJobNames::add)
+                jobDao.insert(
+                    j.entity.copy(
+                        id = 0, name = name, sourceStorageId = source, destinationStorageId = destination,
+                        position = jobPosition++, createdAt = nowMs,
+                    ),
+                )
+                jobs++
+            }
+            jobs to needingSecret
         }
-
-        var jobs = 0
-        var jobPosition = jobDao.nextPosition()
-        for (j in plan.jobs) {
-            val source = ids[j.sourceRef] ?: continue
-            val destination = ids[j.destinationRef] ?: continue
-            val name = uniqueName(j.entity.name, takenJobNames).also(takenJobNames::add)
-            jobDao.insert(
-                j.entity.copy(
-                    id = 0, name = name, sourceStorageId = source, destinationStorageId = destination,
-                    position = jobPosition++, createdAt = nowMs,
-                ),
-            )
-            jobs++
-        }
-
         plan.settings?.let { applySettings(it) }
         ImportResult(storages = plan.storages.size, jobs = jobs, storagesNeedingSecret = needingSecret)
     }
@@ -153,8 +157,17 @@ class JsonConfigTransfer(
 
     private class PlannedJob(val entity: JobEntity, val sourceRef: String, val destinationRef: String)
 
+    /** Réglages lus et vérifiés dans [parse] ; null = absent du fichier, laissé tel quel. */
+    private class ImportedSettings(
+        val theme: ThemeMode?,
+        val dynamicColor: Boolean?,
+        val backgroundSync: Boolean?,
+        val mobileData: MobileDataUse?,
+        val notifyIssues: Boolean?,
+    )
+
     private class Plan(
-        val settings: JSONObject?,
+        val settings: ImportedSettings?,
         val storages: List<Pair<String, StorageEntity>>,
         val jobs: List<PlannedJob>,
     )
@@ -188,7 +201,7 @@ class JsonConfigTransfer(
                 jobs += PlannedJob(jobEntity(o, path(src), path(dst)), srcRef, dstRef)
             }
         }
-        Plan(root.optJSONObject("settings"), storages, jobs)
+        Plan(root.optJSONObject("settings")?.let(::importedSettings), storages, jobs)
     } catch (e: JSONException) {
         throw ConfigFormatException("JSON invalide", e)
     } catch (e: IllegalArgumentException) {
@@ -245,12 +258,23 @@ class JsonConfigTransfer(
         )
     }
 
-    private suspend fun applySettings(o: JSONObject) {
-        o.optStringOrNull("theme")?.let { v -> ThemeMode.entries.firstOrNull { it.name == v }?.let { settings.setTheme(it) } }
-        if (o.has("dynamicColor")) settings.setDynamicColor(o.getBoolean("dynamicColor"))
-        if (o.has("backgroundSync")) settings.setBackgroundSync(o.getBoolean("backgroundSync"))
-        o.optStringOrNull("mobileData")?.let { v -> MobileDataUse.entries.firstOrNull { it.name == v }?.let { settings.setMobileData(it) } }
-        if (o.has("notifyIssues")) settings.setNotifyIssues(o.getBoolean("notifyIssues"))
+    private fun importedSettings(o: JSONObject): ImportedSettings {
+        fun bool(key: String): Boolean? = if (!o.has(key) || o.isNull(key)) null else o.getBoolean(key)
+        return ImportedSettings(
+            theme = o.optStringOrNull("theme")?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } },
+            dynamicColor = bool("dynamicColor"),
+            backgroundSync = bool("backgroundSync"),
+            mobileData = o.optStringOrNull("mobileData")?.let { v -> MobileDataUse.entries.firstOrNull { it.name == v } },
+            notifyIssues = bool("notifyIssues"),
+        )
+    }
+
+    private suspend fun applySettings(o: ImportedSettings) {
+        o.theme?.let { settings.setTheme(it) }
+        o.dynamicColor?.let { settings.setDynamicColor(it) }
+        o.backgroundSync?.let { settings.setBackgroundSync(it) }
+        o.mobileData?.let { settings.setMobileData(it) }
+        o.notifyIssues?.let { settings.setNotifyIssues(it) }
     }
 
     private fun name(o: JSONObject): String =
