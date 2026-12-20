@@ -2,6 +2,8 @@ package com.allsync.exec
 
 import android.Manifest
 import android.app.Application
+import android.app.job.JobScheduler
+import android.net.NetworkCapabilities
 import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -34,6 +36,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,5 +142,24 @@ class SyncExecutionTest {
         assertEquals(0, started.size)
         registry.finish(a, null)
         control.resume()
+    }
+
+    @Test
+    fun the_user_initiated_job_accepts_a_vpn_and_a_network_without_internet() = runBlocking {
+        val phone = db.storages().all().first().id
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        val id = db.jobs().insert(
+            JobEntity(
+                name = "n", sourceStorageId = phone, sourcePath = "/n", destinationStorageId = nas,
+                destinationPath = "/", mode = "Sauvegarde",
+            ),
+        )
+        launcher.start(id)
+        val js = app.getSystemService(JobScheduler::class.java)
+        waitUntil { js.getPendingJob(AndroidSyncLauncher.uidtJobId(id)) != null }
+        val network = js.getPendingJob(AndroidSyncLauncher.uidtJobId(id))!!.requiredNetwork!!
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
     }
 }

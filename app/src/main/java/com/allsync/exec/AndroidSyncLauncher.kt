@@ -4,8 +4,6 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.PersistableBundle
 import android.util.Log
@@ -181,11 +179,8 @@ class AndroidSyncLauncher(
             putStringArray(SyncTransferJobService.EXTRA_TRIGGERS, runs.map { it.trigger.name }.toTypedArray())
             putBoolean(SyncTransferJobService.EXTRA_QUEUE, !single)
         }
-        val network = NetworkRequest.Builder()
-            // Un NAS du réseau local n'a pas forcément Internet : ni INTERNET ni VALIDATED.
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            .build()
+        // Un NAS du réseau local n'a pas forcément Internet, et peut n'être joignable que par un VPN.
+        val network = localNetworkRequest(unmetered = false)
         val info = JobInfo.Builder(id, ComponentName(context, SyncTransferJobService::class.java))
             .setUserInitiated(true)
             .setRequiredNetwork(network)
