@@ -1,17 +1,536 @@
 package com.allsync.storage.ftp
 
 import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageAuth
+import com.allsync.storage.ConnectionInfo
+import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SpaceInfo
+import com.allsync.storage.StorageCapabilities
+import com.allsync.storage.StorageClient
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
+import com.allsync.storage.StoragePaths
 import com.allsync.storage.StorageSecret
-import com.allsync.storage.UnimplementedStorageClient
+import com.allsync.storage.tls.NetErrors
+import com.allsync.storage.tls.PinningTrustManager
+import com.allsync.storage.tls.TlsDefaults
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.apache.commons.net.ftp.FTP
+import org.apache.commons.net.ftp.FTPClient
+import org.apache.commons.net.ftp.FTPConnectionClosedException
+import org.apache.commons.net.ftp.FTPFile
+import org.apache.commons.net.ftp.FTPReply
+import org.apache.commons.net.ftp.FTPSClient
+import org.apache.commons.net.io.CopyStreamException
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Client FTP (lot B (WebDAV + FTP/FTPS + téléphone), docs/spec/etape2.md §4 et §11). Signature du constructeur figée : c'est celle
- * qu'appelle [com.allsync.storage.DefaultStorageClientFactory].
+ * Client FTP / FTPS, sur Apache commons-net (docs/spec/etape2.md §4.4).
  *
- * @param storage stockage à joindre (hôte, port, utilisateur, partage/chemin de base, options, empreinte épinglée).
- * @param secret mot de passe ou clé, null si [Storage.auth] vaut None (invité/anonyme).
+ * - [Storage.secure] faux → FTP en clair ; vrai → FTPS explicite (`AUTH TLS`) ou implicite ([Storage.implicitTls],
+ *   port 990), `PBSZ 0` + `PROT P` (données chiffrées). TLS : confiance système, sinon empreinte épinglée.
+ * - Mode passif par défaut ([Storage.passiveMode]), binaire, UTF-8 (`OPTS UTF8 ON` si annoncé).
+ * - `MLSD` / `MLST` si le serveur les annonce (dates UTC à la seconde), sinon `LIST` (heure locale à la minute :
+ *   tolérance 60 s). `MFMT` pour [setModified], `REST` pour reprendre une lecture, `APPE` pour reprendre un envoi.
+ * - **Un seul canal** : pendant qu'un flux de [openRead] est ouvert, toute autre opération lance
+ *   [StorageError.Busy] ; sa fermeture termine le transfert (`completePendingCommand`).
+ * - `/` = dossier de connexion (celui donné par `PWD` après l'identification).
+ *
+ * Les [capabilities] sont exactes après la première opération (connexion et `FEAT`) ; avant, ce sont les plus prudentes
+ * (tolérance 60 s, pas de MFMT).
  */
 class FtpStorageClient(
     private val storage: Storage,
     private val secret: StorageSecret?,
-) : UnimplementedStorageClient("FTP")
+) : StorageClient {
+
+    @Volatile
+    private var caps = StorageCapabilities(
+        mtimeToleranceMs = 60_000,
+        setModified = false,
+        atomicReplace = false,
+        resumeRead = true,
+        resumeWrite = true,
+        caseInsensitive = false,
+        maxNameBytes = 255,
+        forbiddenNameChars = "/",
+    )
+    override val capabilities: StorageCapabilities get() = caps
+
+    private val password: CharArray? = (secret as? StorageSecret.Password)?.value
+    private val trust: PinningTrustManager? = if (storage.secure) PinningTrustManager(storage.pinnedFingerprint) else null
+    private val lock = Mutex()
+
+    private var ftp: FTPClient? = null
+    private var home = "/"
+    private var mlst = false
+    private var mfmt = false
+    private var avbl = false
+    private var mdtm = false
+
+    /** MLSD montre-t-il les fichiers cachés ? null tant qu'on ne sait pas. */
+    private var mlsdShowsDotfiles: Boolean? = null
+    private var serverInfo: String? = null
+
+    @Volatile
+    private var streamOpen = false
+
+    @Volatile
+    private var closed = false
+
+    /** Tests : ignorer MLSD/MLST même s'ils sont annoncés (pour éprouver le repli sur LIST). */
+    internal var forceList = false
+
+    // ---------------------------------------------------------------------------------------------------------------
+
+    override suspend fun testConnection(): ConnectionInfo = withFtp("testConnection", "/", retry = false, fresh = true) { c ->
+        ConnectionInfo(space = spaceWith(c, "/"), fingerprint = trust?.presented, serverInfo = serverInfo)
+    }
+
+    override suspend fun stat(path: String): RemoteEntry? = withFtp("stat", path) { c -> statWith(c, StoragePaths.normalize(path)) }
+
+    override suspend fun list(path: String): List<RemoteEntry> = withFtp("list", path) { c -> listWith(c, StoragePaths.normalize(path)) }
+
+    override suspend fun openRead(path: String, offset: Long): InputStream = withFtp("openRead", path) { c ->
+        val p = StoragePaths.normalize(path)
+        if (offset > 0) c.restartOffset = offset
+        val s = c.retrieveFileStream(abs(p))
+        if (s == null) {
+            val code = c.replyCode
+            c.restartOffset = 0
+            val e = statWith(c, p)
+            throw StorageException(
+                when {
+                    e == null -> StorageError.NotFound(p)
+                    e.isDirectory -> StorageError.IsADirectory(p)
+                    else -> replyError(code, p, "RETR", c.replyString)
+                },
+            )
+        }
+        streamOpen = true
+        TransferStream(s, c, p)
+    }
+
+    override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) =
+        withFtp("upload", path, retry = false) { c ->
+            val p = StoragePaths.normalize(path)
+            val counting = CountingStream(source, onProgress)
+            val ok = try {
+                if (append) c.appendFile(abs(p), counting) else c.storeFile(abs(p), counting)
+            } catch (e: IOException) {
+                drop() // la réponse du serveur n'a pas été lue : le canal de commande n'est plus fiable
+                throw NetErrors.causes(e).filterIsInstance<StorageException>().firstOrNull() ?: e
+            }
+            if (!ok) {
+                val code = c.replyCode
+                val reply = c.replyString
+                val parent = StoragePaths.parent(p)
+                val parentEntry = if (parent == StoragePaths.ROOT) RemoteEntry(parent, true) else statWith(c, parent)
+                throw StorageException(
+                    when {
+                        parentEntry == null -> StorageError.NotFound(parent)
+                        statWith(c, p)?.isDirectory == true -> StorageError.IsADirectory(p)
+                        code == 550 -> StorageError.AccessDenied(p)
+                        else -> replyError(code, p, "STOR", reply)
+                    },
+                )
+            }
+            onProgress(counting.count)
+        }
+
+    override suspend fun mkdirs(path: String) = withFtp("mkdirs", path) { c ->
+        val p = StoragePaths.normalize(path)
+        if (p == StoragePaths.ROOT) return@withFtp
+        statWith(c, p)?.let { if (it.isDirectory) return@withFtp else throw StorageException(StorageError.NotADirectory(p)) }
+        var current = StoragePaths.ROOT
+        for (seg in p.split('/').filter { it.isNotEmpty() }) {
+            current = StoragePaths.join(current, seg)
+            if (c.makeDirectory(abs(current))) continue
+            val code = c.replyCode
+            val reply = c.replyString
+            val e = statWith(c, current)
+            when {
+                e == null -> throw StorageException(if (code == 550) StorageError.AccessDenied(current) else replyError(code, current, "MKD", reply))
+                !e.isDirectory -> throw StorageException(StorageError.NotADirectory(current))
+            }
+        }
+    }
+
+    override suspend fun delete(path: String) = withFtp("delete", path) { c ->
+        val p = StoragePaths.normalize(path)
+        if (p == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied(p))
+        val e = statWith(c, p) ?: return@withFtp
+        if (e.isDirectory) {
+            c.changeWorkingDirectory(home) // un serveur refuse de supprimer son dossier courant (laissé là par LIST)
+            if (c.removeDirectory(abs(p))) return@withFtp
+            val code = c.replyCode
+            val reply = c.replyString
+            if (statWith(c, p) == null) return@withFtp
+            if (listRaw(c, p).isNotEmpty()) throw StorageException(StorageError.DirectoryNotEmpty(p))
+            throw StorageException(if (code == 550) StorageError.AccessDenied(p) else replyError(code, p, "RMD", reply))
+        } else {
+            if (c.deleteFile(abs(p))) return@withFtp
+            val code = c.replyCode
+            val reply = c.replyString
+            if (statWith(c, p) == null) return@withFtp
+            throw StorageException(if (code == 550) StorageError.AccessDenied(p) else replyError(code, p, "DELE", reply))
+        }
+    }
+
+    override suspend fun rename(from: String, to: String, replace: Boolean) = withFtp("rename", from) { c ->
+        val f = StoragePaths.normalize(from)
+        val t = StoragePaths.normalize(to)
+        if (f == t) return@withFtp
+        statWith(c, f) ?: throw StorageException(StorageError.NotFound(f))
+        // RNTO écrase la cible sur la plupart des serveurs : on vérifie avant, et on ne remplace jamais.
+        if (statWith(c, t) != null) {
+            throw StorageException(if (replace) StorageError.Unsupported("FTP : remplacement atomique") else StorageError.AlreadyExists(t))
+        }
+        c.changeWorkingDirectory(home) // ne pas renommer le dossier courant du serveur
+        if (c.rename(abs(f), abs(t))) return@withFtp
+        val code = c.replyCode
+        val reply = c.replyString
+        val parent = StoragePaths.parent(t)
+        throw StorageException(
+            when {
+                statWith(c, f) == null -> StorageError.NotFound(f)
+                parent != StoragePaths.ROOT && statWith(c, parent)?.isDirectory != true -> StorageError.NotFound(parent)
+                code == 553 -> StorageError.NameNotAllowed(t)
+                code == 550 -> StorageError.AccessDenied(t)
+                else -> replyError(code, t, "RNTO", reply)
+            },
+        )
+    }
+
+    override suspend fun setModified(path: String, modifiedAt: Long): Boolean = withFtp("setModified", path) { c ->
+        val p = StoragePaths.normalize(path)
+        if (!mfmt) return@withFtp false
+        val time = MFMT_FORMAT.format(Instant.ofEpochMilli(modifiedAt))
+        if (c.setModificationTime(abs(p), time)) return@withFtp true
+        if (statWith(c, p) == null) throw StorageException(StorageError.NotFound(p))
+        false
+    }
+
+    override suspend fun space(path: String): SpaceInfo? = withFtp("space", path) { c -> spaceWith(c, StoragePaths.normalize(path)) }
+
+    override fun close() {
+        closed = true
+        drop()
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private fun abs(path: String): String {
+        val p = StoragePaths.normalize(path)
+        return if (home == "/") p else if (p == "/") home else home + p
+    }
+
+    private fun statWith(c: FTPClient, p: String): RemoteEntry? {
+        if (p == StoragePaths.ROOT) return RemoteEntry(p, true)
+        if (mlst) {
+            val f = c.mlistFile(abs(p))
+            if (f == null) {
+                val code = c.replyCode
+                if (code == 550 || code == 501 || code == 553) return null
+                throw StorageException(replyError(code, p, "MLST", c.replyString))
+            }
+            if (f.isSymbolicLink) return resolveLink(c, p)
+            return RemoteEntry(p, f.isDirectory, if (f.isDirectory) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis)
+        }
+        val parent = StoragePaths.parent(p)
+        val name = StoragePaths.name(p)
+        val siblings = listByList(c, parent) ?: return null
+        val f = siblings.firstOrNull { it.name == name } ?: return null
+        if (f.isSymbolicLink) return resolveLink(c, p)
+        if (f.isDirectory) return RemoteEntry(p, true, 0, f.timestamp?.timeInMillis)
+        return RemoteEntry(p, false, f.size.coerceAtLeast(0), fileTime(c, p, f))
+    }
+
+    /** Un lien symbolique : son fichier cible (taille, date par SIZE/MDTM), ou null si c'est un dossier ou illisible. */
+    private fun resolveLink(c: FTPClient, p: String): RemoteEntry? {
+        val a = abs(p)
+        val cwd = c.printWorkingDirectory()
+        if (c.changeWorkingDirectory(a)) {
+            cwd?.let { c.changeWorkingDirectory(it) }
+            return null
+        }
+        val size = c.getSize(a)?.trim()?.toLongOrNull() ?: return null
+        val mtime = c.getModificationTime(a)?.let(::parseMdtm)
+        return RemoteEntry(p, false, size, mtime)
+    }
+
+    private fun listRaw(c: FTPClient, p: String): List<FTPFile> {
+        if (!mlst) return listByList(c, p) ?: throw dirError(c, p, c.replyCode)
+        val files = c.mlistDir(abs(p)).filterNotNull().filter(::isChild)
+        if (!FTPReply.isPositiveCompletion(c.replyCode)) throw dirError(c, p, c.replyCode)
+        if (files.size <= 1 && p != StoragePaths.ROOT) {
+            // Certains serveurs répondent 226 sans rien à un MLSD sur un dossier absent, ou listent le fichier lui-même.
+            val self = statWith(c, p) ?: throw StorageException(StorageError.NotFound(p))
+            if (!self.isDirectory) throw StorageException(StorageError.NotADirectory(p))
+        }
+        if (mlsdShowsDotfiles == true) return files
+        // MLSD de certains serveurs (pure-ftpd, Apache FtpServer) masque les fichiers cachés : on les retrouve par LIST -a.
+        val known = files.mapTo(HashSet()) { it.name }
+        val hidden = (listByList(c, p) ?: emptyList()).filter { it.name.startsWith(".") && it.name !in known }
+        if (hidden.isNotEmpty()) {
+            mlsdShowsDotfiles = false
+            return files + hidden.mapNotNull { h -> c.mlistFile(abs(StoragePaths.join(p, h.name)))?.also { it.name = h.name } }
+        }
+        if (files.any { it.name.startsWith(".") }) mlsdShowsDotfiles = true
+        return files
+    }
+
+    /** LIST -a dans le dossier (CWD d'abord : certains serveurs comprennent mal un chemin avec espaces), null si refusé. */
+    private fun listByList(c: FTPClient, p: String): List<FTPFile>? {
+        if (!c.changeWorkingDirectory(abs(p))) return null
+        val files = c.listFiles()
+        if (!FTPReply.isPositiveCompletion(c.replyCode)) return null
+        return files.filterNotNull().filter(::isChild)
+    }
+
+    private fun isChild(f: FTPFile): Boolean {
+        val n = f.name ?: return false
+        return n.isNotEmpty() && n != "." && n != ".." && '/' !in n
+    }
+
+    private fun listWith(c: FTPClient, p: String): List<RemoteEntry> = listRaw(c, p).mapNotNull { f ->
+        val child = StoragePaths.join(p, f.name)
+        when {
+            f.isSymbolicLink -> resolveLink(c, child) // suivi pour un fichier, ignoré pour un dossier
+            f.isDirectory -> RemoteEntry(child, true, 0, f.timestamp?.timeInMillis)
+            else -> RemoteEntry(child, false, f.size.coerceAtLeast(0), fileTime(c, child, f))
+        }
+    }.distinctBy { it.path }
+
+    /** Date d'un fichier : MLSD/MLST (UTC, seconde) ; sinon MDTM si le serveur l'a (LIST n'est qu'à la minute ou au jour). */
+    private fun fileTime(c: FTPClient, p: String, f: FTPFile): Long? {
+        if (mlst || !mdtm) return f.timestamp?.timeInMillis
+        return c.getModificationTime(abs(p))?.let(::parseMdtm) ?: f.timestamp?.timeInMillis
+    }
+
+    /** Erreur d'un listage refusé : absent, fichier, ou autre. */
+    private fun dirError(c: FTPClient, p: String, code: Int): StorageException {
+        val reply = c.replyString
+        if (code == 550 || code == 501 || code == 450 || code == 553 || !mlst) {
+            if (p == StoragePaths.ROOT) return StorageException(StorageError.AccessDenied(p))
+            val e = statWith(c, p)
+            return StorageException(
+                when {
+                    e == null -> StorageError.NotFound(p)
+                    !e.isDirectory -> StorageError.NotADirectory(p)
+                    else -> StorageError.AccessDenied(p)
+                },
+            )
+        }
+        return StorageException(replyError(code, p, "LIST", reply))
+    }
+
+    private fun spaceWith(c: FTPClient, p: String): SpaceInfo? {
+        if (!avbl) return null
+        val code = c.sendCommand("AVBL", abs(p))
+        if (code != 213) return null
+        val free = c.replyString.trim().removePrefix("213").trim().split(' ').firstOrNull()?.toLongOrNull() ?: return null
+        return SpaceInfo(free, null)
+    }
+
+    // --- Connexion -------------------------------------------------------------------------------------------------
+
+    private suspend fun <T> withFtp(
+        name: String,
+        path: String,
+        retry: Boolean = true,
+        fresh: Boolean = false,
+        block: (FTPClient) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (closed) throw StorageException(StorageError.Io("Client fermé"))
+            if (streamOpen) throw StorageException(StorageError.Busy(path))
+            if (storage.auth != StorageAuth.None && password == null) throw StorageException(StorageError.SecretMissing)
+            try {
+                if (fresh) drop()
+                val reused = ftp != null
+                val c = ftp ?: connect()
+                try {
+                    block(c)
+                } catch (e: IOException) {
+                    if (e is StorageException && !(e.error is StorageError.Unreachable)) throw e
+                    if (!isConnectionLoss(e)) throw e
+                    drop()
+                    if (!reused || !retry) throw e
+                    block(connect()) // connexion perdue (délai d'inactivité du serveur) : rétablie une fois
+                }
+            } catch (e: CancellationException) {
+                drop()
+                throw e
+            } catch (e: StorageException) {
+                throw e
+            } catch (e: IOException) {
+                if (isConnectionLoss(e)) drop()
+                throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$name : ${e.message}"), e)
+            }
+        }
+    }
+
+    private fun isConnectionLoss(e: Throwable): Boolean =
+        e is FTPConnectionClosedException || e is SocketException || e is SocketTimeoutException ||
+            (e is StorageException && e.error is StorageError.Unreachable) || e is CopyStreamException
+
+    private fun connect(): FTPClient {
+        val host = storage.host?.trim().orEmpty()
+        if (host.isEmpty()) throw StorageException(StorageError.Unreachable("Adresse vide"))
+        val c: FTPClient = if (trust != null) {
+            FTPSClient("TLS", storage.implicitTls).apply {
+                setTrustManager(trust)
+                setHostnameVerifier(trust.hostnameVerifier(TlsDefaults.hostnameVerifier))
+                isEndpointCheckingEnabled = false // le nom d'hôte est vérifié par le vérificateur ci-dessus
+            }
+        } else {
+            FTPClient()
+        }
+        c.controlEncoding = "UTF-8"
+        c.connectTimeout = 30_000
+        c.defaultTimeout = 60_000
+        c.setDataTimeout(Duration.ofSeconds(60))
+        c.isRemoteVerificationEnabled = true
+        try {
+            c.connect(host, storage.port ?: if (storage.secure && storage.implicitTls) 990 else 21)
+            if (!FTPReply.isPositiveCompletion(c.replyCode)) {
+                throw StorageException(StorageError.Unreachable("Refusé par le serveur : ${c.replyString?.trim()}"))
+            }
+            serverInfo = c.replyString?.lineSequence()?.firstOrNull()?.trim()?.removePrefix("220")?.trim()?.trimStart('-')?.trim()
+            c.soTimeout = 60_000
+            val user = if (storage.auth == StorageAuth.None) "anonymous" else storage.username.orEmpty()
+            val pass = if (storage.auth == StorageAuth.None) "anonymous@" else String(password ?: CharArray(0))
+            if (!c.login(user, pass)) {
+                val code = c.replyCode
+                throw StorageException(if (code == 530 || code == 532 || code == 331 || code == 332) StorageError.AuthFailed else replyError(code, "/", "LOGIN", c.replyString))
+            }
+            if (c is FTPSClient) {
+                c.execPBSZ(0)
+                c.execPROT("P")
+            }
+            if (!c.setFileType(FTP.BINARY_FILE_TYPE)) throw StorageException(replyError(c.replyCode, "/", "TYPE I", c.replyString))
+            if (storage.passiveMode) c.enterLocalPassiveMode() else c.enterLocalActiveMode()
+            c.setListHiddenFiles(true) // les fichiers temporaires du moteur commencent par un point
+            if (c.features()) {
+                mlst = c.hasFeature("MLST") && !forceList
+                mfmt = c.hasFeature("MFMT")
+                avbl = c.hasFeature("AVBL")
+                mdtm = c.hasFeature("MDTM")
+                if (c.hasFeature("UTF8")) c.sendCommand("OPTS UTF8 ON")
+            } else {
+                mlst = false; mfmt = false; avbl = false; mdtm = false
+            }
+            home = c.printWorkingDirectory()?.let { StoragePaths.normalize(it) } ?: "/"
+            caps = caps.copy(mtimeToleranceMs = if (mlst || mdtm) 2_000 else 60_000, setModified = mfmt)
+            ftp = c
+            return c
+        } catch (e: Exception) {
+            try {
+                if (c.isConnected) c.disconnect()
+            } catch (_: IOException) {
+            }
+            throw e
+        }
+    }
+
+    /** Coupe la connexion (sans attendre la réponse du serveur). */
+    private fun drop() {
+        val c = ftp ?: return
+        ftp = null
+        streamOpen = false
+        try {
+            c.disconnect()
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun replyError(code: Int, path: String, op: String, reply: String?): StorageError = when (code) {
+        421 -> StorageError.Unreachable("Service indisponible (421)")
+        425, 426 -> StorageError.Unreachable("Connexion de données impossible ($code)")
+        450 -> StorageError.Busy(path)
+        452, 552 -> StorageError.NoSpace
+        530, 532 -> StorageError.AuthFailed
+        553 -> StorageError.NameNotAllowed(path)
+        550 -> StorageError.AccessDenied(path)
+        500, 501, 502, 504 -> StorageError.Unsupported("$op ($code)")
+        else -> StorageError.Protocol("$op $path : ${reply?.trim() ?: code}")
+    }
+
+    /** Flux de RETR : à la fermeture, lit la réponse finale (ou coupe la connexion si le transfert est abandonné). */
+    private inner class TransferStream(input: InputStream, private val c: FTPClient, private val path: String) :
+        FilterInputStream(input) {
+        private var eof = false
+        private var done = false
+
+        private fun <T> map(block: () -> T): T = try {
+            block()
+        } catch (e: IOException) {
+            throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$path : ${e.message}"), e)
+        }
+
+        override fun read(): Int = map { super.read() }.also { if (it < 0) eof = true }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = map { super.read(b, off, len) }.also { if (it < 0) eof = true }
+
+        override fun close() {
+            if (done) return
+            done = true
+            try {
+                super.close()
+                if (eof) {
+                    c.completePendingCommand()
+                    streamOpen = false
+                } else {
+                    synchronized(this@FtpStorageClient) { drop() } // abandon : la réponse du serveur n'est pas fiable
+                }
+            } catch (_: IOException) {
+                drop()
+            } finally {
+                streamOpen = false
+            }
+        }
+    }
+
+    private class CountingStream(input: InputStream, private val onProgress: (Long) -> Unit) : FilterInputStream(input) {
+        var count = 0L
+        private var last = 0L
+        override fun read(): Int = super.read().also { if (it >= 0) add(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) add(it.toLong()) }
+        private fun add(n: Long) {
+            count += n
+            if (count - last >= 256 * 1024) {
+                last = count; onProgress(count)
+            }
+        }
+    }
+
+    companion object {
+        private val MFMT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC)
+
+        /** « 20261220143005 » ou « 20261220143005.123 » (UTC) → ms epoch. */
+        internal fun parseMdtm(s: String): Long? {
+            val t = s.trim().substringAfterLast(' ')
+            if (t.length < 14) return null
+            return try {
+                val base = java.time.LocalDateTime.parse(t.substring(0, 14), DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+                    .toInstant(ZoneOffset.UTC).toEpochMilli()
+                val frac = t.substringAfter('.', "").take(3).padEnd(3, '0').toIntOrNull() ?: 0
+                base + if ('.' in t) frac else 0
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}

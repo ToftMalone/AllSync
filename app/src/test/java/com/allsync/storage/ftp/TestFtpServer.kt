@@ -1,0 +1,69 @@
+package com.allsync.storage.ftp
+
+import com.allsync.storage.tls.TestCertificates
+import org.apache.ftpserver.FtpServer
+import org.apache.ftpserver.FtpServerFactory
+import org.apache.ftpserver.filesystem.nativefs.NativeFileSystemFactory
+import org.apache.ftpserver.ftplet.Authority
+import org.apache.ftpserver.listener.ListenerFactory
+import org.apache.ftpserver.ssl.SslConfigurationFactory
+import org.apache.ftpserver.usermanager.ClearTextPasswordEncryptor
+import org.apache.ftpserver.usermanager.PropertiesUserManagerFactory
+import org.apache.ftpserver.usermanager.impl.BaseUser
+import org.apache.ftpserver.usermanager.impl.WritePermission
+import java.io.File
+import java.net.ServerSocket
+import java.nio.file.Files
+
+/** Apache FtpServer embarqué sur un dossier temporaire : FTP, FTPS explicite ou implicite. */
+class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.keystore) : AutoCloseable {
+    enum class Tls { None, Explicit, Implicit }
+
+    val root: File = Files.createTempDirectory("allsync-ftp").toFile()
+    val port: Int = ServerSocket(0).use { it.localPort }
+    private val server: FtpServer
+
+    init {
+        val factory = FtpServerFactory()
+        val listener = ListenerFactory().apply {
+            port = this@TestFtpServer.port
+            serverAddress = "127.0.0.1"
+            if (tls != Tls.None) {
+                sslConfiguration = SslConfigurationFactory().apply {
+                    keystoreFile = keystore
+                    keystorePassword = TestCertificates.PASSWORD
+                    keyPassword = TestCertificates.PASSWORD
+                    keystoreType = "PKCS12"
+                }.createSslConfiguration()
+                isImplicitSsl = tls == Tls.Implicit
+            }
+        }
+        factory.addListener("default", listener.createListener())
+        val users = PropertiesUserManagerFactory().apply {
+            passwordEncryptor = ClearTextPasswordEncryptor()
+            file = File(root.parentFile, "${root.name}.users").apply { createNewFile(); deleteOnExit() }
+        }.createUserManager()
+        users.save(
+            BaseUser().apply {
+                name = USER
+                password = PASSWORD
+                homeDirectory = root.path
+                authorities = listOf<Authority>(WritePermission())
+            },
+        )
+        factory.userManager = users
+        factory.fileSystem = NativeFileSystemFactory().apply { isCreateHome = true }
+        server = factory.createServer()
+        server.start()
+    }
+
+    override fun close() {
+        server.stop()
+        root.deleteRecursively()
+    }
+
+    companion object {
+        const val USER = "thomas"
+        const val PASSWORD = "mot de passe é"
+    }
+}
