@@ -874,4 +874,23 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(FileErrorKind.AccessDenied.name, errors.single().errorKind)
     }
 
+    @Test
+    fun `reglages du job changes pendant la synchro = arret sans ecrire l'ancien etat`() {
+        src.write("/Photos/a.txt", "A", t1)
+        src.write("/Photos/b.txt", "B", t1)
+        val id = job(SyncMode.Bidirectionnel)
+        hooks.upload = { c, path, stream, _, _ ->
+            c.upload(path, stream)
+            if (path.endsWith(".a.txt.allsync-part")) {
+                // L'utilisateur choisit un autre dossier de destination pendant la copie.
+                val j = db.jobs().get(id)!!
+                db.jobs().upsert(j.copy(destinationPath = "/Autre"))
+                db.fileStates().clear(id)
+            }
+        }
+        val out = sync(id)
+        assertEquals(RunState.Failed, out.state)
+        assertTrue(states(id).none { it.key == "b.txt" })
+        assertEquals(null, dst.read("/Backup/b.txt"))
+    }
 }

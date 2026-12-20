@@ -6,7 +6,9 @@ import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.RunItemEntity
+import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.enumOr
+import com.allsync.data.db.targetDiffers
 import com.allsync.data.db.toColumns
 import com.allsync.data.db.toModel
 import com.allsync.data.model.ActivityDirection
@@ -86,9 +88,11 @@ class DefaultSyncEngine(
     /** Le job et ses deux stockages, lus dans Room. */
     private class Setup(
         val job: JobEntity,
-        val source: Storage,
-        val destination: Storage,
+        val sourceEntity: StorageEntity,
+        val destinationEntity: StorageEntity,
     ) {
+        val source: Storage = sourceEntity.toModel()
+        val destination: Storage = destinationEntity.toModel()
         val mode: SyncMode = enumOr(job.mode, SyncMode.Sauvegarde)
         val policy: ConflictPolicy = enumOr(job.conflictPolicy, ConflictPolicy.Ask)
         val include: List<String> = job.includeGlobs.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -102,8 +106,8 @@ class DefaultSyncEngine(
 
     private suspend fun loadSetup(jobId: Long): Setup? {
         val job = db.jobs().get(jobId) ?: return null
-        val src = db.storages().get(job.sourceStorageId)?.toModel() ?: return null
-        val dst = db.storages().get(job.destinationStorageId)?.toModel() ?: return null
+        val src = db.storages().get(job.sourceStorageId) ?: return null
+        val dst = db.storages().get(job.destinationStorageId) ?: return null
         return Setup(job, src, dst)
     }
 
@@ -661,6 +665,11 @@ class DefaultSyncEngine(
             if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
 
             // 6. Le plan dans run_items.
+            try {
+                ensureSetupCurrent()
+            } catch (e: FatalError) {
+                return failed(e.failure)
+            }
             applyStates(plan, srcHashes, dstHashes)
             val work = plan.actions.filter {
                 it.type != ActionType.RecordState && it.type != ActionType.ForgetState && it.type != ActionType.Conflict
@@ -1363,6 +1372,23 @@ class DefaultSyncEngine(
                 db.runs().setState(run.id, RunState.Running.name)
             }
             currentCoroutineContext()[Job]?.let { if (!it.isActive) throw CancellationException("arrêt") }
+            ensureSetupCurrent()
+        }
+
+        /**
+         * Le job ou un de ses stockages a changé de cible pendant l'exécution (autre dossier, autre serveur) : on
+         * s'arrête avant d'écrire un état qui ne vaudrait que pour l'ancienne cible (il ferait croire à des
+         * suppressions à la prochaine synchro).
+         */
+        private suspend fun ensureSetupCurrent() {
+            val job = db.jobs().get(jobId)
+            val changed = job == null || signatureOf(job) != setup.signature ||
+                listOf(setup.job.sourceStorageId, setup.job.destinationStorageId).any { id ->
+                    val now = db.storages().get(id)
+                    val before = if (id == setup.job.sourceStorageId) setup.sourceEntity else setup.destinationEntity
+                    now == null || now.targetDiffers(before)
+                }
+            if (changed) throw FatalError(RunFailure.Unexpected("réglages du job modifiés pendant la synchro"))
         }
 
         private suspend fun finished(): SyncOutcome {

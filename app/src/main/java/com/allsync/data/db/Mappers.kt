@@ -171,6 +171,15 @@ fun Job.toEntity(existing: JobEntity?, position: Int, now: Long): JobEntity = Jo
 )
 
 /** Vrai si la source ou la destination ont changé : l'état de la dernière synchro doit être oublié. */
+/**
+ * Vrai si [other] désigne un autre endroit (type, adresse, port, partage ou chemin de base, compte) : les fichiers vus
+ * à travers ce stockage ne sont plus les mêmes, l'état des jobs qui l'utilisent ne veut plus rien dire.
+ */
+fun StorageEntity.targetDiffers(other: StorageEntity): Boolean =
+    type != other.type || host?.trim()?.lowercase() != other.host?.trim()?.lowercase() || port != other.port ||
+        share?.trim()?.trim('/') != other.share?.trim()?.trim('/') || username?.trim() != other.username?.trim() ||
+        domain?.trim()?.lowercase() != other.domain?.trim()?.lowercase()
+
 fun JobEntity.endpointsDiffer(other: JobEntity): Boolean =
     sourceStorageId != other.sourceStorageId || sourcePath != other.sourcePath ||
         destinationStorageId != other.destinationStorageId || destinationPath != other.destinationPath

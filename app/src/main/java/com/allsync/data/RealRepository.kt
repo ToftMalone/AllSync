@@ -6,6 +6,7 @@ import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
+import com.allsync.data.db.targetDiffers
 import com.allsync.data.db.runState
 import com.allsync.data.db.toEntity
 import com.allsync.data.db.toEpochMs
@@ -68,6 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Le dépôt de l'app : Room pour les données, le moteur pour l'analyse, le lanceur pour les synchros, le planificateur
@@ -188,12 +190,37 @@ class RealRepository(
         val dao = db.storages()
         val existing = if (storage.id != 0L) dao.get(storage.id) else null
         val entity = storage.toEntity(existing, dao.nextPosition(), nowMs())
-        val id = if (existing == null) dao.insert(entity.copy(id = 0)) else entity.id.also { dao.upsert(entity) }
+        if (existing != null && existing.targetDiffers(entity)) {
+            // Autre serveur, partage ou compte : ce que les jobs savaient des fichiers ne vaut plus (sinon la prochaine
+            // synchro prendrait les fichiers absents du nouvel endroit pour des suppressions).
+            val users = db.jobs().all().filter { it.sourceStorageId == entity.id || it.destinationStorageId == entity.id }
+            users.forEach { stopAndWait(it.id) }
+            dao.upsert(entity)
+            users.forEach { forgetSyncState(it.id) }
+        } else if (existing != null) {
+            dao.upsert(entity)
+        }
+        val id = existing?.let { entity.id } ?: dao.insert(entity.copy(id = 0))
         when {
             secret != null -> secrets.put(id, secret)
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
         return id
+    }
+
+    /** Arrête la synchro du job si elle tourne et attend qu'elle ait fini d'écrire (30 s au plus). */
+    private suspend fun stopAndWait(jobId: Long) {
+        if (!registry.isRunning(jobId)) return
+        launcher.stop(jobId)
+        withTimeoutOrNull(30_000) { while (registry.isRunning(jobId)) delay(50) }
+    }
+
+    /** Oublie l'état de la dernière synchro, les conflits et l'analyse du job : la prochaine est un premier passage. */
+    private suspend fun forgetSyncState(jobId: Long) {
+        db.fileStates().clear(jobId)
+        db.conflicts().clear(jobId)
+        plans.remove(jobId)
+        _analyses.update { it - jobId }
     }
 
     override suspend fun deleteStorage(id: Long): Boolean {
@@ -275,13 +302,14 @@ class RealRepository(
         val id = if (existing == null) {
             dao.insert(entity.copy(id = 0))
         } else {
-            dao.upsert(entity)
             if (existing.endpointsDiffer(entity)) {
-                // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire.
-                db.fileStates().clear(entity.id)
-                db.conflicts().clear(entity.id)
-                plans.remove(entity.id)
-                _analyses.update { it - entity.id }
+                // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire. Une synchro en
+                // cours écrirait encore l'état des anciens dossiers : on l'arrête d'abord, puis on oublie tout.
+                stopAndWait(entity.id)
+                dao.upsert(entity)
+                forgetSyncState(entity.id)
+            } else {
+                dao.upsert(entity)
             }
             entity.id
         }

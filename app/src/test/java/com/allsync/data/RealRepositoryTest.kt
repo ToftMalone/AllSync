@@ -5,8 +5,10 @@ import android.app.Application
 import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.toEpochMs
+import com.allsync.data.db.toModel
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
@@ -143,4 +145,18 @@ class RealRepositoryTest {
         override suspend fun export() = "{}"
         override suspend fun import(json: String) = ImportResult(0, 0, emptyList())
     }
+
+    @Test
+    fun `changer le serveur d'un stockage oublie l'etat des jobs qui l'utilisent`() = runBlocking {
+        val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
+        val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas", share = "docs"))
+        val jobId = repo.saveJob(Job(0, "Docs", Endpoint(phone.id, "/Documents"), Endpoint(nasId, "/"), SyncMode.Bidirectionnel))
+        db.fileStates().upsert(FileStateEntity(jobId, "a.txt", "a.txt", false, 1, 1, dstSize = 1, dstModified = 1, syncedAt = 1))
+        val saved = db.storages().get(nasId)!!.toModel()
+        repo.saveStorage(saved.copy(name = "Mon NAS")) // même cible : l'état reste
+        assertEquals(1, db.fileStates().forJob(jobId).size)
+        repo.saveStorage(saved.copy(share = "autre")) // autre partage : premier passage, rien ne passe pour supprimé
+        assertTrue(db.fileStates().forJob(jobId).isEmpty())
+    }
+
 }
