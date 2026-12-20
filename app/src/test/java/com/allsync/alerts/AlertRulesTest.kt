@@ -1,0 +1,87 @@
+package com.allsync.alerts
+
+import com.allsync.data.model.Alert
+import com.allsync.data.model.AppPermission
+import com.allsync.data.model.Endpoint
+import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.PermissionState
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncInterval
+import com.allsync.data.model.SyncMode
+import com.allsync.data.model.Triggers
+import java.time.Duration
+import java.time.LocalDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlertRulesTest {
+    private val now = LocalDateTime.of(2026, 12, 20, 21, 30)
+    private val phone = Storage(1, StorageType.PHONE, "Téléphone", status = StorageStatus.Online)
+    private val nas = Storage(2, StorageType.SMB, "NAS", host = "nas", status = StorageStatus.Online)
+    private val ftp = Storage(3, StorageType.FTP, "Serveur FTP", host = "ftp", status = StorageStatus.Online)
+
+    private fun job(id: Long, dst: Storage, lastRunId: Long? = null, conflicts: Int = 0, next: LocalDateTime? = null) = Job(
+        id = id, name = "J$id", source = Endpoint(1, "/DCIM"), destination = Endpoint(dst.id, "/"),
+        mode = SyncMode.Sauvegarde, lastRunId = lastRunId, pendingConflicts = conflicts, nextRunAt = next,
+        triggers = Triggers(scheduled = true, interval = SyncInterval.Hourly),
+    )
+
+    private fun run(id: Long, jobId: Long, outcome: RunOutcome, errors: Int = 0, failure: RunFailure? = null) = HistoryEntry(
+        runId = id, jobId = jobId, at = now.minusMinutes(8), duration = Duration.ofSeconds(30), outcome = outcome,
+        errors = errors, failure = failure, mainErrorKind = if (errors > 0) FileErrorKind.AccessDenied else null,
+    )
+
+    @Test
+    fun `tout va bien`() {
+        val jobs = listOf(job(1, nas, lastRunId = 10, next = now.plusMinutes(40)))
+        val s = AlertRules.summary(now, jobs, listOf(phone, nas), listOf(run(10, 1, RunOutcome.Success)), PermissionState())
+        assertTrue(s.allGood)
+        assertEquals(1, s.jobsUpToDate)
+        assertEquals(1L, s.nextRun?.jobId)
+    }
+
+    @Test
+    fun `les trois alertes de la maquette`() {
+        val offlineFtp = ftp.copy(status = StorageStatus.Offline, offlineSince = now.minusDays(3), lastSeenAt = now.minusDays(3))
+        val jobs = listOf(
+            job(1, nas, lastRunId = 10),
+            job(4, offlineFtp, lastRunId = 40, conflicts = 2),
+        )
+        val history = listOf(run(10, 1, RunOutcome.Success, errors = 12), run(40, 4, RunOutcome.Conflicts))
+        val alerts = AlertRules.compute(now, jobs, listOf(phone, nas, offlineFtp), history.associateBy { it.jobId }, PermissionState())
+        assertEquals(
+            listOf("conflicts:4", "not-copied:1", "storage-offline:3"),
+            alerts.map { it.key },
+        )
+        assertEquals(12, (alerts[1] as Alert.FilesNotCopied).count)
+    }
+
+    @Test
+    fun `stockage hors ligne depuis peu et dont personne n'a eu besoin, ou ignore`() {
+        val off = ftp.copy(status = StorageStatus.Offline, offlineSince = now.minusHours(2))
+        val jobs = listOf(job(4, off))
+        assertTrue(AlertRules.compute(now, jobs, listOf(phone, off), emptyMap(), PermissionState()).isEmpty())
+        val needed = mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(3)))
+        assertEquals(listOf("storage-offline:3"), AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, off), needed, PermissionState()).map { it.key })
+        val ignored = off.copy(alertIgnoredAt = now)
+        assertTrue(AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, ignored), needed, PermissionState()).isEmpty())
+    }
+
+    @Test
+    fun `autorisations, espace et planification manquee`() {
+        val full = nas.copy(freeBytes = 4, totalBytes = 100)
+        val jobs = listOf(job(1, full, next = now.minusHours(2)))
+        val alerts = AlertRules.compute(now, jobs, listOf(phone, full), emptyMap(), PermissionState(allFilesAccess = false))
+        assertEquals(listOf("permission:AllFilesAccess", "low-space:2", "missed:1"), alerts.map { it.key })
+        assertEquals(AppPermission.AllFilesAccess, (alerts[0] as Alert.PermissionRevoked).permission)
+        // Une seule synchro manquée : pas encore d'alerte.
+        assertTrue(AlertRules.missedRuns(now, jobs[0].copy(nextRunAt = now.minusMinutes(45))) == null)
+    }
+}

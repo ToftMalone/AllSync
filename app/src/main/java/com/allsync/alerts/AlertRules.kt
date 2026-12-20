@@ -1,0 +1,162 @@
+package com.allsync.alerts
+
+import com.allsync.data.model.Alert
+import com.allsync.data.model.AppPermission
+import com.allsync.data.model.DashboardSummary
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.NextRun
+import com.allsync.data.model.PermissionState
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageStatus
+import java.time.Duration
+import java.time.LocalDateTime
+
+/**
+ * Les règles validées du tableau de bord (docs/spec/etape2.md §7) : ce qui est « à vérifier ». Fonction pure,
+ * recalculée à chaque changement de données ; une alerte disparaît d'elle-même quand sa cause disparaît.
+ */
+object AlertRules {
+    /** Stockage injoignable : alerte au-delà de ce délai, même si aucun job n'en a eu besoin. */
+    val OFFLINE_ALERT_AFTER: Duration = Duration.ofHours(24)
+
+    /** Espace libre sous ce seuil (part du total) : alerte. */
+    const val LOW_SPACE_FRACTION = 0.05
+
+    /** Synchros planifiées manquées avant alerte. */
+    const val MISSED_RUNS_ALERT = 2
+
+    /** Marge laissée à WorkManager (fenêtre de flexibilité, Doze) avant de compter une synchro comme manquée. */
+    val SCHEDULE_GRACE: Duration = Duration.ofMinutes(30)
+
+    /**
+     * @param lastRuns dernière exécution terminée de chaque job (par id de job).
+     * @param running ids des jobs en cours : leurs alertes d'échec et de planification attendent la fin.
+     */
+    fun compute(
+        now: LocalDateTime,
+        jobs: List<Job>,
+        storages: List<Storage>,
+        lastRuns: Map<Long, HistoryEntry>,
+        permissions: PermissionState,
+        running: Set<Long> = emptySet(),
+    ): List<Alert> {
+        val alerts = mutableListOf<Alert>()
+        val byId = storages.associateBy { it.id }
+        val activeJobs = jobs.filter { it.enabled }
+
+        fun usedBy(storageId: Long) = jobs.filter { it.source.storageId == storageId || it.destination.storageId == storageId }
+
+        // Autorisations retirées alors que des jobs en ont besoin.
+        val phoneJobs = activeJobs.filter { j -> listOf(j.source, j.destination).any { byId[it.storageId]?.isPhone == true } }
+        if (!permissions.allFilesAccess && phoneJobs.isNotEmpty()) {
+            alerts += Alert.PermissionRevoked(AppPermission.AllFilesAccess, phoneJobs.map { it.id })
+        }
+        val lanJobs = activeJobs.filter { j -> listOf(j.source, j.destination).any { byId[it.storageId]?.type?.isRemote == true } }
+        if (!permissions.localNetwork && lanJobs.isNotEmpty()) {
+            alerts += Alert.PermissionRevoked(AppPermission.LocalNetwork, lanJobs.map { it.id })
+        }
+
+        for (job in jobs) {
+            if (job.pendingConflicts > 0) alerts += Alert.Conflicts(job.id, job.pendingConflicts)
+            if (job.id in running) continue
+            val last = lastRuns[job.id]
+            if (last != null && last.runId == job.lastRunId) {
+                when {
+                    last.outcome == RunOutcome.Failed && !coveredByStorageAlert(last.failure, byId) ->
+                        alerts += Alert.RunFailed(job.id, last.runId, last.failure, last.at)
+                    last.outcome != RunOutcome.Failed && last.errors > 0 ->
+                        alerts += Alert.FilesNotCopied(job.id, last.runId, last.errors, last.mainErrorKind)
+                }
+            }
+            missedRuns(now, job)?.let { alerts += it }
+        }
+
+        for (s in storages) {
+            val users = usedBy(s.id)
+            when (s.status) {
+                StorageStatus.Offline -> {
+                    val since = s.offlineSince
+                    val longOffline = since != null && Duration.between(since, now) >= OFFLINE_ALERT_AFTER
+                    // « Un job en a besoin » : un job actif l'utilise et sa dernière synchro a échoué à cause de lui.
+                    val needed = users.filter { j ->
+                        j.enabled && (lastRuns[j.id]?.failure as? RunFailure.StorageUnreachable)?.storageId == s.id
+                    }
+                    if ((longOffline && users.isNotEmpty() || needed.isNotEmpty()) && s.alertIgnoredAt == null) {
+                        alerts += Alert.StorageUnreachable(s.id, s.lastSeenAt, users.map { it.id })
+                    }
+                }
+                StorageStatus.AuthError -> if (users.isNotEmpty()) alerts += Alert.StorageAuth(s.id)
+                else -> Unit
+            }
+            val free = s.freeBytes
+            val total = s.totalBytes
+            if (free != null && total != null && total > 0 && users.isNotEmpty() &&
+                free.toDouble() / total < LOW_SPACE_FRACTION
+            ) {
+                alerts += Alert.LowSpace(s.id, free, total)
+            }
+        }
+        return alerts.sortedWith(compareBy<Alert> { it.priority }.thenBy { it.key })
+    }
+
+    /** Un échec dû à un stockage injoignable ou refusant l'identification est déjà dit par l'alerte du stockage. */
+    private fun coveredByStorageAlert(failure: RunFailure?, storages: Map<Long, Storage>): Boolean = when (failure) {
+        is RunFailure.StorageUnreachable -> storages[failure.storageId]?.status == StorageStatus.Offline
+        is RunFailure.AuthRejected -> storages[failure.storageId]?.status == StorageStatus.AuthError
+        else -> false
+    }
+
+    /**
+     * Synchros planifiées manquées : à partir de l'heure prévue [Job.nextRunAt], chaque intervalle écoulé (plus la
+     * marge) sans exécution en compte une.
+     */
+    fun missedRuns(now: LocalDateTime, job: Job): Alert.MissedSchedule? {
+        if (!job.enabled || !job.triggers.scheduled) return null
+        val expected = job.nextRunAt ?: return null
+        val late = Duration.between(expected.plus(SCHEDULE_GRACE), now)
+        if (late.isNegative) return null
+        val missed = 1 + (late.toMinutes() / job.triggers.interval.minutes).toInt()
+        return if (missed >= MISSED_RUNS_ALERT) Alert.MissedSchedule(job.id, missed, expected) else null
+    }
+
+    /** Le tableau de bord complet. */
+    fun summary(
+        now: LocalDateTime,
+        jobs: List<Job>,
+        storages: List<Storage>,
+        history: List<HistoryEntry>,
+        permissions: PermissionState,
+        running: Set<Long> = emptySet(),
+    ): DashboardSummary {
+        val lastRuns = HashMap<Long, HistoryEntry>()
+        for (e in history) lastRuns.putIfAbsent(e.jobId, e)
+        val alerts = compute(now, jobs, storages, lastRuns, permissions, running)
+        val jobsWithAlert = alerts.mapNotNull {
+            when (it) {
+                is Alert.Conflicts -> it.jobId
+                is Alert.RunFailed -> it.jobId
+                is Alert.FilesNotCopied -> it.jobId
+                is Alert.MissedSchedule -> it.jobId
+                else -> null
+            }
+        }.toSet()
+        val upToDate = jobs.count { j ->
+            val last = lastRuns[j.id]
+            last != null && last.outcome != RunOutcome.Failed && j.id !in jobsWithAlert
+        }
+        val next = jobs.filter { it.enabled && it.triggers.scheduled && it.nextRunAt != null }
+            .minByOrNull { it.nextRunAt!! }
+            ?.let { NextRun(it.id, it.nextRunAt!!) }
+        return DashboardSummary(
+            jobsTotal = jobs.size,
+            jobsUpToDate = upToDate,
+            alerts = alerts,
+            lastSyncAt = history.firstOrNull { it.outcome != RunOutcome.Failed }?.at,
+            nextRun = next,
+            recent = history.take(3),
+        )
+    }
+}
