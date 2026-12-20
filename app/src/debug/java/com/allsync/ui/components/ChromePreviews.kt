@@ -43,7 +43,7 @@ private fun DockLayerPreview() {
         Box(Modifier.fillMaxSize().background(cs.background)) {
             DockLayer(
                 visible = true, tab = tab, showFab = tab == Tab.Jobs,
-                onTab = { tab = it }, onHome = { tab = Tab.Jobs }, onNewJob = {},
+                onTab = { tab = it }, onNewJob = {},
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -52,7 +52,7 @@ private fun DockLayerPreview() {
 
 @Preview(name = "Dock (Historique)", widthDp = 390)
 @Composable
-private fun FloatingDockPreview() = Frame { FloatingDock(Tab.History, onTab = {}, onHome = {}) }
+private fun FloatingDockPreview() = Frame { FloatingDock(Tab.History, onTab = {}) }
 
 @Preview(name = "Barre d'actions (Détail du job)", widthDp = 390, heightDp = 200)
 @Composable

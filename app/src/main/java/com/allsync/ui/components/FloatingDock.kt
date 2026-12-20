@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,11 +59,12 @@ private val DockShape = RoundedCornerShape(32.dp)
 private val FabShape = RoundedCornerShape(20.dp)
 
 /**
- * Le dock flottant des onglets (maquette Accueil, Historique, Stockages) : bouton Accueil rond plein `primary`, puis
- * les onglets Jobs, Historique et Stockages ; l'onglet actif s'ouvre en pilule `primaryContainer` avec son libellé.
+ * Le dock flottant des 4 onglets (maquettes A2 `TableauDeBord`, `Jobs`) : Accueil (maison, onglet à part entière),
+ * Jobs, Historique et Stockages ; l'onglet actif s'ouvre en pilule `primaryContainer` avec son libellé, les autres
+ * montrent leur icône au trait.
  */
 @Composable
-fun FloatingDock(tab: Tab, onTab: (Tab) -> Unit, onHome: () -> Unit, modifier: Modifier = Modifier) {
+fun FloatingDock(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val haptics = AllSyncTheme.haptics
     // Petit écrasement élastique d'ART, ici au changement d'onglet.
     val reduce = LocalReduceMotion.current
@@ -88,13 +88,9 @@ fun FloatingDock(tab: Tab, onTab: (Tab) -> Unit, onHome: () -> Unit, modifier: M
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).background(cs.primary)
-                .clickable(role = Role.Button) { haptics.tick(); onHome() },
-            contentAlignment = Alignment.Center,
-        ) { Symbol(Sym.Home, tint = cs.onPrimary) }
         Tab.entries.forEach { t ->
             val (icon, label) = when (t) {
+                Tab.Home -> Sym.Home to stringResource(R.string.tab_home)
                 Tab.Jobs -> Sym.Sync to stringResource(R.string.tab_jobs)
                 Tab.History -> Sym.Schedule to stringResource(R.string.tab_history)
                 Tab.Storages -> Sym.Dns to stringResource(R.string.tab_storages)
@@ -167,7 +163,7 @@ private val TabGap = 8.dp
 private val TabStart = 14.dp
 private val TabEnd = 18.dp
 
-/** FAB « Nouveau job » de l'Accueil : carré arrondi de 64, `primary`, icône `add` 28. */
+/** FAB « Nouveau job » de l'onglet Jobs : carré arrondi de 64, `primary`, icône `add` 28. */
 @Composable
 fun NewJobFab(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val haptics = AllSyncTheme.haptics
@@ -184,7 +180,7 @@ fun NewJobFab(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boole
 }
 
 /**
- * Le dock en bas de l'écran, 24 dp au-dessus de la barre de navigation, avec le FAB à sa droite sur l'Accueil, le tout
+ * Le dock en bas de l'écran, 24 dp au-dessus de la barre de navigation, avec le FAB à sa droite sur Jobs, le tout
  * centré. Il monte avec un ressort quand on revient aux onglets et descend quand une page s'ouvre (ART DockLayer) ; un
  * dégradé fond la page sous lui.
  *
@@ -198,7 +194,6 @@ fun DockLayer(
     tab: Tab,
     showFab: Boolean,
     onTab: (Tab) -> Unit,
-    onHome: () -> Unit,
     onNewJob: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -219,7 +214,7 @@ fun DockLayer(
     )
     BottomLayer(visible, modifier, insets = WindowInsets.navigationBars, enterOnStart = false) { offset ->
         Row(Modifier.graphicsLayer { translationY = offset() }, verticalAlignment = Alignment.CenterVertically) {
-            FloatingDock(tab, onTab, onHome)
+            FloatingDock(tab, onTab)
             // La place du FAB : elle s'ouvre et se referme en ressort, le FAB y entre (ou en sort) sans être écrasé.
             Box(Modifier.width(slot).height(64.dp), contentAlignment = Alignment.CenterStart) {
                 if (showFab || fab.value > 0.01f) {

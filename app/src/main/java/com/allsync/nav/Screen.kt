@@ -1,14 +1,16 @@
 package com.allsync.nav
 
 import com.allsync.data.model.Side
+import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.StorageType
 
 /**
- * Les 17 écrans d'AllSync et leurs arguments.
+ * Les 18 écrans d'AllSync et leurs arguments.
  *
  * - Les 4 écrans d'accueil ([Bienvenue], [Permissions], [PremierStockage], [Pret]) vivent hors de la pile, dans le
  *   parcours d'accueil (onboarding).
- * - [Accueil], [Historique] et [Stockages] sont les racines des 3 onglets du dock ([Tab]).
+ * - [TableauDeBord] (onglet Accueil), [Jobs], [Historique] et [Stockages] sont les racines des 4 onglets du dock
+ *   ([Tab], maquettes `docs/design/A2`).
  * - Les autres s'empilent par-dessus l'onglet courant, dans la feuille de page.
  */
 sealed interface Screen {
@@ -23,7 +25,11 @@ sealed interface Screen {
 
     // ---- Racines des onglets ---------------------------------------------------------------------------------------
 
-    data object Accueil : Screen
+    /** Onglet Accueil (maison) : le tableau de bord, « tout va bien » ou « N choses à vérifier ». */
+    data object TableauDeBord : Screen
+
+    /** Onglet Jobs : la grille des jobs (l'ancien Accueil de la Direction A, sans sa carte « en cours »). */
+    data object Jobs : Screen
     data object Historique : Screen
     data object Stockages : Screen
 
@@ -57,14 +63,27 @@ sealed interface Screen {
     data class Dossier(val side: Side) : Screen
 
     /**
-     * Ajouter un stockage, pré-rempli avec [preset] et [host] (appareil trouvé sur le réseau, tuile de type) ;
-     * [editStorageId] non nul : modification d'un stockage existant.
+     * Ajouter un stockage, pré-rempli avec [preset] et [host] (appareil trouvé sur le réseau, tuile de type), et le
+     * [port], le chemin WebDAV [path] et le chiffrement [secure] annoncés par l'appareil ; [editStorageId] non nul :
+     * modification d'un stockage existant.
      */
     data class AjoutStockage(
         val preset: StorageType? = null,
         val host: String? = null,
         val editStorageId: Long? = null,
-    ) : Screen
+        val port: Int? = null,
+        val path: String? = null,
+        val secure: Boolean = false,
+        /** Nom annoncé par l'appareil trouvé sur le réseau (proposé comme nom du stockage). */
+        val deviceName: String? = null,
+    ) : Screen {
+        companion object {
+            /** « Ajouter un stockage » pré-rempli d'après un appareil trouvé sur le réseau local. */
+            fun forDevice(d: DiscoveredDevice) = AjoutStockage(
+                preset = d.type, host = d.host, port = d.port, path = d.path, secure = d.secure, deviceName = d.name,
+            )
+        }
+    }
 
     data object Reglages : Screen
 
@@ -76,7 +95,9 @@ sealed interface Screen {
 
 /** Les onglets du dock et leur écran racine. */
 enum class Tab(val root: Screen) {
-    Jobs(Screen.Accueil),
+    /** Accueil (maison) : le tableau de bord. */
+    Home(Screen.TableauDeBord),
+    Jobs(Screen.Jobs),
     History(Screen.Historique),
     Storages(Screen.Stockages),
 }

@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.update
  *   conteneur, voir `Modifier.navOrigin`), gardée après la fermeture pour que la page se referme dans sa carte.
  */
 data class NavState(
-    val tab: Tab = Tab.Jobs,
+    val tab: Tab = Tab.Home,
     val stack: List<Screen> = emptyList(),
     val origin: Any? = null,
 ) {
@@ -39,7 +39,7 @@ val Screen.parentPage: Screen?
 /**
  * La navigation de l'app, sans bibliothèque (comme All Radio Tools) : une pile de [Screen] par-dessus l'onglet
  * courant. Toutes les actions passent par ici ; l'état vit dans le ViewModel (la mort du processus ramène à
- * l'Accueil).
+ * l'Accueil, le tableau de bord).
  */
 class Navigator(initial: NavState = NavState()) {
     private val _state = MutableStateFlow(initial)
@@ -71,8 +71,8 @@ class Navigator(initial: NavState = NavState()) {
 
     /**
      * Retour : retire la page du haut (seule dans la pile, elle laisse place à sa [parentPage] s'il y en a une) ; sur
-     * une racine d'onglet autre que Jobs, revient à l'Accueil. Faux quand il n'y a plus rien à faire (le système
-     * quitte alors l'app).
+     * une racine d'onglet autre que l'Accueil (tableau de bord), revient à l'Accueil. Faux quand il n'y a plus rien à
+     * faire (le système quitte alors l'app).
      */
     fun back(): Boolean {
         val s = _state.value
@@ -82,7 +82,7 @@ class Navigator(initial: NavState = NavState()) {
                 true
             }
             s.stack.isNotEmpty() -> { _state.value = s.copy(stack = s.stack.dropLast(1)); true }
-            s.tab != Tab.Jobs -> { _state.value = s.copy(tab = Tab.Jobs); true }
+            s.tab != Tab.Home -> { _state.value = s.copy(tab = Tab.Home); true }
             else -> false
         }
     }
@@ -93,8 +93,8 @@ class Navigator(initial: NavState = NavState()) {
      */
     fun closePages() = _state.update { it.copy(stack = emptyList()) }
 
-    /** Bouton Accueil : onglet Jobs, sans page ouverte. */
-    fun home() = _state.update { it.copy(tab = Tab.Jobs, stack = emptyList()) }
+    /** Bouton Accueil (maison des barres d'actions) : onglet Accueil, le tableau de bord, sans page ouverte. */
+    fun home() = _state.update { it.copy(tab = Tab.Home, stack = emptyList()) }
 
     /** Onglet du dock ; ferme les pages ouvertes. */
     fun selectTab(tab: Tab) = _state.update { it.copy(tab = tab, stack = emptyList()) }

@@ -54,7 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * L'app une fois l'accueil passé : la couche des onglets (Accueil, Historique, Stockages) avec le dock, et par-dessus
+ * L'app une fois l'accueil passé : la couche des onglets (Accueil, Jobs, Historique, Stockages) avec le dock, et par-dessus
  * la feuille des pages ouvertes.
  *
  * La feuille s'ouvre en transformation de conteneur depuis la carte touchée (`Modifier.navOrigin`) : elle grandit de la
@@ -126,7 +126,7 @@ fun MainShell(vm: MainViewModel) {
             throw e
         }
     }
-    BackHandler(enabled = !closesToTabs && (pageOpen || nav.tab != Tab.Jobs)) {
+    BackHandler(enabled = !closesToTabs && (pageOpen || nav.tab != Tab.Home)) {
         if (!(pageOpen && toolBack.pop())) vm.nav.back()
     }
 
@@ -156,7 +156,6 @@ fun MainShell(vm: MainViewModel) {
                 tab = nav.tab,
                 showFab = nav.tab == Tab.Jobs,
                 onTab = vm.nav::selectTab,
-                onHome = vm.nav::home,
                 onNewJob = { vm.newJob() },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )

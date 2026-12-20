@@ -46,6 +46,9 @@ sealed interface JobCardStatus {
     /** Conflits à trancher : `warning` + « 2 conflits » sur fond d'erreur. */
     data class Conflicts(val count: Int) : JobCardStatus
 
+    /** Dernière synchro finie avec des fichiers non copiés : `warning` + « 12 non copiés » en rouge sur fond blanc (A2). */
+    data class NotCopied(val count: Int) : JobCardStatus
+
     /** Dernière synchro en échec : `error` + [label] sur fond d'erreur (état non dessiné, calqué sur les conflits). */
     data class Failed(val label: String) : JobCardStatus
 
@@ -129,12 +132,13 @@ fun <T> JobGrid(
 private fun StatusChip(status: JobCardStatus, roles: AccentRoles) {
     val (bg, fg) = when (status) {
         is JobCardStatus.Done, is JobCardStatus.Idle -> cs.surfaceContainerLowest to roles.onContainer
+        is JobCardStatus.NotCopied -> cs.surfaceContainerLowest to cs.error
         is JobCardStatus.Running -> roles.accent to roles.onAccent
         is JobCardStatus.Conflicts, is JobCardStatus.Failed -> cs.error to cs.onError
     }
     val icon = when (status) {
         is JobCardStatus.Done -> Sym.Check
-        is JobCardStatus.Conflicts -> Sym.Warning
+        is JobCardStatus.Conflicts, is JobCardStatus.NotCopied -> Sym.Warning
         is JobCardStatus.Failed -> Sym.Error
         is JobCardStatus.Running, is JobCardStatus.Idle -> null
     }
@@ -147,6 +151,8 @@ private fun StatusChip(status: JobCardStatus, roles: AccentRoles) {
             is JobCardStatus.Failed -> ChipText(status.label, fg)
             is JobCardStatus.Conflicts ->
                 ChipText(pluralStringResource(R.plurals.contenu_conflicts, status.count, status.count), fg)
+            is JobCardStatus.NotCopied ->
+                ChipText(pluralStringResource(R.plurals.dash_not_copied_short, status.count, status.count), fg)
             // Seuls les chiffres qui changent roulent : RollingText apparie les caractères depuis la droite.
             is JobCardStatus.Running ->
                 RollingText(stringResource(R.string.contenu_job_running, status.percent), style = style, color = fg)

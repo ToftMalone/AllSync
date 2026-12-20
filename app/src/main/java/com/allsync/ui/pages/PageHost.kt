@@ -44,7 +44,8 @@ import com.allsync.ui.screens.create.DossierScreen
 import com.allsync.ui.screens.create.Nouveau1Screen
 import com.allsync.ui.screens.create.Nouveau2Screen
 import com.allsync.ui.screens.create.Nouveau3Screen
-import com.allsync.ui.screens.sync.AccueilScreen
+import com.allsync.ui.screens.sync.JobsScreen
+import com.allsync.ui.screens.dashboard.TableauDeBordScreen
 import com.allsync.ui.screens.sync.AnalyseScreen
 import com.allsync.ui.screens.sync.EnCoursScreen
 import com.allsync.ui.screens.sync.JobScreen
@@ -163,7 +164,8 @@ private fun pageAccentType(vm: MainViewModel, screen: Screen): StorageType? {
 fun ScreenContent(vm: MainViewModel, screen: Screen) {
     val nav = vm.nav
     when (screen) {
-        Screen.Accueil -> AccueilScreen(vm, nav)
+        Screen.TableauDeBord -> TableauDeBordScreen(vm, nav)
+        Screen.Jobs -> JobsScreen(vm, nav)
         Screen.Historique -> HistoriqueScreen(vm, nav)
         Screen.Stockages -> StockagesScreen(vm, nav)
         is Screen.Job -> JobScreen(screen.jobId, vm, nav)
