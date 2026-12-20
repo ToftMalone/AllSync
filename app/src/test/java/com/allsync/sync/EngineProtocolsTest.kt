@@ -1,5 +1,6 @@
 package com.allsync.sync
 
+import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.SyncMode
 import com.allsync.storage.StorageCapabilities
@@ -44,6 +45,19 @@ class EngineFtpLikeTest : EngineTestBase() {
         val id = job(SyncMode.Bidirectionnel)
         assertEquals(RunState.Conflicts, sync(id).state)
         assertEquals(listOf("b.txt"), conflicts(id).map { it.path })
+    }
+
+    @Test
+    fun `dates a la minute - le plus recent gagne ne tranche pas, le conflit reste a trancher`() {
+        src.write("/Photos/a.txt", "A", T1)
+        val id = job(SyncMode.Bidirectionnel, policy = ConflictPolicy.NewestWins)
+        sync(id)
+        // LIST lu dans le mauvais fuseau : la copie du serveur paraît plus récente de deux heures.
+        src.write("/Photos/a.txt", "téléphone", T2)
+        dst.write("/Backup/a.txt", "serveur", T2 + 2 * 3_600_000)
+        assertEquals(RunState.Conflicts, sync(id).state)
+        assertEquals("téléphone", src.read("/Photos/a.txt"))
+        assertEquals("serveur", dst.read("/Backup/a.txt"))
     }
 
     @Test

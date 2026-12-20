@@ -805,6 +805,7 @@ class DefaultSyncEngine(
         private fun newerOf(a: PlannedAction): Newer {
             val s = session!!
             val tol = maxOf(s.src.caps.mtimeToleranceMs, s.dst.caps.mtimeToleranceMs)
+            if (tol >= FileComparator.COARSE_TOLERANCE_MS) return Newer.Unknown
             val x = a.source?.modifiedAt ?: return Newer.Unknown
             val y = a.destination?.modifiedAt ?: return Newer.Unknown
             return when {

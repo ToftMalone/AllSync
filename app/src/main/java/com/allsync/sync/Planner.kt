@@ -255,6 +255,9 @@ internal class FileComparator(
         val a = s?.entry?.modifiedAt ?: return Newer.Unknown
         val b = d?.entry?.modifiedAt ?: return Newer.Unknown
         return when {
+            // Dates grossières (FTP sans MLSD ni MDTM : LIST, à la minute, fuseau du serveur inconnu) : elles peuvent
+            // être décalées de plusieurs heures, « le plus récent » n'est pas fiable, le conflit reste à trancher.
+            pairTolerance >= COARSE_TOLERANCE_MS -> Newer.Unknown
             abs(a - b) <= pairTolerance -> Newer.Unknown
             a > b -> Newer.Source
             else -> Newer.Destination
@@ -264,6 +267,9 @@ internal class FileComparator(
     private data class Quad(val size: Long, val modified: Long?, val hash: String?, val etag: String?)
 
     companion object {
+        /** À partir de cette tolérance, les dates d'un côté ne servent pas à désigner le plus récent. */
+        const val COARSE_TOLERANCE_MS = 60_000L
+
         fun sameTime(a: Long?, b: Long?, tolerance: Long): Boolean = when {
             a == null && b == null -> true
             a == null || b == null -> false
