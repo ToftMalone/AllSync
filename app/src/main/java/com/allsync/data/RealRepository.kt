@@ -1,0 +1,418 @@
+package com.allsync.data
+
+import com.allsync.alerts.AlertRules
+import com.allsync.data.config.ConfigTransfer
+import com.allsync.data.config.ImportResult
+import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.StorageEntity
+import com.allsync.data.db.endpointsDiffer
+import com.allsync.data.db.runState
+import com.allsync.data.db.toEntity
+import com.allsync.data.db.toEpochMs
+import com.allsync.data.db.toFileError
+import com.allsync.data.db.toHistoryEntry
+import com.allsync.data.db.toLocalDateTime
+import com.allsync.data.db.toModel
+import com.allsync.data.model.Alert
+import com.allsync.data.model.Analysis
+import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.DashboardSummary
+import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.FileError
+import com.allsync.data.model.FinishedRun
+import com.allsync.data.model.FolderEntry
+import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.Job
+import com.allsync.data.model.JobStatus
+import com.allsync.data.model.PermissionState
+import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageAuth
+import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageTestResult
+import com.allsync.data.model.StorageType
+import com.allsync.data.model.SyncRun
+import com.allsync.discovery.DeviceDiscovery
+import com.allsync.exec.RunRegistry
+import com.allsync.exec.SyncLauncher
+import com.allsync.exec.SyncScheduler
+import com.allsync.secrets.SecretStore
+import com.allsync.storage.StorageClientFactory
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
+import com.allsync.storage.StoragePaths
+import com.allsync.storage.StorageSecret
+import com.allsync.sync.RunState
+import com.allsync.sync.SyncEngine
+import com.allsync.sync.SyncPlan
+import com.allsync.system.SystemStatus
+import com.allsync.util.AppClock
+import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Le dépôt de l'app : Room pour les données, le moteur pour l'analyse, le lanceur pour les synchros, le planificateur
+ * pour l'arrière-plan (docs/spec/etape2.md §2.3). Tout ce qui dépend d'un autre lot passe par une interface.
+ *
+ * @param phoneStorageName nom du stockage « Téléphone » créé au premier lancement.
+ */
+class RealRepository(
+    private val scope: CoroutineScope,
+    private val db: AllSyncDatabase,
+    private val secrets: SecretStore,
+    private val clients: StorageClientFactory,
+    private val engine: SyncEngine,
+    private val registry: RunRegistry,
+    private val launcher: SyncLauncher,
+    private val scheduler: SyncScheduler,
+    private val discovery: DeviceDiscovery,
+    private val system: SystemStatus,
+    private val config: ConfigTransfer,
+    private val phoneStorageName: String,
+    private val clock: () -> LocalDateTime = AppClock::now,
+) : AllSyncRepository {
+    private fun nowMs() = clock().toEpochMs()
+
+    override val storages: StateFlow<List<Storage>> = db.storages().observeAll()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    override val history: StateFlow<List<HistoryEntry>> = db.runs().observeHistory()
+        .map { list -> list.map { it.toHistoryEntry() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private val conflictCounts: StateFlow<Map<Long, Int>> = db.conflicts().observeAll()
+        .map { list -> list.filter { it.choice == null }.groupingBy { it.jobId }.eachCount() }
+        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    override val runs: StateFlow<Map<Long, SyncRun>> = registry.runs
+
+    override val jobs: StateFlow<List<Job>> = combine(
+        db.jobs().observeAll(), history, conflictCounts, registry.runs,
+    ) { entities, hist, conflicts, running ->
+        val lastById = hist.associateBy { it.runId }
+        entities.map { e ->
+            val pending = conflicts[e.id] ?: 0
+            val last = e.lastRunId?.let(lastById::get)
+            val status = when {
+                e.id in running -> JobStatus.Running
+                pending > 0 -> JobStatus.Conflicts
+                last?.outcome == com.allsync.data.model.RunOutcome.Failed -> JobStatus.Failed
+                e.lastRunId != null -> JobStatus.Ok
+                else -> JobStatus.Idle
+            }
+            e.toModel(status, pending)
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    override val runsThisMonth: StateFlow<Int> = flow {
+        val start = clock().toLocalDate().withDayOfMonth(1).atStartOfDay().toEpochMs()
+        db.runs().observeCountSince(start).collect { emit(it) }
+    }.stateIn(scope, SharingStarted.Eagerly, 0)
+
+    override val finishedRuns: SharedFlow<FinishedRun> = registry.finished
+
+    private val _analyses = MutableStateFlow<Map<Long, Analysis>>(emptyMap())
+    override val analyses: StateFlow<Map<Long, Analysis>> = _analyses.asStateFlow()
+
+    private val _analysisErrors = MutableStateFlow<Map<Long, StorageTestResult.Failed>>(emptyMap())
+    override val analysisErrors: StateFlow<Map<Long, StorageTestResult.Failed>> = _analysisErrors.asStateFlow()
+
+    /** Plans des dernières analyses, repassés au moteur par « Synchroniser N fichiers ». */
+    private val plans = ConcurrentHashMap<Long, SyncPlan>()
+
+    override val permissions: StateFlow<PermissionState> = system.permissions
+
+    /** Tic d'une minute pour les règles qui dépendent de l'heure (24 h hors ligne, planification manquée). */
+    private val minuteTick = flow {
+        while (true) {
+            emit(clock())
+            delay(60_000)
+        }
+    }
+
+    override val dashboard: StateFlow<DashboardSummary> = combine(
+        jobs, storages, history, system.permissions, combine(registry.runs, minuteTick) { r, _ -> r.keys },
+    ) { j, s, h, p, running ->
+        AlertRules.summary(clock(), j, s, h, p, running)
+    }.stateIn(scope, SharingStarted.Eagerly, DashboardSummary())
+
+    override val alerts: StateFlow<List<Alert>> = dashboard.map { it.alerts }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private val seedLock = Mutex()
+
+    init {
+        scope.launch { ensurePhoneStorage() }
+    }
+
+    /** Le stockage « Téléphone » existe toujours (il ne peut pas être supprimé : la carte n'est pas cliquable, Q55). */
+    private suspend fun ensurePhoneStorage() = seedLock.withLock {
+        val dao = db.storages()
+        if (dao.all().none { it.type == StorageType.PHONE.name }) {
+            dao.insert(
+                StorageEntity(
+                    type = StorageType.PHONE.name, name = phoneStorageName, auth = StorageAuth.None.name,
+                    status = StorageStatus.Online.name, position = 0, createdAt = nowMs(),
+                ),
+            )
+        }
+    }
+
+    override fun storage(id: Long): Storage? = storages.value.firstOrNull { it.id == id }
+    override fun job(id: Long): Job? = jobs.value.firstOrNull { it.id == id }
+    override fun historyEntry(runId: Long): HistoryEntry? = history.value.firstOrNull { it.runId == runId }
+
+    // ---- Stockages --------------------------------------------------------------------------------------------------
+
+    override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long {
+        val dao = db.storages()
+        val existing = if (storage.id != 0L) dao.get(storage.id) else null
+        val entity = storage.toEntity(existing, dao.nextPosition(), nowMs())
+        val id = if (existing == null) dao.insert(entity.copy(id = 0)) else entity.id.also { dao.upsert(entity) }
+        when {
+            secret != null -> secrets.put(id, secret)
+            storage.auth == StorageAuth.None -> secrets.delete(id)
+        }
+        return id
+    }
+
+    override suspend fun deleteStorage(id: Long): Boolean {
+        val dao = db.storages()
+        val s = dao.get(id) ?: return true
+        if (s.type == StorageType.PHONE.name || dao.jobCount(id) > 0) return false
+        dao.delete(id)
+        secrets.delete(id)
+        return true
+    }
+
+    override suspend fun testStorage(storage: Storage, secret: StorageSecret?): StorageTestResult =
+        withContext(Dispatchers.IO) {
+            try {
+                clients.create(storage, secret).use { c ->
+                    val info = c.testConnection()
+                    if (storage.id != 0L) db.storages().markOnline(storage.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+                    StorageTestResult.Ok(info.space?.freeBytes, info.space?.totalBytes)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: StorageException) {
+                when (val err = e.error) {
+                    is StorageError.FingerprintUnknown -> StorageTestResult.ConfirmFingerprint(err.fingerprint, changed = false)
+                    is StorageError.FingerprintChanged -> StorageTestResult.ConfirmFingerprint(err.actual, changed = true)
+                    else -> StorageTestResult.Failed(err)
+                }
+            } catch (e: Exception) {
+                StorageTestResult.Failed(StorageError.Io(e.message))
+            }
+        }
+
+    private val refreshing = Mutex()
+
+    override fun refreshStorages() {
+        scope.launch(Dispatchers.IO) {
+            if (!refreshing.tryLock()) return@launch
+            try {
+                db.storages().all().filter { it.type != StorageType.PHONE.name }.map { it.toModel() }.forEach { s ->
+                    launch { checkReachability(s) }
+                }
+            } finally {
+                refreshing.unlock()
+            }
+        }
+    }
+
+    private suspend fun checkReachability(s: Storage) {
+        val dao = db.storages()
+        try {
+            clients.create(s).use { c ->
+                val info = c.testConnection()
+                dao.markOnline(s.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: StorageException) {
+            val status = when (e.error) {
+                StorageError.AuthFailed, StorageError.SecretMissing -> StorageStatus.AuthError
+                else -> StorageStatus.Offline
+            }
+            dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)
+        } catch (e: Exception) {
+            dao.markFailed(s.id, nowMs(), StorageStatus.Offline.name, e::class.simpleName)
+        }
+    }
+
+    override fun ignoreAlert(alert: Alert) {
+        if (alert !is Alert.StorageUnreachable) return
+        scope.launch { db.storages().setAlertIgnored(alert.storageId, nowMs()) }
+    }
+
+    // ---- Jobs -------------------------------------------------------------------------------------------------------
+
+    override suspend fun saveJob(job: Job): Long {
+        val dao = db.jobs()
+        val existing = if (job.id != 0L) dao.get(job.id) else null
+        val entity = job.toEntity(existing, dao.nextPosition(), nowMs())
+        val id = if (existing == null) {
+            dao.insert(entity.copy(id = 0))
+        } else {
+            dao.upsert(entity)
+            if (existing.endpointsDiffer(entity)) {
+                // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire.
+                db.fileStates().clear(entity.id)
+                db.conflicts().clear(entity.id)
+                plans.remove(entity.id)
+                _analyses.update { it - entity.id }
+            }
+            entity.id
+        }
+        dao.get(id)?.let { scheduler.schedule(it.toModel()) }
+        return id
+    }
+
+    override suspend fun deleteJob(id: Long) {
+        stopSync(id)
+        scheduler.cancel(id)
+        db.jobs().delete(id)
+        plans.remove(id)
+        _analyses.update { it - id }
+    }
+
+    override suspend fun setJobEnabled(id: Long, enabled: Boolean) {
+        db.jobs().setEnabled(id, enabled)
+        db.jobs().get(id)?.let { scheduler.schedule(it.toModel()) }
+    }
+
+    override fun analyze(jobId: Long) {
+        _analysisErrors.update { it - jobId }
+        scope.launch {
+            try {
+                val plan = engine.analyze(jobId)
+                plans[jobId] = plan
+                _analyses.update { it + (jobId to plan.toAnalysis()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: StorageException) {
+                _analysisErrors.update { it + (jobId to StorageTestResult.Failed(e.error)) }
+            } catch (e: Exception) {
+                _analysisErrors.update { it + (jobId to StorageTestResult.Failed(StorageError.Io(e.message))) }
+            }
+        }
+    }
+
+    private fun SyncPlan.toAnalysis() = Analysis(
+        jobId = jobId,
+        comparedFiles = compared,
+        duration = java.time.Duration.ofMillis(durationMs),
+        toCopy = toCopy,
+        conflicts = conflicts,
+        ignored = ignored,
+        identical = identical,
+    )
+
+    override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
+        _analyses.update { all ->
+            val a = all[jobId] ?: return@update all
+            all + (jobId to a.copy(conflicts = a.conflicts.map { if (it.id == conflictId) it.copy(choice = choice) else it }))
+        }
+        scope.launch { db.conflicts().setChoice(conflictId, choice?.name) }
+    }
+
+    override fun resolveAllConflicts(jobId: Long, choice: ConflictChoice) {
+        _analyses.update { all ->
+            val a = all[jobId] ?: return@update all
+            all + (jobId to a.copy(conflicts = a.conflicts.map { if (it.choice == null) it.copy(choice = choice) else it }))
+        }
+        scope.launch {
+            db.conflicts().forJob(jobId).filter { it.choice == null }.forEach { db.conflicts().setChoice(it.id, choice.name) }
+        }
+    }
+
+    override fun startSync(jobId: Long): Long {
+        runs.value[jobId]?.let { return it.runId }
+        val plan = plans.remove(jobId)?.takeIf { nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
+        _analyses.update { it - jobId }
+        launcher.start(jobId, RunTrigger.Manual, plan)
+        return 0
+    }
+
+    override fun pauseSync(jobId: Long) = launcher.pause(jobId)
+    override fun resumeSync(jobId: Long) = launcher.resume(jobId)
+    override fun stopSync(jobId: Long) = launcher.stop(jobId)
+
+    override fun startAll() {
+        val running = runs.value.keys
+        launcher.startAll(jobs.value.filter { it.enabled && it.id !in running }.map { it.id })
+    }
+
+    override suspend fun fileErrors(runId: Long): List<FileError> =
+        db.runs().failedItems(runId).map { it.toFileError() }
+
+    // ---- Parcourir --------------------------------------------------------------------------------------------------
+
+    override suspend fun listFolder(storageId: Long, path: String): List<FolderEntry> = withContext(Dispatchers.IO) {
+        val s = db.storages().get(storageId)?.toModel() ?: throw StorageException(StorageError.NotFound(path))
+        clients.create(s).use { c ->
+            c.list(StoragePaths.normalize(path)).map { e ->
+                FolderEntry(
+                    name = e.name,
+                    isDirectory = e.isDirectory,
+                    sizeBytes = if (e.isDirectory) null else e.size,
+                    modifiedAt = e.modifiedAt?.toLocalDateTime(),
+                )
+            }.sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        }
+    }
+
+    override suspend fun createFolder(storageId: Long, parent: String, name: String): String =
+        withContext(Dispatchers.IO) {
+            val clean = name.trim()
+            if (clean.isEmpty() || clean.contains('/') || clean == "." || clean == "..") {
+                throw StorageException(StorageError.NameNotAllowed(clean))
+            }
+            val s = db.storages().get(storageId)?.toModel() ?: throw StorageException(StorageError.NotFound(parent))
+            val path = StoragePaths.join(parent, clean)
+            clients.create(s).use { c ->
+                if (c.stat(path) != null) throw StorageException(StorageError.AlreadyExists(path))
+                c.mkdirs(path)
+            }
+            path
+        }
+
+    override fun discoverDevices(): Flow<List<DiscoveredDevice>> = discovery.discover()
+
+    // ---- Configuration ----------------------------------------------------------------------------------------------
+
+    override suspend fun exportConfig(): String = config.export()
+
+    override suspend fun importConfig(json: String): ImportResult {
+        val result = config.import(json)
+        scheduler.rescheduleAll()
+        return result
+    }
+
+    override fun historyCsv(entries: List<HistoryEntry>): String =
+        HistoryCsv.build(entries, jobs.value.associateBy { it.id })
+
+    /** Exécutions restées « en cours » : vrai s'il y en a (le lot D les relance au démarrage, docs §6.5). */
+    suspend fun hasUnfinishedRuns(): Boolean = db.runs().unfinished().any { it.runState() != RunState.Cancelled }
+}

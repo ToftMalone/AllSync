@@ -97,20 +97,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Enregistre le brouillon : crée le job (« Créer le job », l'assistant laisse place au Détail du job) ou applique la
-     * modification (« Enregistrer », retour au Détail). Sans effet si le brouillon est incomplet ; renvoie l'id du job.
+     * modification (« Enregistrer », retour au Détail). Sans effet si le brouillon est incomplet. L'écriture se fait
+     * hors du fil principal ; la navigation suit une fois le job enregistré.
      */
-    fun saveDraft(): Long? {
+    fun saveDraft() {
         val d = _draft.value
-        if (!d.isComplete) return null
-        val source = d.source ?: return null
-        val destination = d.destination ?: return null
+        if (!d.isComplete) return
+        val source = d.source ?: return
+        val destination = d.destination ?: return
         val existing = d.editJobId?.let(repository::job)
         val job = (existing ?: Job(id = 0, name = d.name, source = source, destination = destination, mode = d.mode)).copy(
             name = d.name.trim(), source = source, destination = destination, mode = d.mode,
             triggers = d.triggers, filters = d.filters, options = d.options,
         )
-        val id = repository.saveJob(job)
-        if (existing == null) nav.finishWizard(id) else nav.back()
-        return id
+        viewModelScope.launch {
+            val id = repository.saveJob(job)
+            if (existing == null) nav.finishWizard(id) else nav.back()
+        }
     }
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textes produits par la couche données (étape 2) : export CSV, stockage par défaut. -->
+<resources>
+    <!-- Nom du stockage interne créé au premier lancement. -->
+    <string name="data_phone_storage_name">Téléphone</string>
+
+    <!-- Export CSV de l'historique (Q51) : en-têtes et valeurs. -->
+    <string name="csv_date">Date</string>
+    <string name="csv_time">Heure</string>
+    <string name="csv_job">Job</string>
+    <string name="csv_outcome">Résultat</string>
+    <string name="csv_sent_files">Fichiers envoyés</string>
+    <string name="csv_sent_bytes">Octets envoyés</string>
+    <string name="csv_received_files">Fichiers reçus</string>
+    <string name="csv_received_bytes">Octets reçus</string>
+    <string name="csv_conflicts">Conflits</string>
+    <string name="csv_errors">Erreurs</string>
+    <string name="csv_unchanged">Inchangés</string>
+    <string name="csv_duration">Durée (s)</string>
+    <string name="csv_automatic">Automatique</string>
+    <string name="csv_yes">oui</string>
+    <string name="csv_no">non</string>
+    <string name="csv_outcome_success">Réussie</string>
+    <string name="csv_outcome_conflicts">Conflits</string>
+    <string name="csv_outcome_failed">Échec</string>
+    <string name="csv_deleted_job">(job supprimé)</string>
+</resources>

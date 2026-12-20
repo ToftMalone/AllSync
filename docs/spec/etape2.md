@@ -1,0 +1,651 @@
+# AllSync — SPEC étape 2 (app opérationnelle : stockages réels, moteur, arrière-plan, tableau de bord)
+
+> 20/12/2026. Thomas a validé toutes les recommandations des sections 10.A et 10.B de `etape1.md`, toutes celles de
+> `questions-etape1.md`, et les maquettes `docs/design/A2/` (tableau de bord = onglet Accueil, onglet Jobs à part, dock
+> Accueil · Jobs · Historique · Stockages). Objectif : à la fin de l'étape, l'app est **pleinement fonctionnelle**.
+> Les contrats (interfaces, schéma Room, API du moteur) sont déjà dans le code et compilent ; cinq lots (A à E) les
+> implémentent en parallèle (§11).
+
+Règle d'or : **la sécurité des données passe avant tout.** On ne supprime ni n'écrase jamais une donnée de l'utilisateur
+sauf quand le mode l'exige explicitement ; on écrit sous un nom temporaire puis on renomme ; on garde les anciennes
+versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on ne fait rien et on le signale.
+
+---
+
+## 1. Décisions qui s'appliquent
+
+| Sujet | Décision (source) |
+|---|---|
+| Protocoles | SMB, SFTP, WebDAV (dont Nextcloud), FTP et FTPS, + stockage interne « Téléphone ». Ni cloud propriétaire, ni clé USB, ni carte SD (CLAUDE.md). |
+| Bibliothèques (Q25) | jsch 2.28.9 (mwiede), OkHttp 5.5.1 + WebDAV écrit à la main, smbj 0.15.0 + BouncyCastle 1.87, commons-net 3.13.0, Room 3.0.3 + KSP 2.3.16, DataStore 1.3.0, WorkManager 2.12.0, Tink 1.24.0 + Android Keystore. Versions revérifiées sur Maven Central / Google Maven le 20/12/2026 (dernières stables). |
+| Exécution (Q26) | « Synchroniser » = job UIDT (Android 14+), repli service au premier plan `dataSync` ; planifié = WorkManager périodique (≥ 15 min), reprise fichier par fichier. |
+| Modes (Q27) | Miroir avertit (bandeau) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
+| Conflits (Q28) | Me demander / Le plus récent gagne / Téléphone gagne (source) / Stockage gagne (destination) / Garder les deux ; « Les deux » = `nom (conflit AAAA-MM-JJ HHmm).ext`. |
+| Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). |
+| Planification (Q30) | 15 min / 1 h / 6 h / 1 jour ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
+| Filtres (Q31) | glob, `/` final = dossier, inclusion vide = tout. |
+| Versions (Q32) | 0–10, dossier `.allsync/` côté destination. |
+| Notifier (Q33) | Jamais / En cas d'erreur / Toujours. |
+| AjoutStockage (Q35, B58) | SMB : partage + domaine facultatif ; SFTP : mot de passe ou clé (+ phrase secrète), empreinte d'hôte confirmée au premier contact ; WebDAV : URL complète ; FTP : explicite/implicite, passif ; enregistrer sans tester possible. |
+| Stockages (Q36, B57) | Test de joignabilité à l'ouverture de l'onglet ; suppression bloquée si un job l'utilise. |
+| Historique (Q37, B51) | 90 jours ; export CSV `;` UTF-8 BOM, filtre en cours. |
+| Mise à jour (Q39) | flux ART complet (bannière, dialogue, téléchargement vérifié SHA-256, installation). |
+| Config (Q40) | export/import JSON **sans** secrets. |
+| Tableau de bord (A2) | alertes : conflits, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
+
+---
+
+## 2. Architecture
+
+### 2.1 Paquets (`com.allsync`, module unique `:app`)
+
+```
+AllSyncApplication.kt      container: AppContainer (DefaultAppContainer), appScope
+di/AppContainer.kt         interface + DefaultAppContainer (une ligne par lot à remplacer)
+data/
+  AllSyncRepository.kt     API vue par l'interface (étendue, §2.3)
+  RealRepository.kt        Room + moteur + lanceur + planificateur (l'app)
+  fake/                    FakeRepository + FakeData (banc de captures, aperçus)
+  model/                   modèles de l'interface (Storage, Job, Runs, Dashboard…)
+  db/                      Room : Entities, Daos, AllSyncDatabase, Mappers
+  config/                  ConfigTransfer (JSON sans secrets)
+  HistoryCsv.kt            export CSV
+  SettingsRepository.kt    DataStore « settings » (inchangé)
+storage/                   contrat StorageClient + erreurs + chemins + fabrique
+  smb/ sftp/ webdav/ ftp/ local/   un client par protocole
+secrets/                   SecretStore (Tink + Keystore)
+sync/                      API du moteur (SyncApi.kt) + DefaultSyncEngine + planification, filtres
+exec/                      RunRegistry, SyncRunner, SyncLauncher, SyncScheduler (+ services, workers, récepteurs)
+discovery/                 DeviceDiscovery (mDNS, sous-réseau, NetBIOS)
+alerts/                    AlertRules (fonction pure)
+system/                    SystemStatus (autorisations)
+update/                    AppUpdater (releases GitHub)
+ui/                        écrans (lot E)
+```
+
+### 2.2 Injection : `AppContainer`
+
+Pas de bibliothèque d'injection. `AllSyncApplication.container` (paresseux) est un `DefaultAppContainer(context, appScope)`
+qui expose : `settings`, `repository`, `database`, `secrets`, `storageClients`, `engine`, `registry`, `runner`,
+`launcher`, `scheduler`, `notifier`, `discovery`, `systemStatus`, `updater`, `configTransfer`.
+Les services, workers et récepteurs y accèdent par `(applicationContext as AllSyncApplication).container`.
+Le banc de captures (`BenchApplication`) remplace `repository` par `FakeRepository` ; les tests construisent leurs
+objets à la main (`RealRepositoryTest`). Les implémentations provisoires (coffre en mémoire, lanceur sans service,
+planificateur vide, découverte vide, pas de mise à jour) sont remplacées **une ligne par lot** dans `DefaultAppContainer`.
+
+### 2.3 Flux de données
+
+```
+UI ──StateFlow──▶ AllSyncRepository (RealRepository)
+                    │  storages/jobs/history ◀── Room (Flow)
+                    │  runs/finishedRuns     ◀── RunRegistry (en mémoire, processus)
+                    │  dashboard/alerts      ◀── AlertRules(jobs, storages, history, permissions, runs, tic 1 min)
+                    │  analyze()             ──▶ SyncEngine.analyze ──▶ StorageClient ×2
+                    │  startSync()           ──▶ SyncLauncher ──▶ (UIDT | FGS | in-process) ──▶ SyncRunner ──▶ SyncEngine.run
+                    │  saveJob()             ──▶ Room + SyncScheduler.schedule(job)
+                    └  listFolder/test       ──▶ StorageClientFactory ──▶ StorageClient
+WorkManager/Boot/ContentTrigger ──▶ SyncWorker ──▶ SyncRunner ──▶ SyncEngine.run
+```
+
+Règles : les `StateFlow` se lisent depuis le fil principal ; toute entrée/sortie se fait sur `Dispatchers.IO` ; les
+fonctions non suspendues du dépôt ne bloquent jamais (elles lancent dans `appScope`). `saveStorage`, `deleteStorage`,
+`saveJob`, `deleteJob`, `setJobEnabled`, `testStorage`, `listFolder`, `createFolder`, `fileErrors`, `exportConfig`,
+`importConfig` sont `suspend`.
+
+---
+
+## 3. Base Room (v1, `allsync.db`)
+
+Conventions : dates en **ms epoch UTC** (Long), énumérations en TEXT (nom Kotlin, relu avec repli prudent `enumOr`),
+chemins de stockage absolus (`/DCIM`) dans `storages`/`jobs`, chemins **relatifs à la racine du job** (`2026/IMG.jpg`,
+sans `/` initial) dans `job_file_state`, `run_items`, `conflicts`. Code : `data/db/Entities.kt`, `Daos.kt`,
+`AllSyncDatabase.kt`, `Mappers.kt` ; schéma exporté : `app/schemas/com.allsync.data.db.AllSyncDatabase/1.json`.
+
+### 3.1 `storages`
+`id` PK auto, `type` (StorageType), `name`, `host`, `port`, `username`, `share` (partage SMB ou chemin de base WebDAV),
+`domain`, `secure` (FTPS/HTTPS), `implicit_tls`, `passive_mode`, `auth` (None/Password/SshKey), `pinned_fingerprint`,
+`free_bytes`, `total_bytes`, `status` (Online/Offline/Unknown/AuthError), `last_seen_at`, `last_check_at`,
+`offline_since`, `last_error`, `alert_ignored_at`, `position`, `created_at`. **Aucun secret.**
+Le stockage « Téléphone » est créé au premier lancement par `RealRepository` et ne se supprime pas.
+
+### 3.2 `jobs`
+`id`, `name`, `source_storage_id`/`destination_storage_id` (FK **RESTRICT** → un stockage utilisé ne se supprime
+pas), `source_path`, `destination_path`, `mode`, `enabled`, `scheduled`, `interval_minutes`, `wifi_only`,
+`charging_only`, `on_new_file`, `include_globs`/`exclude_globs` (un motif par ligne), `conflict_policy`,
+`keep_versions` (0–10), `compare_by_hash`, `notify_when`, `position`, `created_at`, `last_run_id`, `last_run_at`,
+`last_success_at`, `next_run_at` (écrit par le planificateur). Changer source ou destination d'un job **vide son état**
+(`job_file_state`) et ses conflits (`RealRepository.saveJob`).
+
+### 3.3 `job_file_state` — l'état de la dernière synchro réussie
+PK (`job_id`, `key`), FK job CASCADE. `key` = `StoragePaths.matchKey(relatif, insensibleCasse)` (NFC, minuscules si un
+des deux côtés est insensible à la casse), `path` (casse d'origine), `is_directory`, `src_size`, `src_modified`,
+`src_hash`, `src_etag`, `dst_size`, `dst_modified`, `dst_hash`, `dst_etag`, `synced_at`.
+Écrite **chemin par chemin**, seulement quand les deux côtés sont identiques après l'action (copie vérifiée, ou
+`RecordState`). C'est la base « avant » de la comparaison à trois points.
+
+### 3.4 `runs` — historique et point de reprise
+`id`, `job_id` (FK CASCADE), `trigger` (Manual/Scheduled/NewFile/Retry/Resume), `state` (`RunState` : Running, Paused,
+Interrupted, Cancelled, Success, Partial, Conflicts, Failed), `phase`, `started_at`, `ended_at`, compteurs
+(`total_files`, `done_files`, `total_bytes`, `done_bytes`, `sent`, `sent_bytes`, `received`, `received_bytes`,
+`deleted`, `conflicts`, `errors`, `unchanged`, `ignored`, `source_files`, `source_bytes`, `destination_bytes`),
+`failure_kind`/`failure_storage_id`/`failure_detail` (`RunFailure` ↔ `toColumns()`/`runFailureOf()`),
+`main_error_kind`, `retry_at`, `next_run_at`, `resume_of`.
+L'**Historique** = états Success, Partial, Conflicts, Failed (Partial s'affiche « réussie » avec des erreurs ; Cancelled
+et Interrupted n'y figurent pas). Conservation : 90 jours (`RunDao.deleteEndedBefore`, appelé par le lot D une fois par
+jour depuis le worker de maintenance).
+
+### 3.5 `run_items` — plan et reprise fichier par fichier
+`id`, `run_id` (FK CASCADE), `seq`, `path`, `action` (`ActionType`), `status` (Pending/Done/Failed/Skipped), `size`,
+`bytes_done`, `temp_path`, `expected_modified`, `error_kind` (`FileErrorKind`), `error_message`, `updated_at`.
+Le plan complet est écrit (Pending) **avant** le premier transfert. À la fin d'une exécution, `pruneItems` ne garde que
+les Failed (détail « 12 fichiers non copiés »).
+
+### 3.6 `conflicts`
+`id`, `job_id` (FK CASCADE), `key` (unique par job), `path`, `reason` (ConflictReason), tailles/dates des deux côtés,
+`choice` (null = « À trancher »), `detected_at`, `run_id`. Un conflit vit jusqu'à ce qu'il soit appliqué (supprimé par
+le moteur) ou que sa cause disparaisse (les deux côtés redeviennent identiques).
+
+### 3.7 Pas de table d'alertes
+Les alertes sont **calculées** (`AlertRules`), donc elles disparaissent seules. Le seul état persistant est
+`storages.alert_ignored_at` (« Ignorer »), remis à null par `StorageDao.markOnline`.
+
+### 3.8 Migrations
+`exportSchema = true` dans `app/schemas` (plugin `androidx.room3`). **Jamais** de `fallbackToDestructiveMigration`.
+Toute évolution = `version + 1`, `Migration` écrite à la main ajoutée à `AllSyncDatabase.MIGRATIONS`, test de migration.
+Pendant l'étape 2 le schéma v1 est **gelé** : on peut ajouter des requêtes aux DAO, pas de colonnes ni de tables (si un
+lot en a besoin, il le note dans ses questions ; l'intégration fera une v2).
+
+---
+
+## 4. Stockages : `StorageClient`
+
+Code : `storage/StorageClient.kt`, `StorageError.kt`, `StoragePaths.kt`, `StorageClientFactory.kt`,
+`DefaultStorageClientFactory.kt`. Double de test : `app/src/test/.../testing/MemoryStorage.kt`.
+
+### 4.1 Contrat
+
+```kotlin
+interface StorageClient : Closeable {
+    val capabilities: StorageCapabilities
+    suspend fun testConnection(): ConnectionInfo                 // connexion + identification + espace
+    suspend fun stat(path: String): RemoteEntry?                 // null si absent
+    suspend fun list(path: String): List<RemoteEntry>            // enfants directs ; NotFound / NotADirectory
+    suspend fun openRead(path: String, offset: Long = 0): InputStream
+    suspend fun upload(path: String, source: InputStream, length: Long = -1, append: Boolean = false, onProgress: (Long) -> Unit = {})
+    suspend fun mkdirs(path: String)
+    suspend fun delete(path: String)                             // fichier ou dossier VIDE ; absent = OK
+    suspend fun rename(from: String, to: String, replace: Boolean = false)
+    suspend fun setModified(path: String, modifiedAt: Long): Boolean
+    suspend fun space(path: String = "/"): SpaceInfo?
+    override fun close()
+}
+data class RemoteEntry(path, isDirectory, size = 0, modifiedAt: Long? = null, etag: String? = null)
+data class SpaceInfo(freeBytes, totalBytes?)
+data class ConnectionInfo(space?, fingerprint?, serverInfo?)
+data class StorageCapabilities(mtimeToleranceMs = 1000, setModified = true, atomicReplace = false,
+    resumeRead = true, resumeWrite = false, caseInsensitive = false, maxNameBytes = 255, forbiddenNameChars = "")
+interface StorageClientFactory { suspend fun create(storage: Storage, secret: StorageSecret? = null): StorageClient }
+sealed interface StorageSecret { class Password(CharArray); class SshKey(ByteArray, CharArray?) }
+```
+
+- **Chemins** : absolus dans le stockage, `/` = racine (racine du partage SMB ; URL de base WebDAV `share` ; dossier
+  de connexion FTP/SFTP ; `/storage/emulated/0` pour le téléphone). Construits avec `StoragePaths` (`normalize`, `join`,
+  `parent`, `name`, `relativize`, `matchKey`). `..` refusé.
+- **Dates** : ms epoch UTC ; null si inconnues. Les clients convertissent (FTP MLSD = UTC ; `LIST` = heure locale du
+  serveur, précision minute → tolérance 60 s).
+- **Fils** : chaque fonction bascule elle-même sur `Dispatchers.IO`.
+- **Connexion** paresseuse, rétablie une fois si perdue ; un client par côté et par coroutine de transfert.
+- **Pas de magie** : `upload` écrit exactement le chemin donné ; `rename` n'écrase jamais sans `replace = true` ET
+  `atomicReplace` ; `delete` refuse un dossier non vide. Toute la logique de sûreté (temporaire, versions, échange) est
+  dans le moteur (§5.7), une seule fois pour tous les protocoles.
+- `close()` idempotent, ne lance rien.
+
+### 4.2 Capacités par protocole (valeurs à mettre dans chaque client)
+
+| | mtimeTolerance | setModified | atomicReplace | resumeRead | resumeWrite | caseInsensitive | forbidden |
+|---|---|---|---|---|---|---|---|
+| Téléphone | 2 000 (FAT/exFAT/sdcardfs arrondissent) | oui (`File.setLastModified`) | oui (`Files.move ATOMIC_MOVE, REPLACE_EXISTING`) | oui | oui | **oui** (sdcardfs/FUSE émulé) | `/` `\0` |
+| SMB (smbj) | 2 000 | oui (`FileBasicInformation`) | oui (`FileRenameInformation replaceIfExists`) | oui | oui (offset d'écriture) | **oui** | `\ / : * ? " < > |` |
+| SFTP (jsch) | 1 000 | oui (`setMtime`, secondes) | oui si `posix-rename@openssh.com`, sinon non | oui (`get(path, skip)`) | oui (`ChannelSftp.APPEND`/`RESUME`) | non | `/` |
+| WebDAV | 1 000 (Nextcloud : `X-OC-Mtime`), sinon 2 000 | Nextcloud/ownCloud oui (`X-OC-Mtime` / `PROPPATCH`), sinon non | oui (`MOVE` + `Overwrite: T`) | oui (`Range`) | non (sauf chunking Nextcloud, hors étape 2) | non | `/` |
+| FTP/FTPS | 2 000 avec MLSD/MDTM, **60 000** sinon | oui si `MFMT` (FEAT), sinon non | non (RNTO sur existant pas fiable) | oui (`REST`) | oui (`APPE`) | non | `/` |
+
+### 4.3 Erreurs (`StorageError`, une seule exception `StorageException`)
+
+Toute erreur sort en `StorageException(error, cause)`. `connectionLevel` = toute la synchro s'arrête ; `transient` =
+réessayer plus tard peut marcher. Correspondances à appliquer :
+
+| StorageError | conn. | trans. | SMB (smbj) | SFTP (jsch) | WebDAV (OkHttp) | FTP (commons-net) | Téléphone |
+|---|---|---|---|---|---|---|---|
+| `Unreachable(detail)` | ✔ | ✔ | `TransportException`, `SocketTimeout`, `ConnectException` | `JSchException` « timeout/Connection refused », socket | `IOException` de connexion, `SocketTimeout` | `ConnectException`, `FTPConnectionClosedException` | — |
+| `LocalNetworkDenied` | ✔ | | `SocketException` EPERM sur IP locale (Android 17) | idem | idem | idem | — |
+| `AuthFailed` | ✔ | | `STATUS_LOGON_FAILURE`, `STATUS_ACCESS_DENIED` à l'auth | « Auth fail » | 401 (après Basic/Digest) | 530 au login | — |
+| `SecretMissing` | ✔ | | secret null alors que `auth != None` | idem | idem | idem | — |
+| `FingerprintUnknown(fp)` | ✔ | | — | clé d'hôte non épinglée | certificat non reconnu par le système et non épinglé | idem (FTPS) | — |
+| `FingerprintChanged(exp, act)` | ✔ | | — | clé ≠ épinglée | certificat ≠ épinglé | idem | — |
+| `TlsError` | ✔ | | — | — | `SSLHandshakeException` autre | idem | — |
+| `ShareNotFound(share)` | ✔ | | `STATUS_BAD_NETWORK_NAME` | — | 404 sur l'URL de base | — | — |
+| `AllFilesAccessMissing` | ✔ | | — | — | — | — | `!isExternalStorageManager()` |
+| `NotFound(path)` | | | `STATUS_OBJECT_NAME/PATH_NOT_FOUND` | `SSH_FX_NO_SUCH_FILE` | 404 | 550 sur un fichier absent (vérifier par stat) | `FileNotFoundException`/`!exists()` |
+| `AlreadyExists(path)` | | | `STATUS_OBJECT_NAME_COLLISION` | `SSH_FX_FAILURE` + cible existe | 412 (`Overwrite: F`) | 553/550 + cible existe | cible existe |
+| `AccessDenied(path)` | | | `STATUS_ACCESS_DENIED` | `SSH_FX_PERMISSION_DENIED` | 403 | 550 « Permission denied » | `AccessDeniedException`/EACCES |
+| `NoSpace` | | | `STATUS_DISK_FULL` | `SSH_FX_FAILURE` « No space »/quota | 507 | 452/552 | ENOSPC |
+| `NotADirectory` / `IsADirectory` | | | `STATUS_NOT_A_DIRECTORY` / `FILE_IS_A_DIRECTORY` | — | 409 / ressource collection | — | — |
+| `DirectoryNotEmpty(path)` | | | `STATUS_DIRECTORY_NOT_EMPTY` | `SSH_FX_FAILURE` sur rmdir | 409 / refus local | 550 sur RMD | `DirectoryNotEmptyException` |
+| `NameNotAllowed(path)` | | | `STATUS_OBJECT_NAME_INVALID` | — | 400 | 553 | `InvalidPathException`, ENAMETOOLONG |
+| `Busy(path)` | | ✔ | `STATUS_SHARING_VIOLATION` | — | 423 | 450 | — |
+| `Unsupported(op)` | | | — | — | 405/501 | 502/504 | — |
+| `Protocol(detail)` | | ✔ | autre `SMBApiException` | autre `SftpException` | autre statut ≥ 400 | autre code | — |
+| `Io(detail)` | | ✔ | autre `IOException` | autre | autre | autre | autre |
+
+### 4.4 Spécificités par client (constructeurs figés, appelés par `DefaultStorageClientFactory`)
+
+- `SmbStorageClient(storage, secret)` — smbj, `SmbConfig` avec `BCSecurityProvider()` (pas de `Security.addProvider`),
+  dialectes 3.1.1→2.1, chiffrement demandé avec repli, signature non exigée, délais 30 s / 60 s. `storage.share` =
+  partage (obligatoire), `domain` facultatif, `auth = None` → `AuthenticationContext.guest()`. Espace : `DiskShare.getShareInformation()`.
+- `SftpStorageClient(storage, secret)` — jsch, `HostKeyRepository` maison : épinglage TOFU sur
+  `storage.pinnedFingerprint` (`SHA256:base64`, format OpenSSH) ; jamais `StrictHostKeyChecking=no`. Mot de passe ou
+  clé (`JSch.addIdentity(name, bytes, null, passphrase)`). Espace : extension `statvfs@openssh.com` si présente.
+  BouncyCastle présent → Ed25519/X25519/ChaCha disponibles.
+- `WebDavStorageClient(storage, secret)` — OkHttp ; URL = `http(s)://host:port` + `share` + chemin (segments encodés).
+  PROPFIND Depth 0/1 (parse `XmlPullParser`, espace de noms `DAV:`), GET (+`Range`), PUT en flux (`RequestBody` qui lit
+  l'`InputStream`), MKCOL, DELETE, MOVE (`Destination`, `Overwrite: F/T`), `X-OC-Mtime` à l'envoi et PROPPATCH en
+  repli, `quota-available-bytes`/`quota-used-bytes`. Auth Basic + Digest. TLS : confiance système, sinon épinglage
+  SHA-256 du certificat feuille (`storage.pinnedFingerprint`, hex `AA:BB:…`) via un `X509TrustManager` dédié ;
+  **jamais** de « tout accepter ».
+- `FtpStorageClient(storage, secret)` — commons-net. `secure` faux → `FTPClient` ; vrai → `FTPSClient(implicit =
+  storage.implicitTls)`, `execPBSZ(0)`, `execPROT("P")`, même épinglage TLS que WebDAV. Passif par défaut
+  (`passiveMode`), binaire, UTF-8 (`OPTS UTF8 ON`), `MLSD`/`MLST` si FEAT, sinon `LIST` (tolérance 60 s),
+  `MFMT` pour setModified, `REST` + `APPE` pour la reprise. **Un seul canal** : `openRead` renvoie un flux dont
+  `close()` appelle `completePendingCommand()` ; aucune autre opération sur ce client tant qu'il est ouvert.
+- `LocalStorageClient(root, hasAllFilesAccess)` — `java.io.File`/`java.nio.file` sous `root`
+  (`Environment.getExternalStorageDirectory()`). Vérifie `hasAllFilesAccess()` à chaque opération. Ne suit pas les
+  liens symboliques de dossiers. Espace : `StatFs`.
+
+### 4.5 Empreintes (premier contact)
+`testConnection()` lève `FingerprintUnknown(fp)` quand rien n'est épinglé et que le système ne fait pas confiance
+(SFTP : toujours au premier contact ; HTTPS/FTPS : seulement si le certificat n'est pas reconnu par le système). Le
+dépôt traduit en `StorageTestResult.ConfirmFingerprint(fp, changed)` ; l'interface affiche l'empreinte, et si
+l'utilisateur accepte, enregistre `storage.copy(pinnedFingerprint = fp)` puis reteste. `FingerprintChanged` en
+synchro = échec `RunFailure.IdentityChanged`, **aucun transfert**.
+
+---
+
+## 5. Moteur de synchro (lot C)
+
+API figée : `sync/SyncApi.kt` (`SyncEngine`, `SyncRequest`, `SyncPlan`, `PlannedAction`, `ActionType`, `ItemStatus`,
+`SyncPhase`, `RunState`, `SyncProgress`, `SyncOutcome`, `SyncListener`, `RunControl`, `StopReason`).
+Implémentation : `sync/DefaultSyncEngine(db, clients, clock)`.
+
+### 5.1 Étapes d'une exécution
+
+1. **Reprise ?** `runs.unfinishedForJob(jobId)` : s'il y a une exécution Running/Paused/Interrupted de moins de 24 h et
+   la même `jobSignature`, on la reprend (§5.9) ; sinon on la passe en Cancelled et on repart.
+2. **Connecting** : ouvre un client par côté (`clients.create`), `testConnection()` des deux ; met à jour
+   `storages` (`markOnline` avec l'espace / `markFailed`). Erreur de connexion → `Failed` avec `RunFailure` (§5.10).
+3. Vérifie que les **racines** existent des deux côtés. Racine source absente → `FolderMissing` (jamais créer une
+   source vide puis tout supprimer en face). Racine destination absente → créée seulement si l'état du job est vide
+   (premier passage) ; sinon `FolderMissing` (le dossier a disparu : on n'en recrée pas un vide qui ferait tout
+   recopier ou, en Bidirectionnel, tout supprimer à la source).
+4. **Scanning** : parcours récursif des deux côtés avec `list` (largeur d'abord, 4 dossiers listés en parallèle au plus
+   par client sauf FTP : 1), en sautant `.allsync/`, les `…allsync-part` et les dossiers exclus par les filtres
+   (§5.4). Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
+5. **Comparing** : charge `job_file_state` et les `conflicts`, classe chaque clé (§5.2), applique le mode (§5.3) et la
+   politique de conflit (§5.5), ordonne le plan (§5.6). L'analyse s'arrête ici et renvoie le `SyncPlan`.
+6. Écrit la ligne `runs` (Running) puis **tout le plan** dans `run_items` (Pending), dans une transaction.
+7. **Transferring** : exécute les actions dans l'ordre (§5.7), une à une (parallélisme = 1 à l'étape 2), en mettant à
+   jour `run_items`, les compteurs et `job_file_state` **après chaque action**. `control.checkpoint()` entre deux
+   actions et tous les 1 Mio dans une copie.
+8. **Finalizing** : purge des versions au-delà de `keepVersions`, `pruneItems`, état final (§5.10), `jobs.setLastRun`,
+   `runs` terminé, retour `SyncOutcome`.
+
+### 5.2 Classement d'un chemin (comparaison à trois points)
+
+Pour chaque clé : `S` = entrée source, `D` = entrée destination, `B` = état de base (`job_file_state`).
+« Changé » se mesure **par rapport à B** :
+
+- `S changé` ⇔ `B == null` ou taille ≠ `B.srcSize` ou |mtime − `B.srcModified`| > tolérance (ou, avec
+  `compareByHash`, empreinte ≠ `B.srcHash` quand la taille et la date ne suffisent pas à conclure) ; idem `D`.
+- `S ≡ D` (identiques) ⇔ mêmes tailles et |mtime_S − mtime_D| ≤ tolérance (tolérance = max des deux côtés) ; avec
+  `compareByHash`, mêmes tailles et même SHA-256 (calculé en lisant le fichier ; mis en cache dans l'état via
+  `src_hash`/`dst_hash` tant que taille et date n'ont pas bougé). Dossiers : identiques s'ils existent des deux côtés.
+
+| B | S | D | Situation |
+|---|---|---|---|
+| – | ✔ | – | nouveau côté source |
+| – | – | ✔ | nouveau côté destination |
+| – | ✔ | ✔ | S ≡ D → identique (RecordState) ; sinon **conflit** `ModifiedBothSides` (créé des deux côtés) |
+| ✔ | ✔ | ✔ | ni S ni D changés → identique ; S seul changé → S modifié ; D seul changé → D modifié ; les deux changés → S ≡ D ? RecordState : **conflit** `ModifiedBothSides` |
+| ✔ | – | ✔ | D inchangé → supprimé côté source ; D changé → **conflit** `DeletedOnOneSide` |
+| ✔ | ✔ | – | S inchangé → supprimé côté destination ; S changé → **conflit** `DeletedOnOneSide` |
+| ✔ | – | – | disparu des deux côtés → ForgetState |
+
+Fichier d'un côté et dossier de l'autre sous la même clé → conflit `ModifiedBothSides`, jamais résolu automatiquement
+sauf choix explicite. `RenamedOnDestination` n'est pas détecté à l'étape 2 (un renommage = suppression + création).
+
+### 5.3 Table de décision par mode
+
+| Situation | Miroir (S → D, D = copie exacte) | Bidirectionnel | Sauvegarde (S → D, ne supprime jamais) |
+|---|---|---|---|
+| nouveau / modifié côté S | CopyToDestination | CopyToDestination | CopyToDestination |
+| nouveau côté D | DeleteOnDestination (version gardée) | CopyToSource | rien (ignoré, compté « inchangé ») |
+| modifié côté D, S inchangé | CopyToDestination (D réécrit, version gardée) | CopyToSource | rien (on ne réécrit pas une modif de D si S n'a pas changé) |
+| supprimé côté S | DeleteOnDestination (version gardée) | DeleteOnDestination (version gardée) | rien ; l'état est oublié |
+| supprimé côté D | CopyToDestination | DeleteOnSource (version gardée **côté source** dans `.allsync/`) | CopyToDestination |
+| conflit `ModifiedBothSides` | **pas de conflit** : S gagne (CopyToDestination, version D gardée) | politique (§5.5) | politique (§5.5), où « Stockage gagne » = ne rien faire |
+| conflit `DeletedOnOneSide` (S supprimé, D modifié) | DeleteOnDestination (version gardée) | politique | rien |
+| conflit `DeletedOnOneSide` (D supprimé, S modifié) | CopyToDestination | politique | CopyToDestination |
+| dossier vide nouveau côté S | MkdirOnDestination | MkdirOnDestination | MkdirOnDestination |
+| dossier nouveau côté D | DeleteOnDestination (après son contenu) | MkdirOnSource | rien |
+| identique / convergé | RecordState | RecordState | RecordState |
+
+Garde-fous **obligatoires** (refus de l'exécution → `Failed` avec `Unexpected("garde-fou …")`, rien n'est touché,
+l'utilisateur relance après vérification) :
+- **Suppression massive** : si le plan supprime > 50 % des fichiers connus d'un côté **et** > 100 fichiers (ou toute
+  la destination), on ne l'exécute pas sans confirmation explicite (à l'étape 2 : l'Analyse montre le nombre, et
+  « Synchroniser N fichiers » depuis l'Analyse vaut confirmation ; une synchro automatique, elle, s'arrête).
+- **Côté vide** : liste vide d'un côté alors que l'état en connaît > 0 fichiers → on suppose un montage ou un partage
+  absent : `FolderMissing`, rien n'est supprimé.
+- Sauvegarde : aucune action Delete* n'est jamais produite (assertion).
+- Jamais d'écriture ni de suppression hors de la racine du job, jamais dans `.allsync/` sauf la gestion des versions.
+
+### 5.4 Filtres glob
+
+Motifs relatifs à la racine du job, séparateur `/`, insensibles à la casse si un côté l'est. `*` = tout sauf `/` ;
+`**` = n'importe quel nombre de dossiers ; `?` = un caractère sauf `/` ; `[abc]` classes. Un motif **sans `/`**
+s'applique au nom à n'importe quelle profondeur (`*.tmp`) ; avec `/` il s'ancre à la racine (`Photos/2025/**`). `/` final
+= dossier seulement (`.thumbnails/`, `cache/`). Inclusion vide = tout ; un fichier passe s'il correspond à au moins une
+inclusion (un dossier est parcouru s'il peut contenir une inclusion) et à aucune exclusion ; l'exclusion gagne. Toujours
+exclus : `.allsync/`, `*.allsync-part`, `.allsync-swap-*`. Les fichiers filtrés sont comptés « Ignorés » et **jamais**
+supprimés, même en Miroir. Code : `sync/Glob.kt` (lot C), testé.
+
+### 5.5 Politique de conflit (validée Q28)
+
+Choix par conflit (`conflicts.choice`, écran Analyse) prioritaire ; sinon la politique du job :
+
+| Politique | Effet |
+|---|---|
+| Ask (« Me demander ») | `Conflict` : rien n'est touché, le conflit reste « À trancher » (Analyse, alerte tableau de bord). |
+| NewestWins | la date la plus récente gagne ; égalité → Ask. Une suppression n'est jamais « plus récente » : `DeletedOnOneSide` → Ask. |
+| SourceWins (« Téléphone gagne ») | copie S → D (ou suppression côté D si S supprimé), version gardée. |
+| DestinationWins (« Stockage gagne ») | copie D → S en Bidirectionnel (ou suppression côté S) ; en Sauvegarde/Miroir : rien. |
+| KeepBoth (« Garder les deux ») | `KeepBoth` : la version D est renommée `nom (conflit AAAA-MM-JJ HHmm).ext` (date de la version D, heure locale, suffixe ` 2`, ` 3`… si pris) ; puis S → D sous le nom d'origine ; en Bidirectionnel, la copie renommée est aussi copiée côté S. Supprimé d'un côté → on recopie la version restante (pas de perte). |
+
+Choix explicites : `Source` = SourceWins, `Destination` = DestinationWins (même en Miroir/Sauvegarde : c'est l'utilisateur
+qui décide, D → S autorisé), `Both` = KeepBoth. Un conflit appliqué est supprimé de la table ; un conflit dont les deux
+côtés sont redevenus identiques aussi.
+
+### 5.6 Ordre du plan
+1. `MkdirOn*` (parents d'abord) ; 2. `KeepBoth` ; 3. copies `CopyTo*` (petits fichiers d'abord ? non : ordre des
+chemins, pour un journal lisible) ; 4. `Delete*` de fichiers ; 5. `Delete*` de dossiers (enfants d'abord) ;
+6. `RecordState`/`ForgetState` (écrits pendant la phase Comparing directement, sans run_item).
+
+### 5.7 Écriture sûre (une seule implémentation, dans le moteur)
+
+Copie de `rel` de X vers Y :
+1. Revérifier X (`stat`) : taille/date ≠ celles du plan (`expected_modified`) → l'action est replanifiée à la prochaine
+   exécution (Skipped, pas d'erreur) ; revérifier Y : changé depuis l'analyse → Skipped + conflit.
+2. `mkdirs(parent)` côté Y.
+3. Temporaire `parent/.<nom>.allsync-part` (nom tronqué si > `maxNameBytes`) ; `upload(temp, X.openRead(path, offset),
+   append = offset > 0)` ; checkpoint `run_items.temp_path`/`bytes_done` toutes les 4 Mio.
+4. Vérifier : taille du temporaire = taille source ; avec `compareByHash`, SHA-256 calculé pendant la lecture =
+   relecture du temporaire (sinon on se fie à la taille).
+5. `setModified(temp, X.modifiedAt)` (si `capabilities.setModified`) ; sinon on mémorisera la date relue.
+6. Si Y existe et `keepVersions > 0` : `rename(Y, .allsync/versions/<rel>/<nom>.<AAAAMMJJ-HHmmss>.<ext>)` (dossiers
+   créés au besoin) ; si `keepVersions = 0` : rien n'est gardé (c'est le choix de l'utilisateur).
+7. Remplacement : `rename(temp, final, replace = true)` si `atomicReplace` (ou si le final n'existe plus) ; sinon
+   échange en trois temps : `rename(final, .allsync-swap-<rand>)` → `rename(temp, final)` → `delete(swap)` (en cas
+   d'échec au 2ᵉ temps, on remet `swap` à sa place).
+8. `stat(final)` ; écrire `job_file_state` avec les deux côtés (date relue côté Y si setModified a échoué).
+
+Suppression de `rel` côté Y : revérifier Y (inchangé depuis le plan, sinon Skipped + conflit) ; `keepVersions > 0` →
+déplacer vers `.allsync/versions/…` ; sinon `delete`. Dossier : seulement s'il est vide après ses enfants (sinon
+Skipped, rien de forcé). Puis `deleteTree` de l'état.
+
+Versions : `.allsync/versions/<rel>/` à la racine **du côté écrit** ; on en garde au plus `keepVersions` par fichier
+(les plus anciennes supprimées en Finalizing) ; elles ne sont jamais synchronisées (exclues des deux côtés).
+
+### 5.8 Erreurs pendant la synchro
+- Erreur `connectionLevel` → arrêt, `Failed` (le reste reste Pending → reprise possible si `transient`).
+- Erreur de fichier (NotFound, AccessDenied, NoSpace sur un fichier, NameNotAllowed, Busy…) → `run_items.Failed`
+  avec `FileErrorKind`, `errors++`, on continue. `NoSpace` 3 fois de suite → arrêt `Failed(NoSpace)`.
+- Erreur transitoire (`Io`, `Protocol`, `Busy`) : 2 nouveaux essais (1 s puis 5 s) avant Failed.
+- Nom refusé côté Y (`forbiddenNameChars`, longueur) : détecté au plan → Failed `NameNotAllowed` sans tentative.
+
+### 5.9 Reprise, pause, annulation
+- **Pause** : `RunControl.checkpoint()` suspend ; `runs.state = Paused`. La pause ne libère pas le job UIDT (simple).
+- **Arrêt utilisateur** : l'exécutant appelle `registry.requestStop(jobId, User)` puis annule la coroutine ; le moteur,
+  dans `finally` / `withContext(NonCancellable)`, passe la ligne en `Cancelled`, garde les fichiers déjà copiés et leur
+  état, laisse le `.allsync-part` (supprimé au prochain passage).
+- **Arrêt système** (`onStopJob`, `onTimeout`, worker arrêté, contraintes perdues) : `requestStop(System)` → `Interrupted`.
+- **Processus tué** : la ligne reste `Running` ; au démarrage suivant elle est traitée comme `Interrupted`.
+- **Reprise** (`SyncEngine.run` voit une exécution non finie du job) : même `run_id`, état `Running`, trigger d'origine
+  conservé ; reconnexion, puis on ne rejoue que les `run_items` Pending (chacun revérifié au 5.7-1) ; un `temp_path`
+  avec `bytes_done > 0` reprend en ajout si `resumeRead` (X) et `resumeWrite` (Y), sinon recommence. Les Done ne sont
+  pas refaits (l'état est déjà écrit). Pas de rescan complet à la reprise (gain de temps) ; le prochain passage normal
+  rattrapera ce qui a changé entre-temps.
+
+### 5.10 Bilan
+`Success` (errors = 0, plus aucun conflit Ask), `Partial` (errors > 0), `Conflicts` (conflits « À trancher » restants,
+prioritaire sur Partial), `Failed` (connexion, garde-fou, racine absente…). `RunFailure` : `StorageUnreachable`,
+`AuthRejected`, `IdentityChanged`, `FolderMissing`, `NoSpace`, `AllFilesAccessMissing`, `LocalNetworkDenied`,
+`Interrupted`, `Unexpected`. `mainErrorKind` = `FileErrorKind` la plus fréquente. `jobs.setLastRun(…, successAt)` avec
+`successAt` non nul sauf Failed. Avancement émis au plus toutes les 250 ms et à chaque fichier fini (`SyncProgress`,
+`recent` = 20 derniers `ActivityItem`).
+
+### 5.11 SHA-256 (option « Comparer par empreinte »)
+Calculé en flux (`MessageDigest`, tampon 256 Kio) pendant la lecture d'une copie ; au scan, seulement pour les paires
+de même taille dont les dates diffèrent au-delà de la tolérance ou dont l'état n'a pas d'empreinte à jour. Très
+coûteux sur un serveur distant : l'option le dit déjà dans Nouveau job 3.
+
+---
+
+## 6. Exécution en arrière-plan (lot D)
+
+Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLauncher` + `InProcessSyncLauncher` (fait),
+`exec/SyncScheduler` (interface), `exec/SyncNotifier` (interface).
+
+### 6.1 « Synchroniser » (lancée par l'utilisateur) — `AndroidSyncLauncher : SyncLauncher`
+- **Android 14+ (API 34)** : job **UIDT** : `JobInfo.Builder(id, SyncTransferJobService).setUserInitiated(true)
+  .setRequiredNetwork(NetworkRequest sans NET_CAPABILITY_INTERNET/VALIDATED — un NAS sans Internet doit marcher)
+  .setEstimatedNetworkBytes(…)`, `RUN_USER_INITIATED_JOBS`. `onStartJob` → `setNotification(…,
+  JOB_END_NOTIFICATION_POLICY_DETACH)` puis `runner.run(jobId, trigger, plan)` dans la portée du service ;
+  `onStopJob` → `requestStop(System)` + annuler, renvoie `true` (reprogrammer). Le plan d'analyse est transmis par une
+  table en mémoire (id → plan), pas par l'extras.
+- Si le job UIDT est refusé (app pas au premier plan, `RESULT_FAILURE`) ou API < 34 (minSdk 31) : **service au premier
+  plan** `SyncForegroundService` type `dataSync`, notification de progression, `onTimeout(startId, type)` (API 35+,
+  limite 6 h / 24 h) → `requestStop(System)` puis `stopSelf()` dans les secondes qui suivent ; reprise planifiée en
+  WorkManager (one-time, contraintes réseau) avec `RunTrigger.Resume`.
+- « Tout lancer » : file séquentielle dans le même job/service.
+- `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
+
+### 6.2 Notification de progression (canal « Synchro en cours », priorité basse)
+Titre = nom du job, texte = « 62 % · 12,4 Mo/s · 3 min restantes », barre de progression, actions « Pause »/« Reprendre »
+et « Arrêter » (PendingIntent → récepteur → registry). Tap → ouvre Synchro en cours. Mise à jour au plus 1/s.
+Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` → toujours, `OnError` → Failed/Partial/Conflicts,
+`Never` → rien ; et seulement si Réglages › « Conflits et erreurs » est actif pour les erreurs.
+
+### 6.3 Synchros automatiques — `WorkSyncScheduler : SyncScheduler`
+- Par job actif avec `scheduled` : `PeriodicWorkRequest<SyncWorker>(interval)` unique (`"sync-<jobId>"`,
+  `UPDATE`), contraintes : réseau `UNMETERED` si `wifiOnly` (sinon `CONNECTED`, et Réglages › Données mobiles :
+  Jamais = toujours UNMETERED), `setRequiresCharging(chargingOnly)`, `setRequiresBatteryNotLow(true)`. Écrit
+  `jobs.next_run_at` (= dernière exécution + intervalle, arrondi). Réglage global « Synchronisation en arrière-plan »
+  coupé → tout est annulé.
+- `SyncWorker` : `runner.run(jobId, Scheduled)` ; long → `setForeground(ForegroundInfo(…, FOREGROUND_SERVICE_TYPE_DATA_SYNC))`
+  quand le plan dépasse ~50 Mo ou 200 fichiers ; `onStopped`/`stopReason` → `requestStop(System)` (reprise). Échec
+  transitoire (`shouldRetry`) → `Result.retry()` (backoff exponentiel 5 min) et `runs.retry_at`.
+- « À chaque nouveau fichier » : source = Téléphone → `ContentUriTriggers` sur `MediaStore.*.EXTERNAL_CONTENT_URI`
+  (DCIM/Images/Vidéos) via un `OneTimeWorkRequest` avec `addContentUriTrigger(…, true)`,
+  `setTriggerContentUpdateDelay(30 s)`, `setTriggerContentMaxDelay(2 min)`, réenfilé à chaque passage ; autres
+  dossiers : `FileObserver` seulement tant que l'app vit (limite connue, notée). Source distante : non proposé
+  (l'interface masque l'option).
+- `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS
+  dataSync depuis le démarrage).
+- Worker de maintenance quotidien : purge de l'historique > 90 jours, `.allsync-part` orphelins laissés tels quels
+  (le moteur les nettoie), reprise des exécutions Interrupted (one-time `RunTrigger.Resume`).
+- Au démarrage de l'app : `rescheduleAll()` + exécutions non finies → reprise (WorkManager one-time).
+
+### 6.4 Manifeste (lot D)
+Déjà déclarées : `RUN_USER_INITIATED_JOBS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`,
+`RECEIVE_BOOT_COMPLETED`, `REQUEST_INSTALL_PACKAGES`, et `networkSecurityConfig` (clair autorisé : NAS en http/FTP ;
+jamais de confiance aveugle TLS). Le lot D ajoute les composants : `SyncTransferJobService`
+(`BIND_JOB_SERVICE`), `SyncForegroundService` (`foregroundServiceType="dataSync"`), récepteurs (boot, actions de
+notification), `FileProvider` pour l'APK de mise à jour, et le `SystemJobService` de WorkManager s'il faut le surcharger.
+
+---
+
+## 7. Tableau de bord (onglet Accueil, maquettes A2)
+
+`AlertRules.summary(now, jobs, storages, history, permissions, running)` → `DashboardSummary(jobsTotal, jobsUpToDate,
+alerts, lastSyncAt, nextRun, recent)`. Alertes (`data/model/Dashboard.kt`), triées par priorité :
+
+| Alerte | Règle | Action UI |
+|---|---|---|
+| `PermissionRevoked(AllFilesAccess / LocalNetwork)` | autorisation absente et ≥ 1 job actif qui en a besoin | Réglages système |
+| `Conflicts(jobId, n)` | conflits « À trancher » | « Trancher » → Analyse |
+| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage) | → Détail du job |
+| `FilesNotCopied(jobId, n, kind)` | dernière exécution finie avec `errors > 0` | → Détail (liste `fileErrors(runId)`) |
+| `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | → Stockage ; **« Ignorer »** (jusqu'à son retour) |
+| `StorageAuth(storageId)` | AuthError et utilisé | → modifier le stockage |
+| `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | → Stockages |
+| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés après `next_run_at` + 30 min de marge | → Détail du job (+ conseil batterie) |
+
+« X jobs sur Y à jour » = jobs dont la dernière exécution n'est pas Failed et qui n'ont aucune alerte de job.
+Recalcul à chaque changement + toutes les minutes. Autorisations relues par `SystemStatus.refresh()` à chaque `onResume`.
+
+---
+
+## 8. Secrets (lot D, `TinkSecretStore : SecretStore`)
+
+- Clé Tink AES-256-GCM (`AndroidKeysetManager`, keyset dans des SharedPreferences dédiées `allsync_keyset`, clé
+  maîtresse `android-keystore://allsync_master`, non exportable, **sans** authentification utilisateur — sinon pas de
+  synchro en arrière-plan).
+- Un fichier chiffré par stockage dans `noBackupFilesDir/secrets/<id>.bin` (AEAD, données associées =
+  `"allsync-secret:<id>"` pour empêcher l'échange de fichiers), contenu = type + valeur. Écriture atomique (tmp + rename).
+- Déchiffrement impossible (`GeneralSecurityException`, clé perdue après restauration) → `get` renvoie null →
+  `SecretMissing` → l'interface redemande le mot de passe.
+- Exclusions de sauvegarde : déjà toutes (`data_extraction_rules.xml`). Jamais de secret dans un export, un journal,
+  un `toString` (`StorageSecret` masqué), une notification.
+- `CharArray` effacés (`fill('\u0000')`) après usage quand c'est possible.
+
+## 9. Découverte réseau (lot D, `LanDiscovery : DeviceDiscovery`)
+
+- `NsdManager` (API 34+ : `registerServiceInfoCallback`, sinon `resolveService` sérialisé comme ART `LanScan.kt`
+  l.157-206) sur `_smb._tcp` → SMB, `_sftp-ssh._tcp` et `_ssh._tcp` → SFTP, `_webdav._tcp` → WebDAV http,
+  `_webdavs._tcp` → WebDAV https (TXT `path=` → `DiscoveredDevice.path`), `_ftp._tcp` → FTP. `MulticastLock` pendant la
+  recherche.
+- Sondage borné du sous-réseau Wi-Fi/Ethernet (/24 au plus, même si le masque est plus large) : connexions TCP 445,
+  22, 21, 80, 443 avec délai 300 ms, 64 en parallèle, 8 s au total ; 80/443 ne donnent WebDAV que si `OPTIONS /`
+  renvoie un en-tête `DAV:` (ou `/remote.php/dav` répond 401/207 → Nextcloud). Nom : NetBIOS NBSTAT sur UDP 137
+  (port ART `LanScan.kt` l.363-382), sinon nom mDNS, sinon reverse DNS, sinon IP.
+- `ACCESS_LOCAL_NETWORK` (Android 17) : si refusée, émettre `emptyList()` et finir (l'interface montre la carte
+  d'autorisation). Fin ≈ 10 s ; dédoublonnage par (hôte, type).
+
+## 10. Mise à jour, export, CSV
+
+### 10.1 Mise à jour (lot D)
+Portage de `ART/update/AppUpdater.kt` vers `update/GitHubAppUpdater : AppUpdater` : API
+`https://api.github.com/repos/ToftMalone/AllSync/releases/latest`, comparaison `isNewerVersion`, APK
+`*.apk` de la release, SHA-256 (`digest` de l'asset) vérifié, `PackageInstaller` session, `REQUEST_INSTALL_PACKAGES`.
+Notes : section `<!-- fr …-->` ou corps. Aucune publication de release sans le « oui » de Thomas (CLAUDE.md).
+
+### 10.2 Export / import JSON (lot E, `JsonConfigTransfer`)
+```json
+{ "format": "allsync-config", "version": 1, "exportedAt": "2026-12-20T21:30:00Z",
+  "settings": { "theme": "System", "dynamicColor": true, "backgroundSync": true, "mobileData": "Never", "notifyIssues": true },
+  "storages": [ { "ref": "s1", "type": "SMB", "name": "NAS", "host": "nas.local", "port": 445, "username": "thomas",
+                  "share": "photos", "domain": null, "secure": false, "implicitTls": false, "passiveMode": true, "auth": "Password" } ],
+  "jobs": [ { "name": "Photos", "source": { "storage": "phone", "path": "/DCIM" }, "destination": { "storage": "s1", "path": "/Photos" },
+              "mode": "Sauvegarde", "enabled": true, "triggers": { … }, "filters": { "include": [], "exclude": [] }, "options": { … } } ] }
+```
+Jamais : mot de passe, clé, empreinte épinglée, historique, état de synchro. Import : ajoute (ne remplace pas), noms en
+double suffixés « (2) », « phone » = stockage Téléphone local, stockages importés sans secret → listés dans
+`ImportResult.storagesNeedingSecret`. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
+
+### 10.3 CSV (fait, `data/HistoryCsv.kt`)
+Colonnes Q51, `;`, UTF-8 avec BOM, CRLF ; « Enregistrer sous » (`ACTION_CREATE_DOCUMENT`, `text/csv`).
+
+---
+
+## 11. Lots de travail (en parallèle)
+
+Règles communes : ne modifier **que** ses fichiers ; les contrats ci-dessus sont figés (un changement nécessaire = note
+dans « Questions » du lot, pas de modification unilatérale) ; ajouter des requêtes DAO est permis, pas de colonnes ;
+textes dans des fichiers de ressources **propres au lot** (`res/values/strings_<lot>.xml`) ; tests JVM autonomes
+(serveurs embarqués) ; compiler avec le verrou ; commits petits en français.
+
+### Lot A — SMB + SFTP
+Fichiers : `storage/smb/**`, `storage/sftp/**`, `test/.../storage/smb/**`, `test/.../storage/sftp/**`.
+Implémente `SmbStorageClient(storage, secret)` et `SftpStorageClient(storage, secret)` (remplacer l'héritage de
+`UnimplementedStorageClient` par `StorageClient`). Capacités §4.2, erreurs §4.3, empreinte SFTP §4.5.
+Tests : SFTP contre **Apache MINA SSHD** embarqué (`sshd-core`/`sshd-sftp` 2.21.0, `SftpSubsystemFactory`,
+`VirtualFileSystemFactory` sur un dossier temporaire, mot de passe et clé) ; SMB : pas de serveur JVM → tests de
+traduction d'erreurs et de chemins en JVM, plus un test manuel contre Samba (`apt-get update && apt-get install -y
+samba`, partage dans `/etc/samba/smb.conf`, `smbpasswd -a`) marqué `@Ignore` sauf propriété `-Dallsync.smb.host`.
+
+### Lot B — WebDAV + FTP/FTPS + Téléphone
+Fichiers : `storage/webdav/**`, `storage/ftp/**`, `storage/local/**`, `storage/tls/**` (épinglage TLS partagé
+WebDAV/FTPS : `PinningTrustManager`, empreinte SHA-256 du certificat feuille), tests associés.
+Tests : WebDAV avec **MockWebServer** (`mockwebserver3`) pour PROPFIND/MOVE/erreurs, et à la main contre
+`wsgidav` (`pip install wsgidav cheroot`, `wsgidav --host 127.0.0.1 --port 8080 --root /tmp/dav --auth anonymous`) ;
+FTP/FTPS contre **Apache FtpServer** 1.2.1 embarqué (FTPS explicite et implicite avec un keystore de test généré),
+et à la main `pyftpdlib`. Téléphone : `LocalStorageClient(tempDir)` en JVM.
+
+### Lot C — moteur
+Fichiers : `sync/**` (sauf `SyncApi.kt`, figé), `test/.../sync/**`. Implémente `DefaultSyncEngine` (§5) : scan,
+classement trois points, table des modes, politiques, filtres (`sync/Glob.kt`), plan, écriture sûre, versions,
+reprise, pause/annulation, garde-fous, bilan, mises à jour de `storages` (markOnline/markFailed), `conflicts`,
+`job_file_state`, `runs`, `run_items`, `jobs.setLastRun`. Tests : `MemoryStorage` (test/testing) + Room en mémoire
+(Robolectric, `AllSyncDatabase.inMemory`), un test par ligne des tables §5.2/§5.3, garde-fous, reprise après
+annulation, KeepBoth, versions, tolérance de dates, casse.
+
+### Lot D — arrière-plan, notifications, secrets, découverte, mise à jour
+Fichiers : `exec/**` (sauf `RunRegistry.kt`, `SyncRunner.kt`, `SyncLauncher.kt` figés — on peut y ajouter, pas en
+changer les signatures), `secrets/TinkSecretStore.kt`, `discovery/**`, `update/**` (sauf l'interface), `notify/**`,
+`AndroidManifest.xml`, `res/xml/*` du lot, `res/values/strings_exec.xml`, et **les lignes du lot D** dans
+`di/AppContainer.kt`. §6, §8, §9, §10.1. Tests : `work-testing`, Robolectric pour les notifications, Tink en JVM.
+
+### Lot E — interface
+Fichiers : `ui/**`, `MainViewModel.kt`, `MainActivity.kt`, `nav/**`, `data/fake/**`, `data/config/JsonConfigTransfer.kt`,
+`res/values/strings*.xml` existants (+ `strings_dashboard.xml`), `test/.../bench/**`, `test/.../ui/**`.
+- Dock **Accueil (maison, onglet à part entière, libellé quand actif) · Jobs · Historique · Stockages** ; FAB
+  « Nouveau job » seulement sur Jobs (A2). Nouvel écran racine `Screen.TableauDeBord` (Accueil) et l'actuel
+  `AccueilScreen` devient l'onglet Jobs **sans sa carte « en cours »** ; `Tab` passe à 4 entrées.
+- Tableau de bord selon `TableauDeBord-ok/attention` : hero « Tout est à jour » / « N choses à vérifier », carte de
+  la synchro en cours, « À vérifier » (alertes, actions §7, « Ignorer »), Stockages (défilement horizontal, barre
+  d'espace), Activité récente, Prochaine synchro.
+- Brancher chaque écran sur les vraies données : `testStorage` (+ empreinte à confirmer), champs SMB partage/domaine,
+  SFTP clé (import de fichier via `ACTION_OPEN_DOCUMENT`) + phrase secrète, FTP implicite/passif, saisie du mot de
+  passe (jamais réaffiché), `refreshStorages()` à l'ouverture de Stockages, `createFolder`, états de Dossier
+  (chargement / vide / injoignable + Réessayer), `analysisErrors`, `resolveAllConflicts` (`tune`), `setJobEnabled`
+  (menu ⋮), `fileErrors`, détail des nouvelles `RunFailure`, `SystemStatus.refresh()` dans `onResume`, demandes
+  d'autorisation (dont `ACCESS_LOCAL_NETWORK` sur Android 17 avant la découverte / le premier stockage LAN), export /
+  import JSON (`JsonConfigTransfer`, sélecteurs système), CSV (`historyCsv` + `ACTION_CREATE_DOCUMENT`), mise à jour
+  (`container.updater`). Masquer « À chaque nouveau fichier » si la source n'est pas le Téléphone.
+- Garder `FakeRepository` à jour (valeurs A2 : 3 alertes de la maquette) pour le banc ; ajouter les captures A2.
+
+### Intégration (après les 5 lots)
+Remplacer les lignes provisoires de `DefaultAppContainer`, supprimer `UnimplementedStorageClient`, test de bout en bout
+(Samba + wsgidav + pyftpdlib + sshd locaux, téléphone émulé), `assembleDebug testDebugUnitTest`.
+
+---
+
+## 12. Questions pour Thomas (choix prudents déjà appliqués, à confirmer)
+
+1. **Supprimer un job supprime son historique** (FK CASCADE) — sinon il faudrait garder des lignes orphelines.
+   *Reco : oui, avec la confirmation existante.*
+2. **Garde-fou de suppression massive** (> 50 % et > 100 fichiers, ou côté vide) : une synchro automatique s'arrête
+   en échec, une synchro lancée depuis l'Analyse passe. *Reco : oui.*
+3. **Racine de destination disparue** après une première synchro : échec « dossier introuvable » plutôt que de la
+   recréer vide. *Reco : oui.*
+4. **Sauvegarde et fichier modifié seulement côté destination** : on ne l'écrase pas tant que la source n'a pas changé.
+   *Reco : oui (rien n'est perdu).*
+5. **Miroir et modification côté destination** : la source gagne sans conflit (la destination est une copie exacte),
+   l'ancienne version va dans `.allsync/`. *Reco : oui.*
+6. **« À chaque nouveau fichier »** n'est fiable en arrière-plan que pour les médias du téléphone (DCIM, Images,
+   Vidéos). Pour d'autres dossiers, seulement quand l'app tourne. *Reco : masquer l'option pour une source distante.*
+7. **Renommages** non détectés (suppression + copie) à l'étape 2. *Reco : plus tard.*
+8. **Parallélisme** : un fichier à la fois par job à l'étape 2. *Reco : 2–4 en parallèle plus tard (sauf FTP).*
+9. **`keepVersions = 0`** : aucune ancienne version, l'écrasement est définitif. *Reco : laisser 5 par défaut.*
+10. **Pause** : une synchro en pause garde son job UIDT ; au-delà de 30 min, faut-il l'interrompre (reprise plus tard) ?
+    *Reco : non à l'étape 2.*

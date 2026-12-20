@@ -169,7 +169,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                 stringResource(R.string.cfg_add_save),
                 onClick = {
                     haptics.confirm()
-                    onClose(repo.saveStorage(form.toStorage(existing)))
+                    scope.launch { onClose(repo.saveStorage(form.toStorage(existing))) }
                 },
                 modifier = Modifier.weight(2f),
                 enabled = form.canSave,
@@ -208,8 +208,10 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                     TextButton({
                         deleting = false
                         haptics.confirm()
-                        repo.deleteStorage(existing.id)
-                        onClose(null)
+                        scope.launch {
+                            repo.deleteStorage(existing.id)
+                            onClose(null)
+                        }
                     }) { Text(stringResource(R.string.cfg_add_delete_confirm), color = cs.error) }
                 },
                 dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.cfg_cancel)) } },

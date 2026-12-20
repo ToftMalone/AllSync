@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import com.allsync.util.NameForm
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.LocalDateTime
+import kotlinx.coroutines.launch
 
 /** Place sous le contenu d'une page à barre flottante : 64 + 24 + marge (comme sous le dock). */
 internal val BarPageBottom = 128.dp
@@ -74,6 +76,7 @@ internal val BarPageBottom = 128.dp
 @Composable
 fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val repo = vm.repository
+    val scope = rememberCoroutineScope()
     val jobs by repo.jobs.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val history by repo.history.collectAsStateWithLifecycle()
@@ -99,12 +102,14 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         menu, { menu = false },
                         listOf(
                             MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate)) {
-                                repo.saveJob(
-                                    job.copy(
-                                        id = 0, name = copyName, status = JobStatus.Idle, lastRunAt = null,
-                                        lastRunId = null, pendingConflicts = 0, nextRunAt = null,
-                                    ),
-                                )
+                                scope.launch {
+                                    repo.saveJob(
+                                        job.copy(
+                                            id = 0, name = copyName, status = JobStatus.Idle, lastRunAt = null,
+                                            lastRunId = null, pendingConflicts = 0, nextRunAt = null,
+                                        ),
+                                    )
+                                }
                                 toaster.show(duplicatedText)
                             },
                             // Le modèle n'a pas encore d'état « désactivé » : entrée visible mais inactive.
@@ -191,7 +196,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             confirm = stringResource(R.string.sync_menu_delete),
             onConfirm = {
                 nav.back()
-                repo.deleteJob(jobId)
+                scope.launch { repo.deleteJob(jobId) }
             },
             onDismiss = { confirmDelete = false },
         )

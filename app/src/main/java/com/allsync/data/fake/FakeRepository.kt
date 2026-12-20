@@ -1,6 +1,24 @@
 package com.allsync.data.fake
 
+import com.allsync.alerts.AlertRules
 import com.allsync.data.AllSyncRepository
+import com.allsync.data.HistoryCsv
+import com.allsync.data.config.ImportResult
+import com.allsync.data.model.Alert
+import com.allsync.data.model.DashboardSummary
+import com.allsync.data.model.FileError
+import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.PermissionState
+import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageTestResult
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
+import com.allsync.storage.StoragePaths
+import com.allsync.storage.StorageSecret
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import com.allsync.data.model.ActivityDirection
 import com.allsync.data.model.ActivityItem
 import com.allsync.data.model.Analysis
@@ -77,7 +95,24 @@ class FakeRepository(
     private val _analyses = MutableStateFlow<Map<Long, Analysis>>(emptyMap())
     override val analyses: StateFlow<Map<Long, Analysis>> = _analyses.asStateFlow()
 
-    private val folders = FakeData.folders(clock())
+    private val folders = ConcurrentHashMap(FakeData.folders(clock()))
+
+    private val _permissions = MutableStateFlow(PermissionState())
+    override val permissions: StateFlow<PermissionState> = _permissions.asStateFlow()
+
+    private val _analysisErrors = MutableStateFlow<Map<Long, StorageTestResult.Failed>>(emptyMap())
+    override val analysisErrors: StateFlow<Map<Long, StorageTestResult.Failed>> = _analysisErrors.asStateFlow()
+
+    private fun summary() = AlertRules.summary(
+        clock(), _jobs.value, _storages.value, _history.value, _permissions.value, _runs.value.keys,
+    )
+
+    override val dashboard: StateFlow<DashboardSummary> =
+        combine(_jobs, _storages, _history, _permissions, _runs) { _, _, _, _, _ -> summary() }
+            .stateIn(scope, SharingStarted.Eagerly, summary())
+
+    override val alerts: StateFlow<List<Alert>> =
+        dashboard.map { it.alerts }.stateIn(scope, SharingStarted.Eagerly, dashboard.value.alerts)
 
     /** Avancement exact de chaque synchro (en %, pour des pas de 1 % même quand 1 % n'est pas un nombre entier de fichiers). */
     private val percents = ConcurrentHashMap<Long, Float>()
@@ -97,26 +132,46 @@ class FakeRepository(
     override fun job(id: Long): Job? = _jobs.value.firstOrNull { it.id == id }
     override fun historyEntry(runId: Long): HistoryEntry? = _history.value.firstOrNull { it.runId == runId }
 
-    override fun saveStorage(storage: Storage): Long {
+    override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long {
         val id = if (storage.id == 0L) ids.incrementAndGet() else storage.id
         val saved = storage.copy(id = id)
         _storages.update { list -> if (list.any { it.id == id }) list.map { if (it.id == id) saved else it } else list + saved }
         return id
     }
 
-    override fun deleteStorage(id: Long) = _storages.update { list -> list.filterNot { it.id == id } }
+    override suspend fun deleteStorage(id: Long): Boolean {
+        if (_jobs.value.any { it.source.storageId == id || it.destination.storageId == id }) return false
+        _storages.update { list -> list.filterNot { it.id == id } }
+        return true
+    }
 
-    override fun saveJob(job: Job): Long {
+    override suspend fun testStorage(storage: Storage, secret: StorageSecret?): StorageTestResult {
+        delay(600)
+        val known = _storages.value.firstOrNull { it.id == storage.id }
+        return if (known?.status == StorageStatus.Offline) StorageTestResult.Failed(StorageError.Unreachable())
+        else StorageTestResult.Ok(known?.freeBytes, known?.totalBytes)
+    }
+
+    override fun refreshStorages() {}
+
+    override fun ignoreAlert(alert: Alert) {
+        if (alert !is Alert.StorageUnreachable) return
+        _storages.update { list -> list.map { if (it.id == alert.storageId) it.copy(alertIgnoredAt = clock()) else it } }
+    }
+
+    override suspend fun saveJob(job: Job): Long {
         val id = if (job.id == 0L) ids.incrementAndGet() else job.id
         val saved = job.copy(id = id)
         _jobs.update { list -> if (list.any { it.id == id }) list.map { if (it.id == id) saved else it } else list + saved }
         return id
     }
 
-    override fun deleteJob(id: Long) {
+    override suspend fun deleteJob(id: Long) {
         stopSync(id)
         _jobs.update { list -> list.filterNot { it.id == id } }
     }
+
+    override suspend fun setJobEnabled(id: Long, enabled: Boolean) = updateJob(id) { it.copy(enabled = enabled) }
 
     override fun analyze(jobId: Long) {
         _analyses.update { it + (jobId to FakeData.analysis(jobId, clock())) }
@@ -126,6 +181,20 @@ class FakeRepository(
         _analyses.update { all ->
             val analysis = all[jobId] ?: return@update all
             all + (jobId to analysis.copy(conflicts = analysis.conflicts.map { if (it.id == conflictId) it.copy(choice = choice) else it }))
+        }
+    }
+
+    override fun resolveAllConflicts(jobId: Long, choice: ConflictChoice) {
+        _analyses.update { all ->
+            val analysis = all[jobId] ?: return@update all
+            all + (jobId to analysis.copy(conflicts = analysis.conflicts.map { if (it.choice == null) it.copy(choice = choice) else it }))
+        }
+    }
+
+    override suspend fun fileErrors(runId: Long): List<FileError> {
+        val entry = historyEntry(runId) ?: return emptyList()
+        return (1..entry.errors).map { i ->
+            FileError("IMG_20261219_${"%04d".format(i)}.jpg", entry.mainErrorKind ?: FileErrorKind.AccessDenied)
         }
     }
 
@@ -185,6 +254,24 @@ class FakeRepository(
         val entries = folders[storageId to path.trimEnd('/').ifEmpty { "/" }].orEmpty()
         return entries.sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
+
+    override suspend fun createFolder(storageId: Long, parent: String, name: String): String {
+        val clean = name.trim()
+        if (clean.isEmpty() || '/' in clean) throw StorageException(StorageError.NameNotAllowed(clean))
+        val key = storageId to parent.trimEnd('/').ifEmpty { "/" }
+        val path = StoragePaths.join(parent, clean)
+        if (folders[key].orEmpty().any { it.name == clean }) throw StorageException(StorageError.AlreadyExists(path))
+        folders[key] = folders[key].orEmpty() + FolderEntry(clean, isDirectory = true, itemCount = 0, modifiedAt = clock())
+        folders[storageId to path] = emptyList()
+        return path
+    }
+
+    override suspend fun exportConfig(): String = "{\"format\":\"allsync-config\",\"version\":1}"
+
+    override suspend fun importConfig(json: String): ImportResult = ImportResult(0, 0, emptyList())
+
+    override fun historyCsv(entries: List<HistoryEntry>): String =
+        HistoryCsv.build(entries, _jobs.value.associateBy { it.id })
 
     override fun discoverDevices(): Flow<List<DiscoveredDevice>> = flow {
         emit(emptyList())

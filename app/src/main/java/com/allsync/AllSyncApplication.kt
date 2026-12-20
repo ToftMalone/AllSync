@@ -4,7 +4,8 @@ import android.app.Application
 import android.content.Context
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.SettingsRepository
-import com.allsync.data.fake.FakeRepository
+import com.allsync.di.AppContainer
+import com.allsync.di.DefaultAppContainer
 import com.allsync.util.AppLocale
 import com.allsync.util.Res
 import com.allsync.util.inAppLocale
@@ -26,11 +27,14 @@ open class AllSyncApplication : Application() {
         Res.context = this
     }
 
-    /** Portée des travaux qui survivent aux écrans (synchros simulées). */
+    /** Portée des travaux qui survivent aux écrans (synchros, analyses, tests de joignabilité). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    open val settings by lazy { SettingsRepository(this) }
+    /** Les objets partagés (docs/spec/etape2.md §2.2) ; le banc de captures et les tests le remplacent. */
+    open val container: AppContainer by lazy { DefaultAppContainer(this, appScope) }
 
-    /** Étape 1 : données fictives des maquettes ; le moteur réel la remplacera. */
-    open val repository: AllSyncRepository by lazy { FakeRepository(appScope) }
+    open val settings: SettingsRepository get() = container.settings
+
+    /** Room + moteur dans l'app ; FakeRepository (valeurs des maquettes) dans le banc de captures. */
+    open val repository: AllSyncRepository get() = container.repository
 }

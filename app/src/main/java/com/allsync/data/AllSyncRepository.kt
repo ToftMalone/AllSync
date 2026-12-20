@@ -1,27 +1,39 @@
 package com.allsync.data
 
+import com.allsync.data.config.ImportResult
+import com.allsync.data.model.Alert
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.DashboardSummary
 import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.FileError
 import com.allsync.data.model.FinishedRun
 import com.allsync.data.model.FolderEntry
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
+import com.allsync.data.model.PermissionState
 import com.allsync.data.model.Storage
+import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.SyncRun
+import com.allsync.storage.StorageSecret
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Les données d'AllSync : stockages, jobs, historique, synchros en cours. À l'étape 1, seule l'implémentation
- * [com.allsync.data.fake.FakeRepository] existe (valeurs des maquettes) ; le vrai moteur la remplacera.
+ * Les données d'AllSync telles que l'interface les voit : stockages, jobs, historique, synchros en cours, tableau de
+ * bord. Deux implémentations : [RealRepository] (Room + moteur + exécution en arrière-plan, l'app) et
+ * [com.allsync.data.fake.FakeRepository] (valeurs des maquettes : banc de captures, aperçus, tests d'écran).
+ *
+ * Règles : les `StateFlow` sont lisibles depuis le fil principal ; les fonctions `suspend` font leurs entrées/sorties
+ * elles-mêmes hors du fil principal ; les fonctions non suspendues ne bloquent jamais (elles lancent le travail dans la
+ * portée de l'application). Les lectures par id ([storage], [job], [historyEntry]) lisent la dernière valeur des flux.
  */
 interface AllSyncRepository {
     val storages: StateFlow<List<Storage>>
     val jobs: StateFlow<List<Job>>
 
-    /** Historique, le plus récent en premier. */
+    /** Historique (synchros terminées), le plus récent en premier, 90 jours. */
     val history: StateFlow<List<HistoryEntry>>
 
     /** Nombre de synchros du mois en cours (« 126 synchros en décembre »). */
@@ -36,25 +48,63 @@ interface AllSyncRepository {
     /** Dernière analyse de chaque job, par id de job (voir [analyze]). */
     val analyses: StateFlow<Map<Long, Analysis>>
 
+    /** Choses à vérifier (onglet Accueil, section « À vérifier »), triées. */
+    val alerts: StateFlow<List<Alert>>
+
+    /** Le tableau de bord de l'onglet Accueil. */
+    val dashboard: StateFlow<DashboardSummary>
+
+    /** Autorisations système (tableau de bord, Réglages, Autorisations). */
+    val permissions: StateFlow<PermissionState>
+
+    /** Analyses qui ont échoué (stockage injoignable…), par id de job ; effacé au prochain [analyze]. */
+    val analysisErrors: StateFlow<Map<Long, StorageTestResult.Failed>>
+
     fun storage(id: Long): Storage?
     fun job(id: Long): Job?
     fun historyEntry(runId: Long): HistoryEntry?
 
-    /** Ajoute (id 0) ou remplace un stockage ; renvoie son id. */
-    fun saveStorage(storage: Storage): Long
-    fun deleteStorage(id: Long)
+    // ---- Stockages ----
 
-    /** Ajoute (id 0) ou remplace un job ; renvoie son id. */
-    fun saveJob(job: Job): Long
-    fun deleteJob(id: Long)
+    /**
+     * Ajoute (id 0) ou remplace un stockage ; renvoie son id. [secret] non nul remplace le mot de passe ou la clé dans
+     * le coffre ; null garde celui déjà enregistré.
+     */
+    suspend fun saveStorage(storage: Storage, secret: StorageSecret? = null): Long
 
-    /** Lance l'analyse du job ; le résultat arrive dans [analyses]. */
+    /** Supprime un stockage et son secret. Faux (rien n'est supprimé) s'il sert encore à un job (Q57). */
+    suspend fun deleteStorage(id: Long): Boolean
+
+    /** « Tester » : connexion avec ces réglages et ce secret (null = celui du coffre), sans rien enregistrer. */
+    suspend fun testStorage(storage: Storage, secret: StorageSecret? = null): StorageTestResult
+
+    /** Teste la joignabilité de tous les stockages réseau (ouverture de l'onglet Stockages) et met à jour leur état. */
+    fun refreshStorages()
+
+    /** « Ignorer » sur l'alerte « stockage injoignable » (jusqu'à ce qu'il réponde de nouveau). */
+    fun ignoreAlert(alert: Alert)
+
+    // ---- Jobs ----
+
+    /** Ajoute (id 0) ou remplace un job, le reprogramme ; renvoie son id. Changer source ou destination oublie l'état. */
+    suspend fun saveJob(job: Job): Long
+
+    /** Supprime un job, son historique, ses conflits et sa planification (arrête sa synchro si elle tourne). */
+    suspend fun deleteJob(id: Long)
+
+    /** « Désactiver » / « Activer » (menu ⋮ du Détail) : plus de synchro automatique, le bouton reste. */
+    suspend fun setJobEnabled(id: Long, enabled: Boolean)
+
+    /** Lance l'analyse du job ; le résultat arrive dans [analyses] (ou [analysisErrors]). */
     fun analyze(jobId: Long)
 
     /** Tranche un conflit de l'analyse du job (null = « À trancher » à nouveau). */
     fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?)
 
-    /** Lance une synchro (sans effet si elle tourne déjà) ; renvoie l'id de l'exécution. */
+    /** Applique la même décision à tous les conflits encore à trancher du job (« Règle pour tous les conflits »). */
+    fun resolveAllConflicts(jobId: Long, choice: ConflictChoice)
+
+    /** Lance une synchro (sans effet si elle tourne déjà) ; renvoie l'id de l'exécution, ou 0 si pas encore connu. */
     fun startSync(jobId: Long): Long
     fun pauseSync(jobId: Long)
     fun resumeSync(jobId: Long)
@@ -62,12 +112,31 @@ interface AllSyncRepository {
     /** Arrête la synchro sans l'enregistrer comme terminée. */
     fun stopSync(jobId: Long)
 
-    /** « Tout lancer » : lance tous les jobs qui ne tournent pas. */
+    /** « Tout lancer » : lance tous les jobs actifs qui ne tournent pas, l'un après l'autre. */
     fun startAll()
 
-    /** Contenu d'un dossier d'un stockage, dossiers d'abord, par ordre alphabétique. */
+    /** Fichiers non copiés d'une exécution (détail de « 12 fichiers non copiés · accès refusé »). */
+    suspend fun fileErrors(runId: Long): List<FileError>
+
+    // ---- Parcourir ----
+
+    /** Contenu d'un dossier d'un stockage, dossiers d'abord, par ordre alphabétique. Lance StorageException. */
     suspend fun listFolder(storageId: Long, path: String): List<FolderEntry>
+
+    /** « Nouveau dossier ici » : crée [name] dans [parent] ; renvoie le chemin créé. Lance StorageException. */
+    suspend fun createFolder(storageId: Long, parent: String, name: String): String
 
     /** Appareils trouvés sur le réseau local, au fil de la recherche. */
     fun discoverDevices(): Flow<List<DiscoveredDevice>>
+
+    // ---- Configuration ----
+
+    /** Export JSON sans secret (Réglages). */
+    suspend fun exportConfig(): String
+
+    /** Import d'un export (Bienvenue, Réglages). Lance ConfigFormatException si le fichier n'est pas valide. */
+    suspend fun importConfig(json: String): ImportResult
+
+    /** CSV de l'historique (filtre en cours : [entries]), `;`, UTF-8 avec BOM (Q51). */
+    fun historyCsv(entries: List<HistoryEntry>): String
 }
