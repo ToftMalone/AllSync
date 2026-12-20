@@ -320,6 +320,36 @@ class SftpStorageClientTest {
     }
 
     @Test
+    fun `noms avec etoile, point d'interrogation et barre oblique inverse - jamais un autre fichier`() = runBlocking {
+        File(root, "ab.txt").writeText("PRECIEUX")
+        File(root, "xy.jpg").writeText("XY")
+        val c = client()
+        assertNull(c.stat("/a?.txt"))
+        c.upload("/a?.txt", ByteArrayInputStream("NEUF".toByteArray()))
+        assertEquals("PRECIEUX", File(root, "ab.txt").readText())
+        assertEquals("NEUF", File(root, "a?.txt").readText())
+        assertEquals(4L, c.stat("/a?.txt")!!.size)
+        c.upload("/x*.jpg", ByteArrayInputStream("ETOILE".toByteArray()))
+        assertEquals(6L, c.stat("/x*.jpg")!!.size)
+        c.upload("/q\\w.txt", ByteArrayInputStream("BS".toByteArray()))
+        assertEquals("BS", File(root, "q\\w.txt").readText())
+        assertEquals(setOf("/a?.txt", "/ab.txt", "/x*.jpg", "/xy.jpg", "/q\\w.txt"), c.list("/").map { it.path }.toSet())
+        c.mkdirs("/d?")
+        c.upload("/d?/inner.txt", ByteArrayInputStream("I".toByteArray()))
+        assertEquals(listOf("/d?/inner.txt"), c.list("/d?").map { it.path })
+        assertTrue(c.setModified("/a?.txt", 1_700_000_000_000))
+        c.rename("/a?.txt", "/a*?.txt")
+        assertEquals("PRECIEUX", File(root, "ab.txt").readText())
+        assertEquals("NEUF", c.openRead("/a*?.txt").use { it.readBytes().decodeToString() })
+        c.delete("/a*?.txt")
+        c.delete("/x*.jpg")
+        assertTrue(File(root, "ab.txt").exists())
+        assertTrue(File(root, "xy.jpg").exists())
+        assertFalse(File(root, "a*?.txt").exists())
+    }
+
+
+    @Test
     fun `connexion coupee - retablie une fois`() = runBlocking {
         File(root, "f").writeText("f")
         val c = client()

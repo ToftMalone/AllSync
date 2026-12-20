@@ -154,8 +154,14 @@ class SftpStorageClient(
         session = null
     }
 
-    /** Chemin réel sur le serveur pour [path] du stockage. */
-    private fun remote(path: String): String {
+    /**
+     * Chemin réel sur le serveur pour [path] du stockage, échappé pour jsch : il lit `*` et `?` comme des motifs (et
+     * `\\` comme échappement) dans tous ses appels ; sans cela, `a?.txt` désignerait `ab.txt`.
+     */
+    private fun remote(path: String): String = escapeGlob(unescapedRemote(path))
+
+    /** Le même chemin sans échappement, pour `mkdir`, le seul appel de jsch qui ne lit pas de motif. */
+    private fun unescapedRemote(path: String): String {
         val p = StoragePaths.normalize(path)
         return if (p == StoragePaths.ROOT) base else if (base == "/") p else base + p
     }
@@ -204,9 +210,9 @@ class SftpStorageClient(
     // ---------------------------------------------------------------- contrat
 
     override suspend fun testConnection(): ConnectionInfo = op("/") { c ->
-        c.stat(base) // le dossier de base doit exister
+        c.stat(remote(StoragePaths.ROOT)) // le dossier de base doit exister
         ConnectionInfo(
-            space = statvfs(c, base),
+            space = statvfs(c, remote(StoragePaths.ROOT)),
             fingerprint = hostKeys.observed,
             serverInfo = session?.serverVersion,
         )
@@ -314,7 +320,7 @@ class SftpStorageClient(
     override suspend fun mkdirs(path: String) = op(path) { c ->
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) {
-            if (!c.stat(base).isDir) throw StorageException(StorageError.NotADirectory(p))
+            if (!c.stat(remote(StoragePaths.ROOT)).isDir) throw StorageException(StorageError.NotADirectory(p))
             return@op
         }
         var current = StoragePaths.ROOT
@@ -324,7 +330,7 @@ class SftpStorageClient(
             val a = statOrNull(c, r)
             when {
                 a == null -> try {
-                    c.mkdir(r)
+                    c.mkdir(unescapedRemote(current))
                 } catch (e: SftpException) {
                     // Créé entre-temps par quelqu'un d'autre : bien.
                     val again = statOrNull(c, r)
@@ -517,7 +523,15 @@ class SftpStorageClient(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /** Échappe les caractères que jsch traite comme motif (`*`, `?`) ou comme échappement (`\\`). */
+        fun escapeGlob(path: String): String = buildString(path.length) {
+            for (ch in path) {
+                if (ch == '\\' || ch == '*' || ch == '?') append('\\')
+                append(ch)
+            }
+        }
+
         const val DEFAULT_PORT = 22
         const val CONNECT_TIMEOUT_MS = 30_000
         const val KEEPALIVE_MS = 30_000
