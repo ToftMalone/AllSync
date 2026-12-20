@@ -303,6 +303,7 @@ class DefaultSyncEngine(
         val conflictRows = db.conflicts().forJob(jobId).associateBy { it.key }
         val actions = ArrayList<PlannedAction>()
         val conflictKeys = HashSet<String>()
+        val unapplicable = HashSet<String>()
         var identical = 0
         var compared = 0
         for (c in classified) {
@@ -313,6 +314,8 @@ class DefaultSyncEngine(
             val choice = if (usesPolicy) row?.choice?.let { enumOr(it, ConflictChoice.Both) } else null
             val type = Decisions.decide(c.situation, setup.mode, isDir, setup.policy, choice, c.newer)
             if (usesPolicy && (type == ActionType.Conflict || choice != null)) conflictKeys += c.key
+            // Choix que le moteur ne sait pas appliquer (fichier contre dossier) : le conflit reste « À trancher ».
+            if (type == ActionType.Conflict && choice != null) unapplicable += c.key
             when (type) {
                 null -> if (!isDir && c.situation != Situation.Gone) identical++
                 ActionType.RecordState -> {
@@ -333,7 +336,7 @@ class DefaultSyncEngine(
         }
         val conflicts = conflictKeys.sorted().map { key ->
             val c = byKey.getValue(key)
-            val row = conflictRows[key]
+            val row = conflictRows[key]?.let { if (key in unapplicable) it.copy(choice = null) else it }
             val entity = conflictEntity(jobId, c, row, now, runId = null)
             val id = db.conflicts().upsert(entity)
             entity.copy(id = if (row != null) row.id else id).toModel()
@@ -734,6 +737,8 @@ class DefaultSyncEngine(
                 val newer = newerOf(a)
                 val type = Decisions.decide(situation, setup.mode, a.isDirectory, setup.policy, choice, newer)
                     ?: return@map null
+                // Choix impossible à appliquer (fichier contre dossier) : de nouveau « À trancher ».
+                if (type == ActionType.Conflict && choice != null) db.conflicts().setChoice(row.id, null)
                 val size = when (type) {
                     ActionType.CopyToDestination -> a.source?.size ?: 0
                     ActionType.CopyToSource -> a.destination?.size ?: 0

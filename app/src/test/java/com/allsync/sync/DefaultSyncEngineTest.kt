@@ -826,6 +826,26 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals("modif téléphone", dst.read("/Backup/a.txt"))
     }
 
+    @Test
+    fun `fichier contre dossier - un choix ne le resout pas, il reste a trancher`() {
+        src.write("/Photos/X", "fichier", t1)
+        val id = job(SyncMode.Bidirectionnel)
+        sync(id)
+        src.files.remove("/Photos/X")
+        src.write("/Photos/X/p.jpg", "photo", t2)
+        assertEquals(RunState.Conflicts, sync(id).state)
+        val c = conflicts(id).single()
+        runBlocking { db.conflicts().setChoice(c.id, "Source") }
+        val out = sync(id)
+        assertEquals(RunState.Conflicts, out.state)
+        assertEquals(1, run(out.runId).conflicts)
+        assertNull(conflicts(id).single().choice)
+        // Même chose avec le plan d'une analyse, choix fait après coup.
+        val plan = analyze(id)
+        runBlocking { db.conflicts().setChoice(plan.conflicts.single().id, "Destination") }
+        assertEquals(RunState.Conflicts, sync(id, RunTrigger.Manual, plan.copy(deletionsConfirmed = true)).state)
+        assertNull(conflicts(id).single().choice)
+    }
 
 
 
