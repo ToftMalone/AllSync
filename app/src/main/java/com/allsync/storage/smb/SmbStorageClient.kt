@@ -28,6 +28,7 @@ import com.hierynomus.smbj.connection.AllSyncSmbjConnection
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.AllSyncSmbjShare
+import com.hierynomus.smbj.share.Directory
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
 import kotlinx.coroutines.Dispatchers
@@ -287,20 +288,24 @@ class SmbStorageClient(
     ) = op(path, idempotent = false) { sh ->
         val p = StoragePaths.normalize(path)
         if (p == StoragePaths.ROOT) throw StorageException(StorageError.IsADirectory(p))
-        val parent = StoragePaths.parent(p)
-        val pe = statOrNull(sh, parent) ?: throw StorageException(StorageError.NotFound(parent))
-        if (!pe.isDirectory) throw StorageException(StorageError.NotADirectory(parent))
-        val file = sh.openFile(
-            smbPath(p),
-            EnumSet.of(
-                AccessMask.FILE_READ_ATTRIBUTES, AccessMask.FILE_WRITE_DATA, AccessMask.FILE_APPEND_DATA,
-                AccessMask.FILE_WRITE_ATTRIBUTES, AccessMask.SYNCHRONIZE,
-            ),
-            EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
-            EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-            if (append) SMB2CreateDisposition.FILE_OPEN_IF else SMB2CreateDisposition.FILE_OVERWRITE_IF,
-            EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
-        )
+        // Le parent n'est examiné que si l'ouverture échoue faute de chemin (le moteur l'a créé juste avant) : même
+        // erreur qu'avant, trois requêtes de moins par fichier.
+        val file = try {
+            sh.openFile(
+                smbPath(p),
+                EnumSet.of(
+                    AccessMask.FILE_READ_ATTRIBUTES, AccessMask.FILE_WRITE_DATA, AccessMask.FILE_APPEND_DATA,
+                    AccessMask.FILE_WRITE_ATTRIBUTES, AccessMask.SYNCHRONIZE,
+                ),
+                EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
+                EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+                if (append) SMB2CreateDisposition.FILE_OPEN_IF else SMB2CreateDisposition.FILE_OVERWRITE_IF,
+                EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
+            )
+        } catch (ex: SMBApiException) {
+            if (ex.status in NO_PATH) checkParent(sh, p)
+            throw ex
+        }
         file.use { f ->
             val start = if (append) f.length else 0L
             SmbPipeline.write(asyncFile(f, p), source, start, length, AllSyncSmbjShare.writeBufferSize(sh), onProgress)
@@ -310,21 +315,29 @@ class SmbStorageClient(
 
     override suspend fun mkdirs(path: String) = op(path) { sh ->
         val p = StoragePaths.normalize(path)
-        val root = statOrNull(sh, StoragePaths.ROOT) ?: throw StorageException(StorageError.NotFound(StoragePaths.ROOT))
-        if (!root.isDirectory) throw StorageException(StorageError.NotADirectory(StoragePaths.ROOT))
-        if (p == StoragePaths.ROOT) return@op
-        var current = StoragePaths.ROOT
-        for (segment in p.removePrefix("/").split('/')) {
-            current = StoragePaths.join(current, segment)
-            val e = statOrNull(sh, current)
-            when {
-                e == null -> try {
-                    sh.mkdir(smbPath(current))
-                } catch (ex: SMBApiException) {
-                    val again = statOrNull(sh, current)
-                    if (again == null || !again.isDirectory) throw StorageException(translate(ex, current), ex)
-                }
-                !e.isDirectory -> throw StorageException(StorageError.NotADirectory(current))
+        // Du plus profond vers la racine : un dossier qui existe déjà (cas courant) coûte un seul examen, au lieu d'un
+        // par niveau depuis la racine.
+        val missing = ArrayDeque<String>()
+        var current = p
+        while (true) {
+            val e = if (current == StoragePaths.ROOT) {
+                statOrNull(sh, current) ?: throw StorageException(StorageError.NotFound(current))
+            } else {
+                dirStatOrNull(sh, current)
+            }
+            if (e != null) {
+                if (!e.isDirectory) throw StorageException(StorageError.NotADirectory(current))
+                break
+            }
+            missing.addFirst(current)
+            current = StoragePaths.parent(current)
+        }
+        for (dir in missing) {
+            try {
+                sh.mkdir(smbPath(dir))
+            } catch (ex: SMBApiException) {
+                val again = statOrNull(sh, dir)
+                if (again == null || !again.isDirectory) throw StorageException(translate(ex, dir), ex)
             }
         }
     }
@@ -346,21 +359,7 @@ class SmbStorageClient(
         val t = StoragePaths.normalize(to)
         if (f == t) return@op
         if (f == StoragePaths.ROOT || t == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied("/"))
-        val source = statOrNull(sh, f) ?: throw StorageException(StorageError.NotFound(f))
-        val parent = StoragePaths.parent(t)
-        val pe = statOrNull(sh, parent) ?: throw StorageException(StorageError.NotFound(parent))
-        if (!pe.isDirectory) throw StorageException(StorageError.NotADirectory(parent))
-        // Même nom à la casse près : le partage est insensible à la casse, ce n'est pas un écrasement.
-        val caseOnly = f.equals(t, ignoreCase = true)
-        val target = if (caseOnly) null else statOrNull(sh, t)
-        if (target != null) {
-            when {
-                !replace -> throw StorageException(StorageError.AlreadyExists(t))
-                // Le remplacement ne vaut que fichier sur fichier : jamais un dossier remplacé ni remplaçant.
-                target.isDirectory -> throw StorageException(StorageError.IsADirectory(t))
-                source.isDirectory -> throw StorageException(StorageError.AlreadyExists(t))
-            }
-        }
+        // Source absente : l'ouverture échoue (NotFound(from)) ; son type vient de la réponse à l'ouverture.
         val entry = sh.open(
             smbPath(f),
             EnumSet.of(AccessMask.DELETE, AccessMask.FILE_READ_ATTRIBUTES, AccessMask.SYNCHRONIZE),
@@ -370,9 +369,21 @@ class SmbStorageClient(
             null,
         )
         entry.use {
+            // Même nom à la casse près : le partage est insensible à la casse, ce n'est pas un écrasement. Sans
+            // `replace`, le serveur refuse lui-même une cible existante (OBJECT_NAME_COLLISION), sans examen préalable.
+            val caseOnly = f.equals(t, ignoreCase = true)
+            val target = if (caseOnly || !replace) null else statOrNull(sh, t)
+            if (target != null) {
+                when {
+                    // Le remplacement ne vaut que fichier sur fichier : jamais un dossier remplacé ni remplaçant.
+                    target.isDirectory -> throw StorageException(StorageError.IsADirectory(t))
+                    it is Directory -> throw StorageException(StorageError.AlreadyExists(t))
+                }
+            }
             try {
                 it.rename(smbPath(t), replace)
             } catch (ex: SMBApiException) {
+                if (ex.status in NO_PATH) checkParent(sh, t)
                 val err = if (ex.status == NtStatus.STATUS_OBJECT_NAME_COLLISION) {
                     StorageError.AlreadyExists(t)
                 } else {
@@ -425,6 +436,20 @@ class SmbStorageClient(
         )
     } catch (e: SMBApiException) {
         if (e.status in GONE) null else throw e
+    }
+
+    /** Comme [statOrNull], mais un chemin qui traverse un fichier (NOT_A_DIRECTORY) compte comme absent. */
+    private fun dirStatOrNull(sh: DiskShare, path: String): RemoteEntry? = try {
+        statOrNull(sh, path)
+    } catch (e: SMBApiException) {
+        if (e.status == NtStatus.STATUS_NOT_A_DIRECTORY) null else throw e
+    }
+
+    /** Lance NotFound / NotADirectory du parent de [path] s'il manque ou n'est pas un dossier ; sinon ne fait rien. */
+    private fun checkParent(sh: DiskShare, path: String) {
+        val parent = StoragePaths.parent(path)
+        val pe = statOrNull(sh, parent) ?: throw StorageException(StorageError.NotFound(parent))
+        if (!pe.isDirectory) throw StorageException(StorageError.NotADirectory(parent))
     }
 
     private fun spaceOf(sh: DiskShare): SpaceInfo? = try {
@@ -520,6 +545,13 @@ class SmbStorageClient(
         const val IO_CHUNK = 2 * 1024 * 1024
         /** Octets couverts par un crédit SMB 2.1+. */
         private const val CREDIT_BYTES = 65_536
+
+        /** Ouverture ou renommage refusé faute de chemin : le parent manque peut-être, ou n'est pas un dossier. */
+        private val NO_PATH = setOf(
+            NtStatus.STATUS_OBJECT_PATH_NOT_FOUND,
+            NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
+            NtStatus.STATUS_NOT_A_DIRECTORY,
+        )
 
         private val GONE = setOf(
             NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
