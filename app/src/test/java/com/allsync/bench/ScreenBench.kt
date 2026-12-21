@@ -45,10 +45,15 @@ import com.allsync.nav.Tab
 import com.allsync.ui.MainShell
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
+import com.allsync.ui.screens.config.AvailableContent
 import com.allsync.ui.screens.create.CustomIntervalFields
+import com.allsync.update.UpdateInfo
 import com.allsync.data.model.IntervalInput
 import com.allsync.data.model.IntervalUnit
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -273,6 +278,26 @@ class ScreenBench {
                     CustomIntervalFields(
                         "10", {}, IntervalUnit.Minutes, {}, IntervalInput.parse("10", IntervalUnit.Minutes), onDone = {},
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * La fenêtre « Version 0.3 disponible » au démarrage : son contenu avec les vraies notes de `v0.3.md`, posé sur une
+     * carte de dialogue (le vrai dialogue ne laisse pas Robolectric au repos).
+     */
+    @Test fun miseAJour() = shot("MiseAJour") {
+        val info = UpdateInfo("0.3", "v0.3", java.io.File("../.github/release-notes/v0.3.md").readText(), "", 8_677_322L, null)
+        Box(Modifier.fillMaxSize().background(Color(0x52000000)), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.width(312.dp).clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(24.dp),
+            ) {
+                Text("Version 0.3 disponible", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
+                Box(Modifier.padding(top = 16.dp)) { AvailableContent(info) }
+                Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.End) {
+                    Text("Plus tard", Modifier.padding(12.dp), color = cs.primary, style = MaterialTheme.typography.labelLarge)
+                    Text("Installer", Modifier.padding(12.dp), color = cs.primary, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
