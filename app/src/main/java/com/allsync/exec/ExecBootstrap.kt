@@ -32,6 +32,8 @@ internal object ExecBootstrap {
             started = true
         }
         runCatching { SyncNotifications.ensureChannels(context) }
+        // WorkManager absent (tests Robolectric sans initialisation) : pas de contrôle de mise à jour, rien d'autre à faire.
+        runCatching { UpdateCheckWorker.schedule(context) }
         scope.launch {
             try {
                 // Première valeur : démarrage de l'app ; suivantes : réglage changé.

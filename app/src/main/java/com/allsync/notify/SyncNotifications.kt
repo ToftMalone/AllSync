@@ -26,6 +26,7 @@ object SyncNotifications {
     const val CHANNEL_PROGRESS = "sync_progress"
     const val CHANNEL_ISSUES = "sync_issues"
     const val CHANNEL_RESULTS = "sync_results"
+    const val CHANNEL_UPDATES = "app_updates"
 
     /** Intent de l'activité : ouvrir Synchro en cours (ou Synchro terminée) du job [EXTRA_JOB_ID]. Lu par le lot E. */
     const val ACTION_OPEN_RUN = "com.allsync.action.OPEN_RUN"
@@ -64,6 +65,9 @@ object SyncNotifications {
                 NotificationChannel(
                     CHANNEL_RESULTS, context.getString(R.string.exec_channel_results), NotificationManager.IMPORTANCE_LOW,
                 ).apply { description = context.getString(R.string.exec_channel_results_desc) },
+                NotificationChannel(
+                    CHANNEL_UPDATES, context.getString(R.string.update_channel), NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply { description = context.getString(R.string.update_channel_desc) },
             ),
         )
     }

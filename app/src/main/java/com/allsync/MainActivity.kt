@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.allsync.notify.UpdateNotifier
 import com.allsync.ui.AllSyncApp
 import com.allsync.util.inAppLocale
 
@@ -48,6 +49,11 @@ class MainActivity : ComponentActivity() {
 
     /** Toucher une notification de synchro : ouvre Synchro en cours ou le bilan de l'exécution (notify/SyncNotifications). */
     private fun openFrom(intent: Intent?) {
+        // Notification « Version X disponible » : la fenêtre de mise à jour s'ouvre.
+        if (intent?.action == UpdateNotifier.ACTION_OPEN_UPDATE) {
+            vm.showUpdateDialog()
+            return
+        }
         val jobId = intent?.getLongExtra(EXTRA_JOB_ID, -1L)?.takeIf { it > 0 } ?: return
         when (intent.action) {
             ACTION_OPEN_RUN -> vm.openRun(jobId)

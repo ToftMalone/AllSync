@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import com.allsync.notify.UpdateNotifier
 import com.allsync.update.UpdateState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -149,6 +150,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hideUpdateDialog() { _updateDialog.value = false }
 
+    /** Toucher la notification « Version X disponible » : rouvre la fenêtre si la version est toujours à proposer. */
+    fun showUpdateDialog() {
+        viewModelScope.launch {
+            val updater = container.updater
+            if (updater.state.value !is UpdateState.Available) {
+                runCatching { updater.check() }
+                updater.forgetFailedCheck()
+            }
+            if (updater.state.value is UpdateState.Available) _updateDialog.value = true
+        }
+    }
+
     init {
         // À chaque lancement : une release GitHub plus récente est proposée dans une fenêtre, avec ses nouveautés.
         // Hors ligne ou GitHub injoignable : silence, « Vérifier » des Réglages reste là.
@@ -157,6 +170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { updater.check() }
             updater.forgetFailedCheck()
             if (updater.state.value is UpdateState.Available) _updateDialog.value = true
+            else if (updater.state.value is UpdateState.UpToDate) UpdateNotifier.cancel(getApplication())
         }
     }
 

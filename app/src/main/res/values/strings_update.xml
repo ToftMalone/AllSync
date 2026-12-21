@@ -22,4 +22,10 @@
     <string name="update_dialog_installing_title">Installation de la version %1$s</string>
     <string name="update_dialog_installing">Confirme dans la fenêtre d’Android si elle s’affiche.</string>
     <string name="update_dialog_failed_title">La mise à jour a échoué</string>
+
+    <!-- Contrôle en arrière-plan toutes les 5 h -->
+    <string name="update_channel">Mises à jour d’AllSync</string>
+    <string name="update_channel_desc">Une nouvelle version d’AllSync est disponible.</string>
+    <string name="update_notif_title">Version %1$s disponible</string>
+    <string name="update_notif_text">Touche pour voir les nouveautés et l’installer.</string>
 </resources>
