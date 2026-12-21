@@ -53,6 +53,18 @@ class NavigatorTest {
     }
 
     @Test
+    fun `une notification par dessus une saisie ne retire rien dessous`() {
+        nav.open(Screen.Job(1))
+        nav.open(Screen.Nouveau1(1))
+        assertTrue(nav.state.value.hasUnsavedWork)
+        nav.push(Screen.Job(1))
+        nav.push(Screen.Job(1))
+        assertEquals(listOf(Screen.Job(1), Screen.Nouveau1(1), Screen.Job(1)), stack)
+        assertTrue(nav.back())
+        assertEquals(Screen.Nouveau1(1), nav.current)
+    }
+
+    @Test
     fun `une racine d onglet change d onglet et ferme les pages`() {
         nav.open(Screen.EnCours(2))
         nav.open(Screen.Historique)

@@ -22,6 +22,9 @@ data class NavState(
     /** Une page est ouverte par-dessus les onglets (le dock est alors caché). */
     val pageOpen: Boolean get() = stack.isNotEmpty()
 
+    /** Un assistant de job ou un formulaire de stockage est ouvert : ce qui y est saisi ne doit pas être jeté sans question. */
+    val hasUnsavedWork: Boolean get() = stack.any { it.isWizard || it is Screen.AjoutStockage }
+
     /** Le retour referme la feuille et ramène aux onglets (retour prédictif « vers l'Accueil »). */
     val backClosesPages: Boolean get() = stack.size == 1 && stack[0].parentPage == null
 }
@@ -62,6 +65,14 @@ class Navigator(initial: NavState = NavState()) {
                 else -> s.copy(stack = (s.stack + screen).takeLast(MAX_DEPTH))
             }
         }
+    }
+
+    /**
+     * Pose [screen] tout en haut sans rien retirer dessous, même si la page est déjà plus bas dans la pile
+     * (notification touchée pendant une saisie : le retour y ramène).
+     */
+    fun push(screen: Screen) {
+        _state.update { s -> if (s.current == screen) s else s.copy(stack = s.stack + screen) }
     }
 
     /** Remplace la page du haut par [screen] (on ne revient pas sur celle qu'elle remplace). */

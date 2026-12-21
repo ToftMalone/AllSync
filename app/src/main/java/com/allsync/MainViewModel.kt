@@ -220,15 +220,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Notifications ------------------------------------------------------------------------------------------
 
-    /** Notification « synchro en cours » : Détail du job, puis Synchro en cours (ou le Détail seul si elle est finie). */
+    /**
+     * Notification « synchro en cours » : Détail du job, puis Synchro en cours (ou le Détail seul si elle est finie).
+     * Si un job ou un stockage est en cours de saisie, la page s'ouvre par-dessus : le retour y ramène.
+     */
     fun openRun(jobId: Long) = whenJobLoaded(jobId) {
+        val running = repository.runs.value.containsKey(jobId)
+        if (nav.state.value.hasUnsavedWork) return@whenJobLoaded nav.push(if (running) Screen.EnCours(jobId) else Screen.Job(jobId))
         nav.reset(NavState(tab = Tab.Jobs))
         nav.open(Screen.Job(jobId))
-        if (repository.runs.value.containsKey(jobId)) nav.open(Screen.EnCours(jobId))
+        if (running) nav.open(Screen.EnCours(jobId))
     }
 
     /** Notification de fin : Détail du job, puis Synchro terminée de l'exécution [runId]. */
     fun openResult(jobId: Long, runId: Long) = whenJobLoaded(jobId) {
+        if (nav.state.value.hasUnsavedWork) return@whenJobLoaded nav.push(if (runId > 0) Screen.Termine(runId) else Screen.Job(jobId))
         nav.reset(NavState(tab = Tab.Jobs))
         nav.open(Screen.Job(jobId))
         if (runId > 0) nav.open(Screen.Termine(runId))
