@@ -21,6 +21,26 @@ class DiscoveryRulesTest {
     }
 
     @Test
+    fun an_address_never_mixes_two_records() {
+        val plain = DiscoveredDevice("nas", StorageType.WEBDAV, "10.0.0.2", port = 5005, path = "/dav")
+        val secure = DiscoveredDevice("nas", StorageType.WEBDAV, "10.0.0.2", port = 5006, secure = true)
+        for (order in listOf(listOf(plain, secure), listOf(secure, plain))) {
+            val book = DeviceBook()
+            order.forEach { book.add(it, NameSource.Mdns) }
+            // Le port chiffré avec https, sans le chemin de l'adresse en clair.
+            assertEquals(listOf(secure), book.snapshot())
+        }
+        // Le sondage https sans port ne reprend pas le port en clair.
+        val book = DeviceBook()
+        book.add(plain, NameSource.Mdns)
+        book.add(DiscoveredDevice("nas", StorageType.WEBDAV, "10.0.0.2", path = "/remote.php/webdav", secure = true), NameSource.Mdns)
+        val d = book.snapshot().single()
+        assertNull(d.port)
+        assertTrue(d.secure)
+        assertEquals("/remote.php/webdav", d.path)
+    }
+
+    @Test
     fun txt_path() {
         assertEquals("/remote.php/webdav", DiscoveryRules.txtPath(mapOf("path" to "remote.php/webdav".toByteArray())))
         assertEquals("/dav", DiscoveryRules.txtPath(mapOf("PATH" to "/dav".toByteArray())))

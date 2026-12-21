@@ -128,11 +128,14 @@ class DeviceBook {
         val nameChanged = setName(device.host, device.name, nameSource)
         val key = device.host to device.type
         val old = devices[key]
-        val merged = if (old == null) device else old.copy(
-            port = old.port ?: device.port,
-            path = old.path ?: device.path,
-            secure = old.secure || device.secure,
-        )
+        // Port, chemin et chiffrement décrivent une même adresse : jamais le port de l'une avec le https de l'autre. Une
+        // adresse chiffrée remplace une adresse en clair ; sinon la première trouvée reste, complétée de son chemin.
+        val merged = when {
+            old == null -> device
+            device.secure && !old.secure -> device
+            old.path == null && old.port == device.port && old.secure == device.secure -> old.copy(path = device.path)
+            else -> old
+        }
         val named = merged.copy(name = names[device.host]?.first ?: merged.name)
         if (old == named && !nameChanged) return false
         devices[key] = named
