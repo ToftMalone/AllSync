@@ -6,10 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.update.UpdateState
-import kotlinx.coroutines.launch
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -50,6 +48,7 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.MobileDataUse
 import com.allsync.data.ThemeMode
+import com.allsync.data.db.toLocalDateTime
 import com.allsync.nav.Navigator
 import com.allsync.ui.components.GroupedList
 import com.allsync.ui.components.GroupedRow
@@ -101,7 +100,6 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
     }
     val updater = vm.container.updater
     val update by updater.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val exportConfig = rememberConfigExport(vm)
     val importConfig = rememberConfigImport(vm)
     // Notifications allumées sans l'autorisation d'Android 13+ : on la demande.
@@ -187,26 +185,24 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
         }
 
         Section(stringResource(R.string.cfg_settings_about))
-        val (updateText, updateAction) = updateRow(update)
+        val (updateText, updateAction) = updateRow(update, updater.lastCheckMs)
         AboutCard(
             status = updateText,
             action = updateAction?.first,
             onOpen = { dialog = SettingsDialog.About },
             onAction = {
-                val st = update
-                scope.launch {
-                    when (st) {
-                        is UpdateState.Available -> updater.download(st.info)
-                        is UpdateState.NeedsPermission -> {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()),
-                                )
-                            }
+                when (val st = update) {
+                    is UpdateState.Available -> vm.downloadUpdate(st.info)
+                    // Déjà autorisé entre-temps : on installe au lieu de rouvrir l'écran d'Android.
+                    is UpdateState.NeedsPermission -> if (updater.canInstall()) vm.resumeUpdateInstall() else {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()),
+                            )
                         }
-                        is UpdateState.Failed -> st.info?.let { updater.download(it) } ?: updater.check()
-                        else -> updater.check()
                     }
+                    is UpdateState.Failed -> st.info?.let { vm.downloadUpdate(it) } ?: vm.checkUpdate()
+                    else -> vm.checkUpdate()
                 }
             },
             modifier = Modifier.padding(top = 8.dp),
@@ -297,10 +293,13 @@ private fun AboutCard(status: String, action: String?, onOpen: () -> Unit, onAct
 
 /** Ce que dit la carte « À propos » de la mise à jour, et le libellé de son bouton (aucun pendant une étape en cours). */
 @Composable
-private fun updateRow(state: UpdateState): Pair<String, Pair<String, Unit>?> {
+private fun updateRow(state: UpdateState, lastCheckMs: Long): Pair<String, Pair<String, Unit>?> {
     val check = stringResource(R.string.cfg_settings_check)
     return when (state) {
-        UpdateState.Idle -> stringResource(R.string.cfg_settings_up_to_date) to (check to Unit)
+        // Rien de vérifié dans cette session (ou une vérification silencieuse a échoué) : on ne prétend pas être à jour.
+        UpdateState.Idle -> if (lastCheckMs <= 0) stringResource(R.string.cfg_settings_updates) to (check to Unit) else {
+            stringResource(R.string.cfg_settings_updates_checked, relativeAgo(lastCheckMs.toLocalDateTime())) to (check to Unit)
+        }
         UpdateState.Checking -> stringResource(R.string.cfg_update_checking) to null
         is UpdateState.UpToDate -> stringResource(R.string.cfg_update_up_to_date) to (check to Unit)
         is UpdateState.Available ->
@@ -310,7 +309,8 @@ private fun updateRow(state: UpdateState): Pair<String, Pair<String, Unit>?> {
         is UpdateState.NeedsPermission ->
             stringResource(R.string.cfg_update_permission) to (stringResource(R.string.cfg_update_allow) to Unit)
         is UpdateState.Installing -> stringResource(R.string.cfg_update_installing) to null
-        is UpdateState.Failed -> stringResource(R.string.cfg_update_failed) to (stringResource(R.string.dash_retry) to Unit)
+        is UpdateState.Failed ->
+            stringResource(if (state.info == null) R.string.cfg_update_check_failed else R.string.cfg_update_failed) to (stringResource(R.string.dash_retry) to Unit)
     }
 }
 

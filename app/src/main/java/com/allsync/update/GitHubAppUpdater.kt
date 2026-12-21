@@ -89,7 +89,7 @@ class GitHubAppUpdater(
     private val _latest = MutableStateFlow<UpdateInfo?>(null)
     val latest: StateFlow<UpdateInfo?> = _latest.asStateFlow()
 
-    val lastCheckMs: Long get() = prefs.getLong("last_check", 0L)
+    override val lastCheckMs: Long get() = prefs.getLong("last_check", 0L)
 
     private var downloaded: Pair<File, UpdateInfo>? = null
 

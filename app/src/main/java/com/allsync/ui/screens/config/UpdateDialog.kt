@@ -17,18 +17,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.BuildConfig
 import com.allsync.MainViewModel
@@ -40,12 +35,12 @@ import com.allsync.ui.theme.rf
 import com.allsync.update.UpdateInfo
 import com.allsync.update.UpdateState
 import com.allsync.util.formatBytes
-import kotlinx.coroutines.launch
 
 /**
  * La fenêtre de mise à jour, comme celle d'All Radio Tools : au démarrage, si GitHub a une version plus récente,
  * « Version X disponible » avec ses nouveautés, « Installer » et « Plus tard ». « Installer » garde la même fenêtre :
- * elle suit le téléchargement, l'autorisation d'installer des apps, l'installation, et un éventuel échec.
+ * elle suit le téléchargement, l'autorisation d'installer des apps, l'installation, et un éventuel échec. « Masquer »
+ * ne coupe rien : le téléchargement vit dans la portée de l'app ([MainViewModel.downloadUpdate]).
  */
 @Composable
 fun UpdateDialog(vm: MainViewModel) {
@@ -53,20 +48,7 @@ fun UpdateDialog(vm: MainViewModel) {
     if (!open) return
     val updater = vm.container.updater
     val state by updater.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // De retour de l'écran Android « Installer des applis inconnues » : on reprend l'installation.
-    DisposableEffect(lifecycle, state) {
-        val observer = LifecycleEventObserver { _, e ->
-            val s = state
-            if (e == Lifecycle.Event.ON_RESUME && s is UpdateState.NeedsPermission && updater.canInstall()) {
-                scope.launch { updater.install(s.info) }
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
 
     val hide = { vm.hideUpdateDialog() }
     when (val s = state) {
@@ -76,7 +58,7 @@ fun UpdateDialog(vm: MainViewModel) {
             title = { Text(stringResource(R.string.update_dialog_title, s.info.version)) },
             text = { AvailableContent(s.info) },
             confirmButton = {
-                TextButton({ scope.launch { updater.download(s.info) } }) { Text(stringResource(R.string.update_dialog_install)) }
+                TextButton({ vm.downloadUpdate(s.info) }) { Text(stringResource(R.string.update_dialog_install)) }
             },
             dismissButton = { TextButton(hide) { Text(stringResource(R.string.update_dialog_later)) } },
         )
@@ -128,7 +110,7 @@ fun UpdateDialog(vm: MainViewModel) {
             text = { Text(s.message, style = rf(14, 20), color = cs.onSurfaceVariant) },
             confirmButton = {
                 val info = s.info
-                if (info != null) TextButton({ scope.launch { updater.download(info) } }) { Text(stringResource(R.string.update_dialog_retry)) }
+                if (info != null) TextButton({ vm.downloadUpdate(info) }) { Text(stringResource(R.string.update_dialog_retry)) }
             },
             dismissButton = { TextButton({ updater.dismiss(); hide() }) { Text(stringResource(R.string.update_dialog_close)) } },
         )

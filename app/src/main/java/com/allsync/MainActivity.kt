@@ -45,6 +45,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.container.systemStatus.refresh()
+        // De retour de l'écran Android « Installer des applis inconnues » : l'installation reprend.
+        vm.resumeUpdateInstall()
     }
 
     /** Toucher une notification de synchro : ouvre Synchro en cours ou le bilan de l'exécution (notify/SyncNotifications). */

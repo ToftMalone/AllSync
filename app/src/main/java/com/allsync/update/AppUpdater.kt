@@ -34,6 +34,9 @@ sealed interface UpdateState {
 interface AppUpdater {
     val state: StateFlow<UpdateState>
 
+    /** Heure de la dernière vérification réussie (époque, en ms), 0 si aucune. */
+    val lastCheckMs: Long get() = 0L
+
     /** Cherche une release plus récente (« Vérifier »). */
     suspend fun check()
 

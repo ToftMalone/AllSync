@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import com.allsync.notify.UpdateNotifier
+import com.allsync.update.AppUpdater
+import com.allsync.update.UpdateInfo
 import com.allsync.update.UpdateState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -159,6 +161,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 updater.forgetFailedCheck()
             }
             if (updater.state.value is UpdateState.Available) _updateDialog.value = true
+        }
+    }
+
+    /**
+     * Télécharge puis installe [info] dans la portée de l'app : masquer la fenêtre, quitter Réglages ou tourner le
+     * téléphone ne l'arrête pas. S'il faut ensuite l'utilisateur (autorisation d'installer, échec), la fenêtre revient.
+     */
+    fun downloadUpdate(info: UpdateInfo) = runUpdate { download(info) }
+
+    /** De retour dans l'app : reprend une installation qui attendait l'autorisation d'installer des apps. */
+    fun resumeUpdateInstall() {
+        val waiting = container.updater.state.value as? UpdateState.NeedsPermission ?: return
+        if (container.updater.canInstall()) runUpdate { install(waiting.info) }
+    }
+
+    /** « Vérifier » de Réglages. */
+    fun checkUpdate() {
+        g.appScope.launch(Dispatchers.Main) { container.updater.check() }
+    }
+
+    private fun runUpdate(step: suspend AppUpdater.() -> Unit) {
+        val updater = container.updater
+        val dialog = _updateDialog
+        g.appScope.launch(Dispatchers.Main) {
+            updater.step()
+            val s = updater.state.value
+            if (s is UpdateState.NeedsPermission || s is UpdateState.Failed) dialog.value = true
         }
     }
 
