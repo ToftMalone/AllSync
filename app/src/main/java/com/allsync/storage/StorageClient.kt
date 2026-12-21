@@ -37,8 +37,13 @@ interface StorageClient : Closeable {
 
     /**
      * Les enfants directs du dossier [path] (sans `.` ni `..`), dans un ordre quelconque. Les liens symboliques sont
-     * suivis pour les fichiers, ignorés pour les dossiers (pas de boucle). Lance [StorageError.NotFound] si le dossier
+     * suivis pour les fichiers, jamais pour les dossiers (pas de boucle). Lance [StorageError.NotFound] si le dossier
      * n'existe pas et [StorageError.NotADirectory] si c'est un fichier.
+     *
+     * Une liste n'est **jamais incomplète en silence** : un élément qui existe mais que le client ne sait pas suivre ou
+     * nommer (lien vers un dossier, lien cassé ou refusé, nom illisible) est rendu avec [RemoteEntry.skipped] non nul,
+     * pour que personne ne le prenne pour un fichier supprimé. Qui lit une liste doit traiter ces entrées à part : ni
+     * copie, ni suppression, ni affichage.
      */
     suspend fun list(path: String): List<RemoteEntry>
 
@@ -103,6 +108,8 @@ interface StorageClient : Closeable {
  * @property size taille en octets (0 pour un dossier).
  * @property modifiedAt date de modification en ms epoch UTC, null si inconnue.
  * @property etag ETag WebDAV (ou équivalent), null ailleurs.
+ * @property skipped non nul : l'élément existe mais n'est pas utilisable, et tout ce qui est à ce chemin ou dessous est
+ *   **inconnu** (pas absent). Seul [path] a alors un sens. Uniquement dans le résultat de [StorageClient.list].
  */
 data class RemoteEntry(
     val path: String,
@@ -110,8 +117,24 @@ data class RemoteEntry(
     val size: Long = 0,
     val modifiedAt: Long? = null,
     val etag: String? = null,
+    val skipped: SkippedEntry? = null,
 ) {
     val name: String get() = StoragePaths.name(path)
+}
+
+/** Pourquoi [StorageClient.list] rend un élément sans pouvoir s'en servir ([RemoteEntry.skipped]). */
+enum class SkippedEntry {
+    /**
+     * Lien symbolique non suivi (vers un dossier, cassé, en boucle, cible refusée) ou élément spécial (tube, prise…).
+     * Situation normale, à ne pas signaler comme une erreur à chaque passage.
+     */
+    NotFollowed,
+
+    /**
+     * Nom que le client n'a pas su décoder (pas de l'UTF-8) : le chemin ne peut pas être renvoyé au serveur. À signaler
+     * ([StorageError.NameNotAllowed]). Plusieurs entrées d'un dossier peuvent alors porter le même chemin.
+     */
+    UndecodableName,
 }
 
 /** Espace d'un volume, en octets. */
