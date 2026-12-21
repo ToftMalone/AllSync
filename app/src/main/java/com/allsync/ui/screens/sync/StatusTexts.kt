@@ -19,10 +19,20 @@ import java.time.LocalDateTime
 
 /**
  * Ce qu'une synchro a transféré, dans son sens : « 38 fichiers envoyés », « 12 fichiers reçus », « 152 envoyés,
- * 144 reçus » (à double sens), « 0 fichier » s'il n'y avait rien à faire.
+ * 144 reçus » (à double sens), « 80 fichiers supprimés » ou « 38 envoyés, 2 supprimés » s'il y a eu des suppressions,
+ * « 0 fichier » s'il n'y avait rien à faire.
  */
 @Composable
 internal fun transferredText(e: HistoryEntry): String = when {
+    e.removed > 0 && e.files == 0 -> pluralStringResource(R.plurals.exec_done_deleted, e.removed, formatCount(e.removed))
+    e.removed > 0 -> stringResource(
+        R.string.cfg_history_sent_received,
+        listOfNotNull(
+            if (e.sent > 0) pluralStringResource(R.plurals.contenu_sent, e.sent, formatCount(e.sent)) else null,
+            if (e.received > 0) pluralStringResource(R.plurals.contenu_received, e.received, formatCount(e.received)) else null,
+        ).joinToString(stringResource(R.string.sync_list_sep)),
+        pluralStringResource(R.plurals.contenu_deleted, e.removed, formatCount(e.removed)),
+    )
     e.sent > 0 && e.received > 0 -> stringResource(
         R.string.cfg_history_sent_received,
         pluralStringResource(R.plurals.contenu_sent, e.sent, formatCount(e.sent)),

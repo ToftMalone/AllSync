@@ -61,6 +61,16 @@
         <item quantity="many">%s reçus</item>
         <item quantity="other">%s reçus</item>
     </plurals>
+    <plurals name="exec_done_deleted">
+        <item quantity="one">%s fichier supprimé</item>
+        <item quantity="many">%s fichiers supprimés</item>
+        <item quantity="other">%s fichiers supprimés</item>
+    </plurals>
+    <plurals name="exec_done_deleted_short">
+        <item quantity="one">%s supprimé</item>
+        <item quantity="many">%s supprimés</item>
+        <item quantity="other">%s supprimés</item>
+    </plurals>
     <!-- « 3 envoyés, 2 reçus » -->
     <string name="exec_done_sent_received">%1$s, %2$s</string>
     <string name="exec_done_nothing">Tout était déjà à jour</string>

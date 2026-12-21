@@ -18,6 +18,7 @@
     <string name="csv_unchanged">Inchangés</string>
     <string name="csv_duration">Durée (s)</string>
     <string name="csv_automatic">Automatique</string>
+    <string name="csv_deleted_files">Fichiers supprimés</string>
     <string name="csv_yes">oui</string>
     <string name="csv_no">non</string>
     <string name="csv_outcome_success">Réussie</string>

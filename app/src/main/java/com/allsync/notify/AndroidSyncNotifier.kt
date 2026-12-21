@@ -8,6 +8,7 @@ import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.enumOr
 import com.allsync.data.db.runFailureOf
+import com.allsync.data.db.toHistoryEntry
 import com.allsync.data.model.NotifyWhen
 import com.allsync.data.model.RunFailure
 import com.allsync.exec.SyncNotifier
@@ -76,16 +77,22 @@ class AndroidSyncNotifier(
                 // Dans le sens de la synchro : « 3 fichiers envoyés », « 2 fichiers reçus », « 3 envoyés, 2 reçus ».
                 val sent = run?.sent ?: 0
                 val received = run?.received ?: 0
-                when {
-                    sent > 0 && received > 0 -> context.getString(
-                        R.string.exec_done_sent_received,
-                        res.getQuantityString(R.plurals.exec_done_sent_short, sent, formatCount(sent)),
-                        res.getQuantityString(R.plurals.exec_done_received_short, received, formatCount(received)),
-                    )
-                    sent > 0 -> res.getQuantityString(R.plurals.exec_done_sent, sent, formatCount(sent))
-                    received > 0 -> res.getQuantityString(R.plurals.exec_done_received, received, formatCount(received))
-                    else -> context.getString(R.string.exec_done_nothing)
-                }
+                // Une synchro qui n'a fait que supprimer le dit aussi : « 80 fichiers supprimés ».
+                val removed = run?.toHistoryEntry()?.removed ?: 0
+                val alone = listOf(sent, received, removed).count { it > 0 } == 1
+                val parts = listOfNotNull(
+                    sent.takeIf { it > 0 }?.let {
+                        res.getQuantityString(if (alone) R.plurals.exec_done_sent else R.plurals.exec_done_sent_short, it, formatCount(it))
+                    },
+                    received.takeIf { it > 0 }?.let {
+                        res.getQuantityString(if (alone) R.plurals.exec_done_received else R.plurals.exec_done_received_short, it, formatCount(it))
+                    },
+                    removed.takeIf { it > 0 }?.let {
+                        res.getQuantityString(if (alone) R.plurals.exec_done_deleted else R.plurals.exec_done_deleted_short, it, formatCount(it))
+                    },
+                )
+                if (parts.isEmpty()) context.getString(R.string.exec_done_nothing)
+                else parts.reduce { a, b -> context.getString(R.string.exec_done_sent_received, a, b) }
             }
         }
         val channel = if (notice == EndNotice.Issue) SyncNotifications.CHANNEL_ISSUES else SyncNotifications.CHANNEL_RESULTS

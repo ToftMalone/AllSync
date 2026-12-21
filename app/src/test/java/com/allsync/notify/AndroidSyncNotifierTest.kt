@@ -88,6 +88,22 @@ class AndroidSyncNotifierTest {
     }
 
     @Test
+    fun a_run_that_only_deleted_files_says_so() = runBlocking {
+        db.jobs().upsert(db.jobs().get(jobId)!!.copy(notifyWhen = NotifyWhen.Always.name))
+        suspend fun text(run: RunEntity): String {
+            val id = db.runs().insert(run)
+            AndroidSyncNotifier(app, db, settings).onFinished(SyncOutcome(id, jobId, RunState.Success))
+            return nm.allNotifications.single().extras.getString(Notification.EXTRA_TEXT)!!
+        }
+        val base = RunEntity(jobId = jobId, trigger = "Manual", state = "Success", startedAt = 1, endedAt = 2)
+        assertEquals("80 fichiers supprimés", text(base.copy(deleted = 80)))
+        assertEquals("3 envoyés, 2 reçus, 1 supprimé", text(base.copy(sent = 3, received = 2, deleted = 1)))
+        // « Envoyer puis supprimer » : les fichiers envoyés ne sont pas comptés deux fois.
+        assertEquals("3 fichiers envoyés", text(base.copy(sent = 3, moved = 3)))
+        assertEquals("Tout était déjà à jour", text(base))
+    }
+
+    @Test
     fun issues_setting_off_silences_errors() = runBlocking {
         settings.value = AppSettings(notifyIssues = false)
         val runId = run(RunState.Failed)

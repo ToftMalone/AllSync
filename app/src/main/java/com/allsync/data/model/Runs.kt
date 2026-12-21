@@ -189,6 +189,12 @@ data class HistoryEntry(
     /** Fichiers transférés (« 296 fichiers »). */
     val files: Int get() = sent + received
 
+    /**
+     * Éléments supprimés sans qu'une copie de cette synchro le dise déjà (« envoyés puis supprimés ») : les suppressions,
+     * et les déplacements dont la copie était faite avant.
+     */
+    val removed: Int get() = deleted + (moved - files).coerceAtLeast(0)
+
     /** Volume transféré (« 408 Mo »). */
     val bytes: Long get() = sentBytes + receivedBytes
 }

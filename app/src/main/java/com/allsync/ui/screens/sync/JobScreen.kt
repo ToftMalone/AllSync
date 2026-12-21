@@ -351,6 +351,7 @@ private fun LastSyncCard(
     )
     val detail = failure ?: listOfNotNull(
         pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes)),
+        if (entry.removed > 0) pluralStringResource(R.plurals.contenu_deleted, entry.removed, formatCount(entry.removed)) else null,
         durationText(entry.duration),
         notCopied,
     ).joinToString(" · ")
