@@ -1,5 +1,7 @@
 package com.allsync.ui.screens.create
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -44,7 +46,7 @@ import com.allsync.ui.theme.rf
 import kotlinx.coroutines.launch
 
 /** Place sous le contenu d'une étape : les boutons du bas (56 dp), leur marge de 24 dp et 24 dp d'air. */
-private val WizardBottomSpace = 104.dp
+internal val WizardBottomSpace = 104.dp
 
 /**
  * Gabarit d'une étape de l'assistant : en-tête à segments (« Nouveau job », « 1 / 3 »), contenu défilant (qui remonte
@@ -56,10 +58,11 @@ internal fun WizardPage(
     editing: Boolean,
     onClose: () -> Unit,
     actions: @Composable RowScope.() -> Unit,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        PageColumn(Modifier.imePadding(), bottomSpace = WizardBottomSpace) {
+        PageColumn(Modifier.imePadding(), bottomSpace = WizardBottomSpace, scroll = scroll) {
             StepHeader.Wizard(
                 step = step,
                 onClose = onClose,

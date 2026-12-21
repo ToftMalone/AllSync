@@ -53,7 +53,21 @@ import com.allsync.ui.components.PillButton
 import com.allsync.ui.components.PillStyle
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.rise
+import androidx.compose.animation.EnterExitState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.ui.theme.LocalReduceMotion
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
@@ -84,11 +98,19 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
         if (storages.isNotEmpty() && !sourceOnPhone && triggers.onNewFile) vm.updateDraft { it.copy(triggers = it.triggers.copy(onNewFile = false)) }
     }
     val whenCount = if (sourceOnPhone) 4 else 3
+    val scroll = rememberScrollState()
+    // Une méthode vient d'être choisie au doigt : son avertissement doit se voir (pas à l'ouverture en modification).
+    var picked by remember { mutableStateOf(false) }
+    val reduceMotion = LocalReduceMotion.current
+    val density = LocalDensity.current
+    // Au-dessus du dégradé des boutons, qui pâlirait la fin du texte.
+    val bottomBar = with(density) { (WizardBottomSpace + 48.dp).toPx() } + WindowInsets.navigationBars.getBottom(density)
 
     WizardPage(
         step = 2,
         editing = editing,
         onClose = close,
+        scroll = scroll,
         actions = {
             if (editing) {
                 if (recreate) {
@@ -122,7 +144,10 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                             index = i, count = methods.size, icon = methodIcon(method),
                             title = methodName(method), subtitle = methodDetail(method),
                             selected = draft.method == method,
-                            onSelect = { vm.updateDraft { it.withMethod(method) } },
+                            onSelect = {
+                                picked = true
+                                vm.updateDraft { it.withMethod(method) }
+                            },
                         )
                     }
                 }
@@ -134,7 +159,28 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                     warned != null,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
-                ) { if (shown != null) DeletionWarning(deletionWarning(shown, remoteName), Modifier.padding(top = 8.dp)) }
+                ) {
+                    if (shown != null) {
+                        var hiddenBelow by remember { mutableFloatStateOf(0f) }
+                        DeletionWarning(
+                            deletionWarning(shown, remoteName),
+                            Modifier.padding(top = 8.dp).onGloballyPositioned {
+                                val page = it.findRootCoordinates().size.height
+                                hiddenBelow = it.positionInRoot().y + it.size.height + bottomBar - page
+                            },
+                        )
+                        // Une fois déroulé : remonté juste au-dessus des boutons du bas s'ils le cachent.
+                        val open = transition.currentState == EnterExitState.Visible && warned != null
+                        LaunchedEffect(open, shown) {
+                            if (!open || !picked) return@LaunchedEffect
+                            repeat(2) { withFrameNanos { } } // le temps que le nouveau texte soit mesuré
+                            picked = false
+                            if (hiddenBelow > 0f) {
+                                if (reduceMotion) scroll.scrollBy(hiddenBelow) else scroll.animateScrollBy(hiddenBelow)
+                            }
+                        }
+                    }
+                }
             }
         }
 
