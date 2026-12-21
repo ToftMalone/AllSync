@@ -399,6 +399,25 @@ class EngineResilienceTest : EngineTestBase() {
     }
 
     @Test
+    fun `analyse pendant l'echange d'un autre - le fichier remis entre-temps n'est pas compte supprime`() {
+        src.write("/Photos/a.txt", "v1", t1)
+        src.write("/Photos/b.txt", "B", t1)
+        val id = job(SyncMethod.TwoWay)
+        sync(id)
+        val file = dst.files.remove("/Backup/a.txt")!!
+        dst.files["/Backup/.allsync-swap-0123abcd.1a2b-a.txt"] = file
+        wrapped(installId = "moi") { storage, c ->
+            if (storage == 1L) c else object : StorageClient by c {
+                override suspend fun stat(path: String): RemoteEntry? {
+                    if (path == "/Backup/a.txt") dst.files[path] = file
+                    return c.stat(path)
+                }
+            }
+        }
+        assertEquals(0, analyze(id).toDelete)
+    }
+
+    @Test
     fun `reception puis suppression - la derniere copie possible d'un fichier n'est jamais nettoyee`() {
         // Coupure de courant : le renommage est perdu, le fichier du NAS déjà supprimé.
         dst.write("/Backup/autre.txt", "O", t1)

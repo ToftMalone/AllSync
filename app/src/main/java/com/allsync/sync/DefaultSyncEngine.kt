@@ -606,8 +606,10 @@ class DefaultSyncEngine(
         for (swap in swaps) {
             val rel = swapTarget(swap.rel) ?: continue
             val key = session.key(rel)
-            if (key in unknown || items[key] != null || side.client.stat(side.abs(rel)) != null) continue
-            if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, swap.entry.copy(path = side.abs(rel)))
+            if (key in unknown || items[key] != null) continue
+            // Mis en place depuis le parcours (remplacement d'un autre en cours) : présent, pas supprimé.
+            val there = side.client.stat(side.abs(rel)) ?: swap.entry.copy(path = side.abs(rel))
+            if (session.filter.accepts(rel, there.isDirectory)) items[key] = ScanItem(rel, there)
             changed = true
         }
         return if (changed) scan.copy(items = items) else scan
