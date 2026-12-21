@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
+import com.allsync.ui.screens.config.UpdateDialog
 import com.allsync.ui.screens.onboarding.Onboarding
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.cs
@@ -25,7 +26,10 @@ fun AllSyncApp(vm: MainViewModel) {
     AllSyncTheme(settings) {
         CompositionLocalProvider(LocalToaster provides toaster) {
             Box(Modifier.fillMaxSize().background(cs.surface)) {
-                if (!settings.onboardingDone) Onboarding(vm) else MainShell(vm)
+                if (!settings.onboardingDone) Onboarding(vm) else {
+                    MainShell(vm)
+                    UpdateDialog(vm)
+                }
             }
         }
     }

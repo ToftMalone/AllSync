@@ -185,7 +185,7 @@ class GitHubAppUpdater(
         install(info)
     }
 
-    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+    override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     /** L'écran système où l'utilisateur autorise AllSync à installer des apps. */
     fun installPermissionIntent(): Intent =
@@ -242,12 +242,13 @@ class GitHubAppUpdater(
         }
     }
 
-    /** « Plus tard » : cache la proposition jusqu'à la prochaine vérification. */
-    fun postpone() {
-        if (_state.value is UpdateState.Available) _state.value = UpdateState.Idle
+    /** Une vérification en échec (hors ligne…) sans release à réessayer repasse à « rien » : pas de message au démarrage. */
+    override fun forgetFailedCheck() {
+        val s = _state.value
+        if (s is UpdateState.Failed && s.info == null) _state.value = UpdateState.Idle
     }
 
-    fun dismiss() {
+    override fun dismiss() {
         if (_state.value is UpdateState.Failed || _state.value is UpdateState.UpToDate) _state.value = UpdateState.Idle
     }
 

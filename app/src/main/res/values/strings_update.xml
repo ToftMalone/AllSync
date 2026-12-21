@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fenêtre de mise à jour au démarrage.
+    Typographie : apostrophe ’, \u202F (espace fine insécable) avant « ! ? : ; », \u00A0 entre un nombre et son unité.
+-->
+<resources>
+    <string name="update_dialog_title">Version %1$s disponible</string>
+    <string name="update_dialog_current">Tu as la version %1$s.</string>
+    <string name="update_dialog_size">Téléchargement de %1$s, sans quitter l’app.</string>
+    <string name="update_dialog_whats_new">Nouveautés</string>
+    <string name="update_dialog_no_notes">Pas de notes pour cette version.</string>
+    <string name="update_dialog_install">Installer</string>
+    <string name="update_dialog_later">Plus tard</string>
+    <string name="update_dialog_hide">Masquer</string>
+    <string name="update_dialog_retry">Réessayer</string>
+    <string name="update_dialog_close">Fermer</string>
+    <string name="update_dialog_downloading_title">Mise à jour vers %1$s</string>
+    <string name="update_dialog_downloading">Téléchargement… %1$d\u00A0%%</string>
+    <string name="update_dialog_permission_title">Autoriser l’installation</string>
+    <string name="update_dialog_permission">La version %1$s est téléchargée. Android demande d’autoriser AllSync à installer des applications.</string>
+    <string name="update_dialog_open_setting">Ouvrir le réglage</string>
+    <string name="update_dialog_installing_title">Installation de la version %1$s</string>
+    <string name="update_dialog_installing">Confirme dans la fenêtre d’Android si elle s’affiche.</string>
+    <string name="update_dialog_failed_title">La mise à jour a échoué</string>
+</resources>

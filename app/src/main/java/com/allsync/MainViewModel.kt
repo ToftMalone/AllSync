@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import com.allsync.update.UpdateState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +137,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Une synchro finie remplace son écran « Synchro en cours » par « Synchro terminée ».
         viewModelScope.launch {
             repository.finishedRuns.collect { nav.onSyncFinished(it.jobId, it.runId) }
+        }
+    }
+
+    // ---- Mise à jour au démarrage -------------------------------------------------------------------------------
+
+    private val _updateDialog = MutableStateFlow(false)
+
+    /** La fenêtre « Une mise à jour est disponible » est ouverte (elle suit ensuite l'état du téléchargement). */
+    val updateDialog: StateFlow<Boolean> = _updateDialog.asStateFlow()
+
+    fun hideUpdateDialog() { _updateDialog.value = false }
+
+    init {
+        // À chaque lancement : une release GitHub plus récente est proposée dans une fenêtre, avec ses nouveautés.
+        // Hors ligne ou GitHub injoignable : silence, « Vérifier » des Réglages reste là.
+        viewModelScope.launch {
+            val updater = container.updater
+            runCatching { updater.check() }
+            updater.forgetFailedCheck()
+            if (updater.state.value is UpdateState.Available) _updateDialog.value = true
         }
     }
 

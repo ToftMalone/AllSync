@@ -43,6 +43,15 @@ interface AppUpdater {
     /** Confie l'APK téléchargé à l'installateur du système. */
     suspend fun install(info: UpdateInfo)
 
+    /** Android autorise-t-il AllSync à installer des apps ? */
+    fun canInstall(): Boolean = true
+
+    /** Oublie l'échec d'une vérification faite sans que l'utilisateur la demande : hors ligne, rien à signaler. */
+    fun forgetFailedCheck() {}
+
+    /** Referme un échec ou un « à jour » affiché. */
+    fun dismiss() {}
+
     /** Aucune mise à jour (tests, banc). */
     object None : AppUpdater {
         private val flow = MutableStateFlow<UpdateState>(UpdateState.Idle)
