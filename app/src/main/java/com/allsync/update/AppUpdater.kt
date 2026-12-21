@@ -37,10 +37,24 @@ interface AppUpdater {
     /** Heure de la dernière vérification réussie (époque, en ms), 0 si aucune. */
     val lastCheckMs: Long get() = 0L
 
-    /** Cherche une release plus récente (« Vérifier »). */
+    /** Cherche une release plus récente (« Vérifier ») ; l'attente et l'échec se voient dans [state]. */
     suspend fun check()
 
-    /** Télécharge l'APK de [info] et vérifie son SHA-256. */
+    /**
+     * Cherche une release plus récente sans que l'utilisateur l'ait demandé (arrière-plan) : ni « Vérification… » ni échec
+     * dans [state], et une mise à jour en cours n'est pas dérangée. Renvoie la release, null si l'app est à jour, ou l'échec.
+     */
+    suspend fun refresh(): Result<UpdateInfo?> {
+        check()
+        forgetFailedCheck()
+        return when (val s = state.value) {
+            is UpdateState.Available -> Result.success(s.info)
+            is UpdateState.UpToDate -> Result.success(null)
+            else -> Result.failure(java.io.IOException())
+        }
+    }
+
+    /** Télécharge l'APK de [info] (sauf s'il l'est déjà), vérifie son SHA-256, puis l'installe. */
     suspend fun download(info: UpdateInfo)
 
     /** Confie l'APK téléchargé à l'installateur du système. */

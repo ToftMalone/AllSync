@@ -10,7 +10,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.allsync.notify.UpdateNotifier
 import com.allsync.update.AppUpdater
-import com.allsync.update.UpdateState
 import java.util.concurrent.TimeUnit
 
 /**
@@ -42,12 +41,8 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         /** Cherche une release plus récente et la notifie ; sans release, retire une ancienne notification. */
         suspend fun checkAndNotify(context: Context, updater: AppUpdater) {
-            runCatching { updater.check() }
-            updater.forgetFailedCheck()
-            when (val s = updater.state.value) {
-                is UpdateState.Available -> UpdateNotifier.notifyIfNew(context, s.info)
-                is UpdateState.UpToDate -> UpdateNotifier.cancel(context)
-                else -> Unit
+            updater.refresh().onSuccess { info ->
+                if (info != null) UpdateNotifier.notifyIfNew(context, info) else UpdateNotifier.cancel(context)
             }
         }
     }
