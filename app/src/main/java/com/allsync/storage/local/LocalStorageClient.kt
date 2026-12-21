@@ -2,6 +2,7 @@ package com.allsync.storage.local
 
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
@@ -17,6 +18,7 @@ import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
@@ -29,6 +31,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -91,8 +94,16 @@ class LocalStorageClient(
                     return@mapNotNull null // supprimé pendant le listage
                 }
                 if (own.isSymbolicLink) {
-                    val target = attributes(child) ?: return@mapNotNull null // lien cassé
-                    if (target.isDirectory) null else entry(childPath, target)
+                    val target = try {
+                        attributes(child)
+                    } catch (_: FileSystemException) {
+                        null // en boucle ou refusé
+                    }
+                    if (target == null || target.isDirectory) {
+                        RemoteEntry(childPath, isDirectory = false, skipped = SkippedEntry.NotFollowed)
+                    } else {
+                        entry(childPath, target)
+                    }
                 } else {
                     entry(childPath, own)
                 }
@@ -121,21 +132,38 @@ class LocalStorageClient(
             val parent = f.parentFile
             if (parent == null || !parent.isDirectory) throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
             if (f.isDirectory) throw StorageException(StorageError.IsADirectory(p))
+            // Plutôt que de remplir le téléphone pour échouer à la fin. Un temporaire réécrit libère sa propre place.
+            val reusable = if (append) 0L else f.length()
+            if (length > 0 && parent.totalSpace > 0 && length > parent.usableSpace + reusable) {
+                throw StorageException(StorageError.NoSpace)
+            }
             var written = 0L
-            FileOutputStream(f, append).use { out ->
-                val buf = ByteArray(256 * 1024)
-                var last = 0L
-                while (true) {
-                    val n = source.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    written += n
-                    if (written - last >= 256 * 1024) {
-                        last = written; onProgress(written)
+            try {
+                FileOutputStream(f, append).use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    var last = 0L
+                    while (true) {
+                        val n = source.read(buf)
+                        if (n < 0) break
+                        // Un serveur qui envoie sans fin (ou un fichier qui grandit pendant la copie) ne remplit pas le disque.
+                        if (length >= 0 && written + n > length) throw TooLongException()
+                        out.write(buf, 0, n)
+                        written += n
+                        if (written - last >= 256 * 1024) {
+                            last = written; onProgress(written)
+                        }
                     }
+                    out.flush()
+                    out.fd.sync()
                 }
-                out.flush()
-                out.fd.sync()
+            } catch (e: IOException) {
+                // Ce morceau ne servira pas à une reprise : trop long, il est faux ; disque plein, il prend la place.
+                val err = if (e is StorageException) null else errorOf(e, p)
+                if (e is TooLongException || err == StorageError.NoSpace) runCatching { f.delete() }
+                if (e is TooLongException) {
+                    throw StorageException(StorageError.Io("source plus longue que prévu (modifiée pendant la copie ?)"), e)
+                }
+                throw e
             }
             onProgress(written)
         }
@@ -189,6 +217,9 @@ class LocalStorageClient(
         } catch (e: AtomicMoveNotSupportedException) {
             throw StorageException(StorageError.Unsupported("Renommage atomique"), e)
         }
+        // Le renommage lui-même doit survivre à une coupure de courant : le moteur peut supprimer l'original du serveur
+        // juste après. Au mieux : tous les systèmes de fichiers ne le permettent pas, et le fichier est déjà en place.
+        runCatching { FileChannel.open(dstParent, StandardOpenOption.READ).use { it.force(true) } }
         Unit
     }
 
@@ -249,6 +280,9 @@ class LocalStorageClient(
             throw StorageException(StorageError.AccessDenied(path), e)
         }
     }
+
+    /** La source a donné plus d'octets qu'annoncé. */
+    private class TooLongException : IOException()
 
     private class MappedInputStream(input: InputStream, private val path: String) : FilterInputStream(input) {
         private fun <T> map(block: () -> T): T = try {
