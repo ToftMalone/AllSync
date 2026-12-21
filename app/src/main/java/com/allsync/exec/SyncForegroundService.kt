@@ -37,6 +37,9 @@ class SyncForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = appContainer
         val launcher = c.launcher as? AndroidSyncLauncher
+        val ids = intent?.getLongArrayExtra(EXTRA_JOB_IDS)?.toList().orEmpty()
+        val triggers = intent?.getStringArrayExtra(EXTRA_TRIGGERS)?.toList().orEmpty()
+        val runs = ids.mapIndexed { i, id -> QueuedRun(id, enumOr(triggers.getOrNull(i), RunTrigger.Manual)) }
         SyncNotifications.ensureChannels(this)
         // Le premier plan est pris tout de suite (5 s au plus après startForegroundService).
         try {
@@ -46,6 +49,20 @@ class SyncForegroundService : Service() {
             )
         } catch (e: RuntimeException) {
             Log.w(SyncExecution.TAG, "Premier plan refusé", e)
+            if (worker?.isActive == true) {
+                // Une synchro tourne déjà ici : les nouvelles la suivent.
+                launcher?.enqueueForService(runs)
+                return START_NOT_STICKY
+            }
+            // Comme quand le service lui-même est refusé : WorkManager, plutôt que de perdre la demande.
+            val scheduler = c.scheduler as? WorkSyncScheduler
+            if (scheduler != null) appScope.launch {
+                for (r in runs) {
+                    launcher?.released(r.jobId)
+                    if (launcher?.consumeStopRequest(r.jobId) == true) continue
+                    runCatching { scheduler.enqueueNow(r.jobId, r.trigger) }
+                }
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -53,9 +70,6 @@ class SyncForegroundService : Service() {
             stopIfIdle()
             return START_NOT_STICKY
         }
-        val ids = intent.getLongArrayExtra(EXTRA_JOB_IDS)?.toList().orEmpty()
-        val triggers = intent.getStringArrayExtra(EXTRA_TRIGGERS)?.toList().orEmpty()
-        val runs = ids.mapIndexed { i, id -> QueuedRun(id, enumOr(triggers.getOrNull(i), RunTrigger.Manual)) }
         // Tout passe par la file du lanceur : une demande arrivée pendant une synchro part juste après.
         launcher.enqueueForService(runs)
         if (worker?.isActive != true) {
@@ -86,14 +100,15 @@ class SyncForegroundService : Service() {
         val current = exec?.current
         current?.let { c.registry.requestStop(it.jobId, StopReason.System) }
         val launcher = c.launcher as? AndroidSyncLauncher
+        // Chaque synchro à confier, et si elle n'avait pas commencé (aucune exécution à reprendre).
         val leftovers = buildList {
-            current?.let { add(it.jobId) }
-            exec?.notStarted()?.forEach { add(it.jobId) }
-            while (true) add(launcher?.pollQueued()?.jobId ?: break)
+            current?.let { add(it.jobId to (c.registry.runs.value[it.jobId] == null)) }
+            exec?.notStarted()?.forEach { add(it.jobId to true) }
+            while (true) add((launcher?.pollQueued()?.jobId ?: break) to true)
         }
         worker?.cancel()
         val scheduler = c.scheduler as? WorkSyncScheduler
-        if (scheduler != null) appScope.launch { leftovers.forEach { runCatching { scheduler.enqueueResume(it) } } }
+        if (scheduler != null) appScope.launch { leftovers.forEach { (id, fresh) -> runCatching { scheduler.enqueueResume(id, fresh = fresh) } } }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

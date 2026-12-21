@@ -7,30 +7,38 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.Data
+import androidx.annotation.VisibleForTesting
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
+import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.enumOr
-import com.allsync.data.db.toModel
+import com.allsync.data.db.runState
 import com.allsync.data.model.RunTrigger
-import com.allsync.data.model.StorageType
 import com.allsync.notify.SyncNotifications
 import com.allsync.storage.StoragePaths
+import com.allsync.sync.RunState
 import com.allsync.sync.SyncOutcome
 import com.allsync.sync.SyncProgress
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Une synchro automatique (planifiée, « nouveau fichier », reprise, ou dernier recours du lanceur), exécutée par
  * WorkManager (docs/spec/etape2.md §6.3).
  *
- * - Passe au premier plan (`dataSync`) quand le plan dépasse ~50 Mo ou 200 fichiers, pour ne pas être coupée au bout
- *   de 10 min ; sinon elle reste discrète.
- * - Arrêtée par le système (contraintes perdues, quota) : le moteur passe en Interrupted et WorkManager relance.
- * - Échec passager (stockage injoignable) : nouvel essai avec un délai qui double depuis 5 min, 3 fois au plus.
+ * - Passe au premier plan (`dataSync`) quand le plan dépasse ~50 Mo ou 200 fichiers, ou au bout de 2 min (parcours ou
+ *   comparaison longs), pour ne pas être coupée au bout de 10 min ; sinon elle reste discrète.
+ * - Arrêtée par le système (contraintes perdues, quota) : le moteur passe en Interrupted et WorkManager relance. Un
+ *   passage « nouveau fichier » relancé attendrait un nouveau média : une reprise, sans déclencheur, le remplace.
+ * - Échec passager (stockage injoignable) : nouvel essai avec un délai qui double depuis 5 min, 3 fois au plus (pour
+ *   « nouveau fichier », par un travail à part, lui aussi sans déclencheur : [RETRY_SLOT]).
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -44,36 +52,56 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (background && (settings?.backgroundSync == false || !entity.enabled)) return Result.success()
 
         val slot = inputData.getInt(KEY_SLOT, 0)
-        val newFile = if (trigger == RunTrigger.NewFile) runCatching { newFileConstraints(jobId) }.getOrNull() else null
+        val newFile = if (trigger == RunTrigger.NewFile) runCatching { scheduler?.newFileConstraintsOf(jobId) }.getOrNull() else null
         // L'autre créneau observe les médias pendant ce passage (sinon ceux ajoutés pendant la synchro seraient perdus).
-        if (scheduler != null && newFile != null && slot != CATCH_UP_SLOT) {
+        if (scheduler != null && newFile != null && slot >= 0) {
             runCatching { scheduler.armOtherNewFileSlot(jobId, slot, newFile) }
+        }
+
+        // Une reprise n'a plus d'objet si la synchro interrompue a été finie, ou arrêtée par l'utilisateur, entre-temps.
+        if (trigger == RunTrigger.Resume && !inputData.getBoolean(KEY_FRESH, false) && !c.registry.isRunning(jobId) &&
+            !hasSomethingToResume(c.database, jobId, entity.lastRunId)
+        ) {
+            return Result.success()
         }
 
         try {
             if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.localPath)) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
             // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
-            val outcome = RunLocks.shared.holding(applicationContext) {
+            val outcome = RunLocks.shared.holding(applicationContext, c.registry.pausedFlow(jobId)) {
                 runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
             }
             if (outcome == null && c.registry.isRunning(jobId)) {
                 // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
                 // main) : une reprise ou un rattrapage réessaie plus tard au lieu de se perdre.
-                if (trigger == RunTrigger.NewFile && slot != CATCH_UP_SLOT) {
+                if (trigger == RunTrigger.NewFile && slot >= 0) {
                     if (scheduler != null && newFile != null) scheduler.enqueueNewFileCatchUp(jobId, newFile)
                 } else if ((trigger == RunTrigger.Resume || trigger == RunTrigger.NewFile) && runAttemptCount < MAX_BUSY_RETRIES) {
                     return Result.retry()
                 }
                 return Result.success()
             }
-            if (outcome != null && outcome.shouldRetry && trigger != RunTrigger.NewFile && runAttemptCount < MAX_RETRIES) {
+            if (outcome != null && outcome.shouldRetry && trigger == RunTrigger.NewFile && slot != RETRY_SLOT) {
+                if (scheduler != null && newFile != null) {
+                    runCatching { c.database.runs().setRetryAt(outcome.runId, System.currentTimeMillis() + backoffMs(0)) }
+                    scheduler.enqueueNewFileRetry(jobId, newFile)
+                }
+                return Result.success()
+            }
+            if (outcome != null && outcome.shouldRetry && runAttemptCount < MAX_RETRIES) {
                 val delay = backoffMs(runAttemptCount)
                 runCatching { c.database.runs().setRetryAt(outcome.runId, System.currentTimeMillis() + delay) }
                 return Result.retry()
             }
             return Result.success()
         } catch (e: CancellationException) {
+            // Coupée par le système (pas par l'app : job modifié ou désactivé) : le même travail attendrait un nouveau média.
+            if (trigger == RunTrigger.NewFile && slot >= 0 && scheduler != null && isStopped &&
+                stopReason != WorkInfo.STOP_REASON_CANCELLED_BY_APP
+            ) {
+                applicationContext.appScope.launch { runCatching { scheduler.enqueueResume(jobId) } }
+            }
             throw e
         } catch (e: Exception) {
             Log.w(SyncExecution.TAG, "Synchro automatique du job $jobId", e)
@@ -83,6 +111,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
+    /** Une exécution interrompue, ou l'échec passager d'une reprise dont c'est le nouvel essai. */
+    private suspend fun hasSomethingToResume(db: AllSyncDatabase, jobId: Long, lastRunId: Long?): Boolean {
+        if (db.runs().unfinishedForJob(jobId) != null) return true
+        val last = lastRunId?.let { db.runs().get(it) } ?: return false
+        return runAttemptCount > 0 && last.runState() == RunState.Failed && last.retryAt != null
+    }
+
     private suspend fun runSync(
         runner: SyncRunner,
         registry: RunRegistry,
@@ -90,31 +125,31 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         jobId: Long,
         trigger: RunTrigger,
         jobName: String,
-    ): SyncOutcome? = coroutineScope {
-        var foreground = false
-        var lastPost = 0L
+    ): SyncOutcome? = supervisorScope {
         val notificationId = SyncNotifications.progressId(jobId)
         SyncNotifications.ensureChannels(applicationContext)
+        // Rien d'affiché tant que le premier plan n'est pas accordé : sans lui, personne ne retirerait la notification.
+        val renderer = ProgressRenderer(applicationContext, registry, jobId, jobName, notificationId, visible = false)
+        val big = CompletableDeferred<Unit>()
+        val promoter = launch {
+            // Un parcours ou une comparaison d'empreintes n'annonce pas son volume : au bout d'un moment, on n'attend plus.
+            withTimeoutOrNull(foregroundAfterMs) { big.await() }
+            try {
+                setForeground(ForegroundInfo(notificationId, renderer.current(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+                renderer.visible = true
+                renderer.post(force = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Refusé (Android 12+ en arrière-plan sans exemption) : la synchro continue sans premier plan.
+                Log.i(SyncExecution.TAG, "Premier plan refusé à la synchro automatique du job $jobId", e)
+            }
+        }
+        val pauseWatcher = renderer.watchPause(this)
         val work = async {
             runner.run(jobId, trigger, launcher?.takePlan(jobId)) { p: SyncProgress ->
-                val big = p.totalBytes > FOREGROUND_BYTES || p.totalFiles > FOREGROUND_FILES
-                val now = System.currentTimeMillis()
-                val paused = registry.control(jobId)?.paused?.value ?: false
-                if (big && !foreground) {
-                    foreground = true
-                    lastPost = now
-                    val n = SyncNotifications.progress(applicationContext, jobName, p, paused)
-                    // Refusé (Android 12+ en arrière-plan sans exemption) : la synchro continue sans premier plan.
-                    runCatching {
-                        setForegroundAsync(ForegroundInfo(notificationId, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
-                    }
-                } else if (foreground && now - lastPost >= 1_000) {
-                    lastPost = now
-                    SyncNotifications.notify(
-                        applicationContext, notificationId,
-                        SyncNotifications.progress(applicationContext, jobName, p, paused),
-                    )
-                }
+                if (p.totalBytes > FOREGROUND_BYTES || p.totalFiles > FOREGROUND_FILES) big.complete(Unit)
+                renderer.onProgress(p)
             }
         }
         // « Arrêter » (app ou notification) annule seulement cette synchro, pas le travail WorkManager.
@@ -127,25 +162,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } finally {
             launcher?.detach(jobId, work)
             launcher?.released(jobId)
+            promoter.cancel()
+            pauseWatcher.cancel()
+            renderer.close()
+            // Seulement la nôtre : un autre exécutant du même job (job UIDT) emploie le même identifiant.
+            if (renderer.visible) SyncNotifications.cancel(applicationContext, notificationId)
         }
-    }
-
-    /** Contraintes du déclencheur « nouveau fichier » du job, null s'il ne doit plus être armé. */
-    private suspend fun newFileConstraints(jobId: Long): SyncConstraints? {
-        val c = applicationContext.appContainer
-        val entity = c.database.jobs().get(jobId) ?: return null
-        val job = entity.toModel()
-        val settings = c.settings.settings.first()
-        val source = c.database.storages().get(entity.localStorageId)?.type
-        val destination = c.database.storages().get(entity.remoteStorageId)?.type
-        if (!job.enabled || !job.isValid || !job.triggers.onNewFile || !job.method.sendsFromPhone || !settings.backgroundSync ||
-            source != StorageType.PHONE.name
-        ) {
-            return null
-        }
-        return SyncConstraints.of(
-            job, StorageType.PHONE, destination?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }, settings,
-        )
     }
 
     /**
@@ -175,10 +197,20 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         const val KEY_JOB_ID = "job_id"
         const val KEY_TRIGGER = "trigger"
         const val KEY_SLOT = "slot"
+
+        /** Vrai : une « reprise » d'une synchro demandée mais jamais commencée (l'exécutant a été arrêté avant). */
+        const val KEY_FRESH = "fresh"
         const val MAX_RETRIES = 3
 
         /** Créneau d'une synchro de rattrapage « nouveau fichier » (sans déclencheur de contenu). */
         const val CATCH_UP_SLOT = -1
+
+        /** Créneau du nouvel essai d'une synchro « nouveau fichier » en échec passager (sans déclencheur de contenu). */
+        const val RETRY_SLOT = -2
+
+        /** Délai avant de demander le premier plan sans attendre le plan : loin des 10 min d'un travail ordinaire. */
+        @VisibleForTesting
+        var foregroundAfterMs = 2 * 60_000L
 
         /** Nouveaux essais d'une reprise (ou d'un rattrapage) qui trouve le job encore en cours. */
         private const val MAX_BUSY_RETRIES = 10
@@ -186,8 +218,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val FOREGROUND_BYTES = 50_000_000L
         private const val FOREGROUND_FILES = 200
 
-        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0): Data =
-            Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).putInt(KEY_SLOT, slot).build()
+        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0, fresh: Boolean = false): Data =
+            Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).putInt(KEY_SLOT, slot)
+                .putBoolean(KEY_FRESH, fresh).build()
 
         /** Délai du nouvel essai n° [attempt] (0 = premier) : 5 min, 10, 20…, plafonné à 5 h comme WorkManager. */
         fun backoffMs(attempt: Int): Long =

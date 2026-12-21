@@ -6,7 +6,7 @@ import androidx.work.WorkerParameters
 
 /**
  * Entretien quotidien (docs/spec/etape2.md §6.3) : purge de l'historique de plus de 90 jours (Q37) et reprise des
- * exécutions interrompues. Les fichiers `.allsync-part` orphelins sont laissés au moteur, qui les nettoie lui-même.
+ * exécutions interrompues ou « nouveau fichier » restées en échec sur un stockage injoignable. Les fichiers `.allsync-part` orphelins sont laissés au moteur, qui les nettoie lui-même.
  */
 class MaintenanceWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -14,7 +14,10 @@ class MaintenanceWorker(context: Context, params: WorkerParameters) : CoroutineW
         val now = System.currentTimeMillis()
         runCatching { c.database.runs().deleteEndedBefore(now - HISTORY_DAYS * 86_400_000L) }
         val scheduler = c.scheduler as? WorkSyncScheduler
-        if (scheduler != null) runCatching { scheduler.resumeUnfinished(c.registry::isRunning) }
+        if (scheduler != null) {
+            runCatching { scheduler.resumeUnfinished(c.registry::isRunning) }
+            runCatching { scheduler.retryFailedNewFiles(c.registry::isRunning) }
+        }
         return Result.success()
     }
 

@@ -70,10 +70,15 @@ class SyncTransferJobService : JobService() {
         if (byUser) return false
         // Arrêt par le système : la synchro en cours (et celles pas encore commencées) reprendront via WorkManager
         // dès que les contraintes le permettent — on ne peut pas reprogrammer un job UIDT depuis l'arrière-plan.
-        val toResume = listOfNotNull(current?.copy(trigger = RunTrigger.Resume)) + execution.notStarted()
+        // Pas encore d'exécution écrite (arrêt au tout début) : rien à reprendre, mais à lancer quand même.
+        val currentFresh = current != null && c.registry.runs.value[current.jobId] == null
+        val waiting = execution.notStarted()
         val scheduler = (c.scheduler as? WorkSyncScheduler)
-        if (scheduler == null || toResume.isEmpty()) return toResume.isNotEmpty()
-        appScope.launch { toResume.forEach { runCatching { scheduler.enqueueResume(it.jobId) } } }
+        if (scheduler == null || (current == null && waiting.isEmpty())) return current != null || waiting.isNotEmpty()
+        appScope.launch {
+            current?.let { runCatching { scheduler.enqueueResume(it.jobId, fresh = currentFresh) } }
+            waiting.forEach { runCatching { scheduler.enqueueResume(it.jobId, fresh = true) } }
+        }
         return false
     }
 

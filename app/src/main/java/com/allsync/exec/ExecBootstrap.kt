@@ -32,6 +32,8 @@ internal object ExecBootstrap {
             started = true
         }
         runCatching { SyncNotifications.ensureChannels(context) }
+        // Processus tué pendant une synchro : sa notification « en cours », sans personne derrière, resterait affichée.
+        runCatching { SyncNotifications.clearStaleProgress(context, registry::isRunning) }
         // WorkManager absent (tests Robolectric sans initialisation) : pas de contrôle de mise à jour, rien d'autre à faire.
         runCatching { UpdateCheckWorker.schedule(context) }
         scope.launch {

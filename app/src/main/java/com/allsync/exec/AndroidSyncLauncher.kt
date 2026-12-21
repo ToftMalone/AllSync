@@ -84,8 +84,9 @@ class AndroidSyncLauncher(
             if (Build.VERSION.SDK_INT >= 34) {
                 context.getSystemService(JobScheduler::class.java)?.cancel(uidtJobId(jobId))
             }
-            scope.launch { runCatching { scheduler().cancelImmediate(jobId) } }
         }
+        // Aussi quand elle tourne : une reprise déjà en attente la relancerait quelques minutes plus tard.
+        scope.launch { runCatching { scheduler().cancelImmediate(jobId) } }
     }
 
     // ---- Pour les exécutants ----------------------------------------------------------------------------------------

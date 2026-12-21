@@ -104,6 +104,46 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
+    fun reopening_the_app_keeps_the_schedule_and_the_expected_time() = runBlocking {
+        val id = insertJob(interval = 1440)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val first = infos(WorkSyncScheduler.periodicName(id)).single()
+        val expected = db.jobs().get(id)!!.nextRunAt
+        // Synchro manuelle, puis réouverture de l'app le lendemain : rien n'est reprogrammé.
+        db.jobs().setLastRun(id, 1, now + 60_000, now + 60_000)
+        WorkSyncScheduler(app, db, settings) { now + 12 * 3_600_000 }.rescheduleAll()
+        val after = infos(WorkSyncScheduler.periodicName(id)).single()
+        assertEquals(first.nextScheduleTimeMillis, after.nextScheduleTimeMillis)
+        assertEquals(first.generation, after.generation)
+        assertEquals(expected, db.jobs().get(id)!!.nextRunAt)
+        // Intervalle changé : WorkManager reçoit la date affichée, telle quelle.
+        db.jobs().upsert(db.jobs().get(id)!!.copy(intervalMinutes = 2880))
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        assertEquals(db.jobs().get(id)!!.nextRunAt, infos(WorkSyncScheduler.periodicName(id)).single().nextScheduleTimeMillis)
+    }
+
+    @Test
+    fun a_new_file_sync_left_failed_is_retried_by_the_maintenance() = runBlocking {
+        suspend fun failed(trigger: String, kind: String): Long {
+            val id = insertJob(scheduled = false, onNewFile = true)
+            val run = db.runs().insert(
+                RunEntity(jobId = id, trigger = trigger, state = "Failed", startedAt = 1, endedAt = 2, failureKind = kind, failureStorageId = nas),
+            )
+            db.jobs().setLastRun(id, run, 2, null)
+            return id
+        }
+        val photos = failed("NewFile", "StorageUnreachable")
+        val refused = failed("NewFile", "AuthRejected")
+        val manual = failed("Manual", "StorageUnreachable")
+        scheduler.retryFailedNewFiles { false }
+        val retry = infos(WorkSyncScheduler.retryName(photos)).single()
+        assertEquals(WorkInfo.State.ENQUEUED, retry.state)
+        assertFalse(retry.constraints.hasContentUriTriggers())
+        assertTrue(infos(WorkSyncScheduler.retryName(refused)).isEmpty())
+        assertTrue(infos(WorkSyncScheduler.retryName(manual)).isEmpty())
+    }
+
+    @Test
     fun automatic_syncs_do_not_require_internet_access() = runBlocking {
         val id = insertJob(onNewFile = true)
         scheduler.schedule(db.jobs().get(id)!!.toModel())

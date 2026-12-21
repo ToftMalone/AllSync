@@ -54,6 +54,7 @@ class SyncExecutionTest {
     private lateinit var scope: CoroutineScope
     private val registry = RunRegistry()
     private val started = Collections.synchronizedList(mutableListOf<Long>())
+    private val crash = Collections.synchronizedSet(HashSet<Long>())
     private val release = HashMap<Long, CompletableDeferred<Unit>>()
     private val stopReasons = Collections.synchronizedMap(HashMap<Long, StopReason?>())
 
@@ -63,6 +64,7 @@ class SyncExecutionTest {
 
         override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
             started += request.jobId
+            if (request.jobId in crash) error("panne du moteur")
             listener.onProgress(SyncProgress(request.jobId, request.jobId, 0, SyncPhase.Transferring, totalFiles = 2, doneFiles = 1))
             try {
                 release.getValue(request.jobId).await()
@@ -134,6 +136,32 @@ class SyncExecutionTest {
         // Rendus après l'arrêt de a comme après la fin de b.
         assertEquals(0, RunLocks.shared.holderCount)
         assertEquals(emptyMap<Long, Any>(), registry.runs.value)
+    }
+
+    @Test
+    fun an_engine_crash_does_not_stop_the_queue_nor_escape() = runBlocking {
+        crash += a
+        val exec = SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
+        release.getValue(b).complete(Unit)
+        val outcomes = withTimeout(5_000) {
+            exec.runAll(listOf(a, b).map { QueuedRun(it, RunTrigger.Manual) }, drainLauncherQueue = false)
+        }
+        assertEquals(listOf(b), outcomes.map { it.jobId })
+        assertEquals(0, RunLocks.shared.holderCount)
+    }
+
+    @Test
+    fun stopping_a_running_sync_also_cancels_its_queued_resume() = runBlocking {
+        val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()))
+        scheduler.enqueueResume(a, delayMs = 60_000)
+        fun state() = androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(a)).get().single().state
+        assertEquals(androidx.work.WorkInfo.State.ENQUEUED, state())
+        val exec = SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
+        val done = scope.async { exec.runAll(listOf(QueuedRun(a, RunTrigger.Manual)), drainLauncherQueue = false) }
+        waitUntil { started.size == 1 }
+        launcher.stop(a)
+        withTimeout(5_000) { done.await() }
+        waitUntil { state() == androidx.work.WorkInfo.State.CANCELLED }
     }
 
     @Test

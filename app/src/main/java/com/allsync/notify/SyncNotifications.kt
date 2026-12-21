@@ -163,6 +163,17 @@ object SyncNotifications {
         runCatching { nm.notify(id, notification) }
     }
 
+    /**
+     * Retire les notifications de progression des jobs qui ne tournent pas. Celle d'un service ou d'un job UIDT qui vient
+     * de démarrer n'est pas touchée : Android refuse de la retirer tant qu'il est au premier plan.
+     */
+    fun clearStaleProgress(context: Context, isRunning: (Long) -> Boolean) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.activeNotifications.map { it.id }
+            .filter { it in PROGRESS_BASE until RESULT_BASE && !isRunning((it - PROGRESS_BASE).toLong()) }
+            .forEach { nm.cancel(it) }
+    }
+
     fun cancel(context: Context, id: Int) {
         context.getSystemService(NotificationManager::class.java)?.cancel(id)
     }
