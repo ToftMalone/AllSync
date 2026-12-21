@@ -6,16 +6,11 @@ import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.model.RunTrigger
 import com.allsync.notify.SyncNotifications
 import com.allsync.sync.SyncOutcome
-import com.allsync.sync.SyncProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 /** Une synchro à exécuter par un exécutant (job UIDT, service, worker). */
 data class QueuedRun(val jobId: Long, val trigger: RunTrigger)
@@ -62,6 +57,10 @@ internal class SyncExecution(
             if (launcher.consumeStopRequest(next.jobId)) continue
             try {
                 runOne(next)?.let { outcomes += it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Synchro du job ${next.jobId} : erreur inattendue", e)
             } finally {
                 launcher.released(next.jobId)
             }
@@ -72,17 +71,15 @@ internal class SyncExecution(
     private suspend fun runOne(run: QueuedRun): SyncOutcome? {
         val job = db.jobs().get(run.jobId) ?: return null
         // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
-        return RunLocks.shared.holding(context) { runJob(run, job.name) }
+        return RunLocks.shared.holding(context, registry.pausedFlow(run.jobId)) { runJob(run, job.name) }
     }
 
-    private suspend fun runJob(run: QueuedRun, jobName: String): SyncOutcome? = coroutineScope {
+    private suspend fun runJob(run: QueuedRun, jobName: String): SyncOutcome? = supervisorScope {
+        // supervisorScope : une erreur du moteur est rendue par await() ci-dessous, sans emporter la file ni l'app.
         current = run
-        val renderer = ProgressRenderer(jobName, run.jobId)
+        val renderer = ProgressRenderer(context, registry, run.jobId, jobName, notificationId, clock)
         SyncNotifications.notify(context, notificationId, SyncNotifications.preparing(context, jobName, run.jobId))
-        // Pause / Reprendre (depuis l'app ou la notification) : la notification change tout de suite.
-        val pauseWatcher = launch {
-            registry.runs.map { it[run.jobId]?.paused }.distinctUntilChanged().drop(1).collect { renderer.post(true) }
-        }
+        val pauseWatcher = renderer.watchPause(this)
         val work = async {
             runner.run(run.jobId, run.trigger, launcher.takePlan(run.jobId)) { p -> renderer.onProgress(p) }
         }
@@ -98,28 +95,9 @@ internal class SyncExecution(
             null
         } finally {
             pauseWatcher.cancel()
+            renderer.close()
             launcher.detach(run.jobId, work)
             current = null
-        }
-    }
-
-    /** Met à jour la notification : au plus 1 fois par seconde, et tout de suite à chaque pause / reprise. */
-    private inner class ProgressRenderer(private val jobName: String, private val jobId: Long) {
-        @Volatile private var last: SyncProgress? = null
-        @Volatile private var lastPostAt = 0L
-
-        fun onProgress(p: SyncProgress) {
-            last = p
-            post(force = false)
-        }
-
-        fun post(force: Boolean) {
-            val p = last ?: return
-            val now = clock()
-            if (!force && now - lastPostAt < 1_000) return
-            lastPostAt = now
-            val paused = registry.control(jobId)?.paused?.value ?: false
-            SyncNotifications.notify(context, notificationId, SyncNotifications.progress(context, jobName, p, paused))
         }
     }
 

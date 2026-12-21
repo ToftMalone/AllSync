@@ -9,12 +9,15 @@ import com.allsync.sync.SyncProgress
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
@@ -46,6 +49,9 @@ class RunRegistry {
 
     @Synchronized
     fun isRunning(jobId: Long): Boolean = jobId in controls
+
+    /** La synchro du job est-elle en pause ? (faux quand elle ne tourne pas) */
+    fun pausedFlow(jobId: Long): Flow<Boolean> = runs.map { it[jobId]?.paused ?: false }.distinctUntilChanged()
 
     fun pause(jobId: Long) {
         control(jobId)?.pause()

@@ -7,6 +7,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -94,6 +96,31 @@ class RunLocksTest {
         }
         assertTrue(locks.noneHeld())
         assertEquals(0, locks.holderCount)
+    }
+
+    @Test
+    fun a_pause_gives_them_back_until_the_sync_resumes() = runBlocking {
+        val locks = RunLocks(pauseGraceMs = 50)
+        val paused = MutableStateFlow(false)
+        val end = CompletableDeferred<Unit>()
+        val run = async(Dispatchers.Default) { locks.holding(app, paused) { end.await() } }
+        suspend fun waitFor(count: Int) = withTimeout(5_000) { while (locks.holderCount != count) delay(5) }
+        waitFor(1)
+        paused.value = true
+        waitFor(0)
+        assertTrue(locks.noneHeld())
+        paused.value = false
+        waitFor(1)
+        assertTrue(locks.allHeld())
+        // Arrêtée pendant une pause : rien n'est rendu deux fois (une autre synchro garde les siens).
+        locks.acquire(app)
+        paused.value = true
+        waitFor(1)
+        end.complete(Unit)
+        withTimeout(5_000) { run.await() }
+        assertEquals(1, locks.holderCount)
+        assertTrue(locks.allHeld())
+        locks.release()
     }
 
     @Test

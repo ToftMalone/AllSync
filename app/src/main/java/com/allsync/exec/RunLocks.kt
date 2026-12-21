@@ -7,8 +7,13 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -29,6 +34,7 @@ import kotlinx.coroutines.launch
 internal class RunLocks(
     private val timeoutMs: Long = TIMEOUT_MS,
     private val refreshMs: Long = REFRESH_MS,
+    private val pauseGraceMs: Long = PAUSE_GRACE_MS,
 ) {
     private val mutex = Any()
     private var holders = 0
@@ -43,11 +49,27 @@ internal class RunLocks(
         }
     }
 
-    /** Exécute [block] en tenant les verrous ; ils sont rendus à la fin, même sur erreur ou annulation. */
-    suspend fun <T> holding(context: Context, block: suspend () -> T): T {
+    /**
+     * Exécute [block] en tenant les verrous ; ils sont rendus à la fin, même sur erreur ou annulation. Pendant une pause
+     * ([paused]), la part de cette synchro est rendue au bout de [pauseGraceMs] (le moteur finit son bloc en cours), et
+     * reprise avec elle : une pause oubliée ne vide pas la batterie.
+     */
+    suspend fun <T> holding(context: Context, paused: Flow<Boolean> = flowOf(false), block: suspend () -> T): T {
         acquire(context)
+        // Écrit par le guetteur, relu à la fin quand il est terminé : la part n'est rendue qu'une fois.
+        val held = AtomicBoolean(true)
         try {
             return coroutineScope {
+                val pauseWatcher = launch {
+                    paused.distinctUntilChanged().collectLatest { p ->
+                        if (p) {
+                            delay(pauseGraceMs)
+                            if (held.compareAndSet(true, false)) release()
+                        } else if (held.compareAndSet(false, true)) {
+                            acquire(context)
+                        }
+                    }
+                }
                 val refresher = launch {
                     while (true) {
                         delay(refreshMs)
@@ -58,10 +80,11 @@ internal class RunLocks(
                     block()
                 } finally {
                     refresher.cancel()
+                    pauseWatcher.cancel()
                 }
             }
         } finally {
-            release()
+            if (held.getAndSet(false)) release()
         }
     }
 
@@ -125,6 +148,9 @@ internal class RunLocks(
         /** Délai de sécurité, repoussé tant que la synchro tourne. */
         const val TIMEOUT_MS = 30 * 60_000L
         const val REFRESH_MS = 10 * 60_000L
+
+        /** Délai entre « Pause » et le rendu des verrous. */
+        const val PAUSE_GRACE_MS = 5_000L
 
         @Suppress("DEPRECATION")
         private val WIFI_MODES = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF)
