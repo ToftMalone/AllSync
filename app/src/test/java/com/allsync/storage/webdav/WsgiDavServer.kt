@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Un vrai serveur WebDAV (wsgidav, Python) lancé pour les tests s'il est installé (`pip install wsgidav cheroot`) ;
- * sinon les tests qui l'utilisent sont ignorés (Assume).
+ * sinon les tests qui l'utilisent sont ignorés ([assumeInstalled], à appeler dans un `@BeforeClass`).
  *
  * @param share chemin de base publié (comme `/remote.php/dav/files/<user>` chez Nextcloud).
  * @param digest auth Digest (sinon Basic).
@@ -20,9 +20,7 @@ class WsgiDavServer(val share: String, digest: Boolean) : AutoCloseable {
     private val process: Process
 
     init {
-        val exe = listOf("/usr/local/bin/wsgidav", "/usr/bin/wsgidav").firstOrNull { File(it).canExecute() }
-            ?: System.getenv("PATH").orEmpty().split(':').map { File(it, "wsgidav") }.firstOrNull { it.canExecute() }?.path
-        Assume.assumeTrue("wsgidav absent (pip install wsgidav cheroot)", exe != null)
+        val exe = checkNotNull(executable()) { "wsgidav absent : appeler assumeInstalled() dans un @BeforeClass" }
         val config = File(root.parentFile, "${root.name}.yaml")
         config.writeText(
             """
@@ -78,5 +76,14 @@ class WsgiDavServer(val share: String, digest: Boolean) : AutoCloseable {
     companion object {
         const val USER = "thomas"
         const val PASSWORD = "secret-dav"
+
+        private fun executable(): String? =
+            listOf("/usr/local/bin/wsgidav", "/usr/bin/wsgidav").firstOrNull { File(it).canExecute() }
+                ?: System.getenv("PATH").orEmpty().split(':').map { File(it, "wsgidav") }
+                    .firstOrNull { it.canExecute() }?.path
+
+        /** Avant toute la classe : ignoré dans un test, le nettoyage (`@After`) échouerait faute de serveur. */
+        fun assumeInstalled() =
+            Assume.assumeTrue("wsgidav absent (pip install wsgidav cheroot)", executable() != null)
     }
 }

@@ -74,6 +74,12 @@ class EndToEndWebDavTest : EndToEndScenario() {
     ) to StorageSecret.Password(WsgiDavServer.PASSWORD.toCharArray())
 
     override fun stopServer() = server.close()
+
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun needsServer() = WsgiDavServer.assumeInstalled()
+    }
 }
 
 /**

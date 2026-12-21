@@ -10,6 +10,7 @@ import com.allsync.storage.contract.StorageClientContract
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
 
@@ -63,6 +64,12 @@ open class WebDavWsgiDavTest : StorageClientContract() {
         put("/Mes notes/note 1.txt", "bonjour")
         assertEquals("bonjour", File(srv.root, "Mes notes/note 1.txt").readText())
         assertTrue(client.list("/Mes notes").single().path == "/Mes notes/note 1.txt")
+    }
+
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun needsServer() = WsgiDavServer.assumeInstalled()
     }
 }
 

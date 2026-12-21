@@ -32,6 +32,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
+      # Vrai serveur WebDAV pour les tests ; absent, ils sont ignorés. Versions figées.
+      - name: Installer le serveur WebDAV de test
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dav"
+          "$RUNNER_TEMP/dav/bin/pip" install --quiet wsgidav==4.4.1 cheroot==11.1.2
+          echo "$RUNNER_TEMP/dav/bin" >> "$GITHUB_PATH"
+
       - name: Tests unitaires
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
