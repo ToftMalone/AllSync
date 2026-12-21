@@ -141,6 +141,10 @@ class JsonConfigTransferTest {
             """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
                "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/a"},"method":"SendOnly",
                "triggers":{"intervalMinutes":43201}}]}""",
+            // Chemin qui remonte, refusé par le moteur ; imbrications démesurées.
+            """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
+               "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/DCIM/../a"},"method":"SendOnly"}]}""",
+            "{\"format\":" + "[".repeat(200_000),
             // Réglage illisible : refusé avant d'écrire le stockage et le job (sinon un nouvel essai les doublerait).
             """{"format":"allsync-config","version":1,"settings":{"dynamicColor":"oui"},
                "storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],

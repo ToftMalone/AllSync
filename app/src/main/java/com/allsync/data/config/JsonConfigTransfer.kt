@@ -16,6 +16,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.SyncMethod
+import com.allsync.storage.StoragePaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -180,7 +181,12 @@ class JsonConfigTransfer(
     )
 
     private fun parse(json: String): Plan = try {
-        val root = JSONObject(json.trimStart('\uFEFF'))
+        val root = try {
+            JSONObject(json.trimStart('\uFEFF'))
+        } catch (e: StackOverflowError) {
+            // La lecture JSON d'Android est récursive : un fichier aux imbrications démesurées n'est pas un export.
+            throw ConfigFormatException("JSON invalide")
+        }
         if (root.optString("format") != FORMAT) throw ConfigFormatException("Ce fichier n'est pas un export AllSync")
         val version = root.optInt("version", -1)
         if (version < 1) throw ConfigFormatException("Version manquante")
@@ -333,7 +339,8 @@ class JsonConfigTransfer(
     private fun path(o: JSONObject): String {
         val p = o.getString("path").trim()
         require(p.startsWith("/") && "\u0000" !in p) { "Chemin invalide : $p" }
-        return p
+        // « .. » refusé ici, comme par le moteur, plutôt qu'à chaque synchro.
+        return StoragePaths.normalize(p)
     }
 
     private fun strings(arr: JSONArray?): List<String> =
