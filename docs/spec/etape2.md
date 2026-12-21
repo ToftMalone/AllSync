@@ -486,6 +486,8 @@ Copie de `rel` de X vers Y :
    job, toujours les mêmes ; nom tronqué si > `maxNameBytes`) ; `upload(temp, X.openRead(path, offset),
    append = offset > 0)` ; checkpoint `run_items.temp_path`/`bytes_done` toutes les 4 Mio.
    Plus de place → le temporaire partiel est supprimé.
+   Un nom refusé par Y (caractère interdit, trop long), du fichier ou d'un de ses dossiers → erreur NameNotAllowed sans
+   rien envoyer ; un fichier absent de Y pour cette raison n'est jamais supprimé de X.
 4. Vérifier : taille du temporaire = taille source ; avec `compareByHash`, SHA-256 calculé pendant la lecture =
    relecture du temporaire (sinon on se fie à la taille).
 5. `setModified(temp, X.modifiedAt)` (si `capabilities.setModified`) ; sinon on mémorisera la date relue.
@@ -495,7 +497,8 @@ Copie de `rel` de X vers Y :
    créés au besoin) ; si `keepVersions = 0` : rien n'est gardé (c'est le choix de l'utilisateur).
 7. Remplacement : `rename(temp, final, replace = true)` si `atomicReplace` (ou si le final n'existe plus) ; sinon
    échange en trois temps : `rename(final, .allsync-swap-<marque>.<rand>-<nom>)` → `rename(temp, final)` → `delete(swap)` (en cas
-   d'échec au 2ᵉ temps, on remet `swap` à sa place).
+   d'échec au 2ᵉ temps, on remet `swap` à sa place). Si ce nom dépasse `maxNameBytes`, l'original garde le sien dans un
+   dossier `.allsync-swap-<marque>.<rand>/` : son nom n'est jamais raccourci.
 8. `stat(final)` ; écrire `job_file_state` avec les deux côtés (date relue côté Y si setModified a échoué).
 
 Suppression de `rel` côté Y : revérifier Y (inchangé depuis le plan, sinon Skipped + conflit) ; `keepVersions > 0` →
@@ -509,7 +512,9 @@ Restes (`…allsync-part`, `.allsync-swap-*`) : ceux de ce job (même marque) so
 Ceux d'un autre job, d'un autre téléphone ou d'une version 0.4 sont peut-être en cours d'écriture : un temporaire n'est
 supprimé que s'il est plus vieux de 7 jours que le fichier le plus récent du même stockage et n'a pas bougé pendant l'exécution ;
 un original mis de côté n'est remis que s'il manque encore après 5 s. Un original qui n'a pas pu être remis est traité
-comme inconnu, jamais comme supprimé. « … puis supprimer » : un temporaire dont le fichier n'est plus d'aucun côté est
+comme inconnu, jamais comme supprimé. Une version 0.4 raccourcissait les noms trop longs : l'original n'est remis que
+si un fichier connu (état ou autre côté) redonne exactement ce nom ; sinon il reste en place, il est signalé, et les
+fichiers du dossier qui commencent pareil sont inconnus (ni copie ni suppression, d'aucun côté). « … puis supprimer » : un temporaire dont le fichier n'est plus d'aucun côté est
 peut-être la dernière copie (coupure de courant) ; il est gardé, et signalé s'il est de ce job.
 
 ### 5.8 Erreurs pendant la synchro
@@ -833,7 +838,7 @@ Cette section décrit l'état réel du code là où il s'écarte des sections pr
   temporaire fait foi.
 - **Empreinte des réglages d'une exécution en cours** : rangée dans `runs.failure_detail` tant que l'exécution n'est
   pas finie (pas de colonne prévue, schéma gelé), effacée à la fin. Une colonne `signature` est prévue en v2.
-- **Fichier d'échange** : `.allsync-swap-<8 hex>-<nom>`, pour pouvoir remettre l'original en place après une coupure.
+- **Fichier d'échange** : `.allsync-swap-<marque>.<8 hex>-<nom>` (§5.7), pour pouvoir remettre l'original en place après une coupure.
 - **Garde-fou « toute la destination »** : appliqué au premier passage, ou quand rien ne remplace ce qui est supprimé
   (sinon renommer le seul fichier d'un dossier échouait en Miroir).
 - **Racine de destination absente** : créée au premier passage, y compris quand on synchronise le plan de l'Analyse

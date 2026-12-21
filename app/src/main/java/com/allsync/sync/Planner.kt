@@ -35,6 +35,10 @@ internal data class SideScan(
     val undecodable: Set<String> = emptySet(),
     /** Tous les dossiers vus, filtrés ou non : clé de comparaison → chemin relatif réel. */
     val folders: Map<String, String> = emptyMap(),
+    /** Dossiers `.allsync-swap-*` : un fichier au nom long mis de côté sous son vrai nom pendant un remplacement. */
+    val swapDirs: List<SwapDir> = emptyList(),
+    /** Originaux mis de côté dont le vrai nom n'est pas certain : laissés en place et signalés (chemins relatifs). */
+    val unresolvedSwaps: List<String> = emptyList(),
 ) {
     /** Chemins dont le contenu est inconnu de ce côté. */
     val unknown: Set<String> get() = unreadable.toSet() + notFollowed + undecodable
@@ -46,6 +50,9 @@ internal data class SideScan(
         val Empty = SideScan(emptyMap(), emptySet(), emptyList(), emptyList())
     }
 }
+
+/** Un dossier d'échange et ce qu'il contient ([files] null : illisible). */
+internal class SwapDir(val rel: String, val files: List<RemoteEntry>?)
 
 /** Clés dont un côté ne sait rien : la clé elle-même et tout ce qui est dessous. */
 internal class UnknownKeys(keys: Collection<String>) {

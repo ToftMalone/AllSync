@@ -182,7 +182,7 @@ class DefaultSyncEngine(
     /** Ouvre et teste les deux côtés ; met à jour la joignabilité des stockages. */
     private suspend fun openSession(setup: Setup, markStorages: Boolean): Session {
         if (setup.source.id == setup.destination.id && nested(setup.sourceRoot, setup.destinationRoot)) {
-            throw PlanFailure(RunFailure.Unexpected("garde-fou : dossiers imbriqués"), StorageError.Unsupported("dossiers imbriqués"))
+            throw PlanFailure(RunFailure.Unexpected(RunFailure.GUARD_NESTED), StorageError.Unsupported("dossiers imbriqués"))
         }
         val src = connect(setup.source, setup.sourceRoot, FileComparator.SideKind.Source, markStorages)
         val dst = try {
@@ -285,7 +285,23 @@ class DefaultSyncEngine(
         return scan.duplicates.map {
             ScanNote(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
         } + scan.unreadable.map { ScanNote(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") } +
-            scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") }
+            scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") } +
+            scan.unresolvedSwaps.sorted().map {
+                ScanNote(it, FileErrorKind.Other, "fichier mis de côté, nom d'origine incertain : à renommer ($where)")
+            }
+    }
+
+    /** Le premier élément de [rel] que [side] refuserait (caractère interdit, trop long), sans revoir un dossier [known]. */
+    private fun refusedPart(side: Side, rel: String, known: (String) -> Boolean): String? {
+        var end = rel.length
+        while (end > 0) {
+            val prefix = rel.substring(0, end)
+            if (end < rel.length && known(prefix)) break
+            end = rel.lastIndexOf('/', end - 1)
+        }
+        return rel.substring(end.coerceAtLeast(0)).split('/').firstOrNull { part ->
+            side.caps.forbiddenNameChars.any { it in part } || bytes(part) > side.caps.maxNameBytes
+        }
     }
 
     private suspend fun buildPlan(session: Session, dryRun: Boolean, progress: Progress, started: Long): PlanResult {
@@ -345,14 +361,14 @@ class DefaultSyncEngine(
         // ne touche à rien : elle compte l'original comme déjà remis (sinon le fichier passerait pour supprimé).
         var pendingRecovery = false
         if (dryRun) {
-            val d = on(session.dst) { pendingSwaps(session, session.dst, dstScan) }
-            val s = on(session.src) { pendingSwaps(session, session.src, srcScan) }
-            pendingRecovery = d !== dstScan || s !== srcScan
+            val (d, dPending) = on(session.dst) { pendingSwaps(session, session.dst, dstScan, srcScan, base) }
+            val (s, sPending) = on(session.src) { pendingSwaps(session, session.src, srcScan, dstScan, base) }
+            pendingRecovery = dPending || sPending
             dstScan = d
             srcScan = s
         } else {
-            dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan) }
-            srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan) }
+            dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan, srcScan, base) }
+            srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan, dstScan, base) }
         }
         // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en
         // montre aucun. Pas pour « … puis supprimer », qui vide le côté qui envoie et ne supprime jamais en face.
@@ -400,7 +416,12 @@ class DefaultSyncEngine(
             if (key in unknown) { hiddenCount++; continue }
             val s = srcItems.items[key]
             val d = dstScan.items[key]
-            val b = base[key]
+            // Un nom que l'autre côté refuse n'a pas pu y être supprimé : l'état (d'une version qui ne le voyait pas) ne
+            // compte pas, le fichier est « à copier » et l'erreur de nom est signalée.
+            val b = base[key]?.takeUnless {
+                d == null && s != null && refusedPart(session.dst, s.rel) { p -> session.key(p) in dstScan.folders } != null ||
+                    s == null && d != null && refusedPart(session.src, d.rel) { p -> session.key(p) in srcItems.folders } != null
+            }
             if (s == null && d == null && b != null && !session.filter.accepts(b.path, b.isDirectory)) {
                 // Filtré maintenant : l'ancien état est oublié, rien n'est touché.
                 classified += Classified(key, Situation.Gone, null, null, b, Newer.Unknown)
@@ -529,15 +550,98 @@ class DefaultSyncEngine(
         }
     }
 
-    /** Le nom d'origine d'un `.allsync-swap-<n>-<nom>` (chemin relatif), ou null. */
-    private fun swapTarget(swapRel: String): String? {
-        val name = StoragePaths.name(swapRel).removePrefix(GlobFilter.SWAP_PREFIX).substringAfter('-', "")
-        if (name.isEmpty()) return null
-        val parent = swapRel.substringBeforeLast('/', "")
-        return if (parent.isEmpty()) name else "$parent/$name"
+    /** Un original mis de côté : [rel] là où il est, [target] là où il était. */
+    private class Swap(val rel: String, val entry: RemoteEntry, val target: String, val owner: String)
+
+    /**
+     * @property sure originaux mis de côté dont le vrai nom est certain.
+     * @property unresolved les autres, laissés en place et signalés ; [held] : les fichiers dont on ne sait alors plus rien.
+     * @property emptyDirs dossiers d'échange vides ; [recheck] : les fichiers qui ont pu en sortir pendant le parcours.
+     */
+    private class Swaps(
+        val sure: List<Swap> = emptyList(),
+        val unresolved: List<String> = emptyList(),
+        val held: Set<String> = emptySet(),
+        val emptyDirs: List<String> = emptyList(),
+        val recheck: Set<String> = emptySet(),
+    )
+
+    private fun swapsOf(session: Session, side: Side, scan: SideScan, other: SideScan, base: Map<String, FileStateEntity>): Swaps {
+        val flat = scan.leftovers.filter { StoragePaths.name(it.rel).startsWith(GlobFilter.SWAP_PREFIX) }
+        if (flat.isEmpty() && scan.swapDirs.isEmpty()) return Swaps()
+        val sure = ArrayList<Swap>()
+        val unresolved = ArrayList<String>()
+        val held = HashSet<String>()
+        val emptyDirs = ArrayList<String>()
+        val recheck = HashSet<String>()
+        fun parentOf(rel: String) = rel.substringBeforeLast('/', "")
+        fun child(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
+        // Les noms connus d'un dossier, de ce côté, en face et dans l'état.
+        val known by lazy {
+            (scan.items.values.map { it.rel } + other.items.values.map { it.rel } + base.values.map { it.path }).toSet()
+                .groupBy { session.key(parentOf(it)) }
+        }
+        fun namesIn(parent: String) = known[session.key(parent)].orEmpty().map { StoragePaths.name(it) }.toSet()
+        fun missingIn(parent: String, accept: (String) -> Boolean) = namesIn(parent).filter(accept)
+            .map { child(parent, it) }.filter { session.key(it) !in scan.items }
+        for (item in flat) {
+            val name = StoragePaths.name(item.rel)
+            val original = name.removePrefix(GlobFilter.SWAP_PREFIX).substringAfter('-', "")
+            val parent = parentOf(item.rel)
+            if (original.isEmpty()) {
+                unresolved += item.rel
+                held += missingIn(parent) { true }
+                continue
+            }
+            if (!maybeShortened(name, side.caps.maxNameBytes)) {
+                sure += Swap(item.rel, item.entry, child(parent, original), swapOwner(name))
+                continue
+            }
+            // Nom raccourci (jusqu'à la version 0.4), qui porte l'empreinte du nom entier : le vrai est celui qui la donne.
+            val id = name.removeSuffix(original)
+            val matches = namesIn(parent).filter { truncateName(id + it, side.caps.maxNameBytes) == name }
+            if (matches.size == 1) {
+                sure += Swap(item.rel, item.entry, child(parent, matches.single()), swapOwner(name))
+            } else {
+                unresolved += item.rel
+                val start = session.key(original.substringBeforeLast('~')).dropLast(2)
+                held += missingIn(parent) { session.key(it).startsWith(start) }
+            }
+        }
+        for (dir in scan.swapDirs) {
+            val parent = parentOf(dir.rel)
+            dir.files.orEmpty().forEach { f ->
+                val rel = child(dir.rel, f.name)
+                sure += Swap(rel, f, child(parent, f.name), swapOwner(StoragePaths.name(dir.rel)))
+            }
+            // Seuls les noms trop longs passent par ces dossiers.
+            val id = StoragePaths.name(dir.rel)
+            fun candidates() = missingIn(parent) { bytes("$id-$it") > side.caps.maxNameBytes }
+            if (dir.files == null) {
+                unresolved += dir.rel
+                held += candidates()
+            } else if (dir.files.isEmpty()) {
+                emptyDirs += dir.rel
+                recheck += candidates()
+            }
+        }
+        return Swaps(sure, unresolved, held, emptyDirs, recheck)
     }
 
-    private fun swapsOf(scan: SideScan) = scan.leftovers.filter { StoragePaths.name(it.rel).startsWith(GlobFilter.SWAP_PREFIX) }
+    /** Le remplacement d'un autre s'est fini pendant le parcours : le fichier est de nouveau là, pas supprimé. */
+    private suspend fun recheck(session: Session, side: Side, swaps: Swaps, items: MutableMap<String, ScanItem>) {
+        for (rel in swaps.recheck) {
+            val e = side.client.stat(side.abs(rel)) ?: continue
+            if (session.filter.accepts(rel, e.isDirectory)) items[session.key(rel)] = ScanItem(rel, e)
+        }
+    }
+
+    /** Supprime le dossier d'échange qui contenait [swapPath], s'il y en a un et qu'il est vide. */
+    private suspend fun dropSwapDir(side: Side, swapPath: String) {
+        val dir = StoragePaths.parent(swapPath)
+        if (!StoragePaths.name(dir).startsWith(GlobFilter.SWAP_PREFIX)) return
+        if (side.client.list(dir).isEmpty()) side.client.delete(dir)
+    }
 
     /**
      * Un `.allsync-swap-<n>-<nom>` est l'original mis de côté pendant un remplacement : s'il n'y a plus de `<nom>`,
@@ -548,18 +652,24 @@ class DefaultSyncEngine(
      * l'original que s'il manque encore après une attente, et on ne range rien d'autre. Un original qui ne peut pas être
      * remis est marqué inconnu : il existe encore, il ne faut pas le prendre pour supprimé.
      */
-    private suspend fun recoverSwaps(session: Session, side: Side, scan: SideScan): SideScan {
-        val swaps = swapsOf(scan)
-        if (swaps.isEmpty()) return scan
+    private suspend fun recoverSwaps(
+        session: Session,
+        side: Side,
+        scan: SideScan,
+        other: SideScan,
+        base: Map<String, FileStateEntity>,
+    ): SideScan {
+        val swaps = swapsOf(session, side, scan, other, base)
         val items = HashMap(scan.items)
         val unknown = UnknownKeys(scan.unknown.map { session.key(it) })
-        val held = HashSet<String>()
+        recheck(session, side, swaps, items)
+        val held = HashSet(swaps.held)
         var waited = false
-        for (swap in swaps) {
-            val rel = swapTarget(swap.rel) ?: continue
+        for (swap in swaps.sure) {
+            val rel = swap.target
             val key = session.key(rel)
             if (key in unknown) continue
-            val owner = swapOwner(StoragePaths.name(swap.rel))
+            val owner = swap.owner
             val own = owner.isEmpty() || owner == session.setup.tag
             fun found(e: RemoteEntry) {
                 if (items[key] == null && session.filter.accepts(rel, e.isDirectory)) items[key] = ScanItem(rel, e)
@@ -588,23 +698,38 @@ class DefaultSyncEngine(
                 } else {
                     side.client.delete(side.abs(swap.rel))
                 }
+                dropSwapDir(side, side.abs(swap.rel))
             } catch (e: StorageException) {
                 if (e.error.connectionLevel) throw e
                 if (items[key] == null) held += rel
             }
         }
-        return scan.copy(items = items, leftovers = scan.leftovers - swaps.toSet(), notFollowed = scan.notFollowed + held)
+        for (dir in swaps.emptyDirs) {
+            if (swapOwner(StoragePaths.name(dir)) != session.setup.tag) continue
+            try {
+                dropSwapDir(side, side.abs("$dir/x"))
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw e
+            }
+        }
+        return scan.copy(items = items, notFollowed = scan.notFollowed + held, unresolvedSwaps = swaps.unresolved)
     }
 
-    /** Analyse à blanc : ce que [recoverSwaps] remettrait en place, sans rien toucher. Renvoie [scan] s'il n'y a rien. */
-    private suspend fun pendingSwaps(session: Session, side: Side, scan: SideScan): SideScan {
-        val swaps = swapsOf(scan)
-        if (swaps.isEmpty()) return scan
+    /** Analyse à blanc : ce que [recoverSwaps] remettrait en place, sans rien toucher ; vrai s'il y a quelque chose à remettre. */
+    private suspend fun pendingSwaps(
+        session: Session,
+        side: Side,
+        scan: SideScan,
+        other: SideScan,
+        base: Map<String, FileStateEntity>,
+    ): Pair<SideScan, Boolean> {
+        val swaps = swapsOf(session, side, scan, other, base)
         val items = HashMap(scan.items)
         val unknown = UnknownKeys(scan.unknown.map { session.key(it) })
+        recheck(session, side, swaps, items)
         var changed = false
-        for (swap in swaps) {
-            val rel = swapTarget(swap.rel) ?: continue
+        for (swap in swaps.sure) {
+            val rel = swap.target
             val key = session.key(rel)
             if (key in unknown || items[key] != null) continue
             // Mis en place depuis le parcours (remplacement d'un autre en cours) : présent, pas supprimé.
@@ -612,7 +737,7 @@ class DefaultSyncEngine(
             if (session.filter.accepts(rel, there.isDirectory)) items[key] = ScanItem(rel, there)
             changed = true
         }
-        return if (changed) scan.copy(items = items) else scan
+        return scan.copy(items = items, notFollowed = scan.notFollowed + swaps.held, unresolvedSwaps = swaps.unresolved) to changed
     }
 
     /**
@@ -1020,9 +1145,9 @@ class DefaultSyncEngine(
             val allSrc = srcFiles > 0 && delSrc == srcFiles && (firstSync || !copiesToSrc)
             return when {
                 tooMany(delDst, dstFiles) || allDst ->
-                    RunFailure.Unexpected("garde-fou : suppression massive ($delDst fichiers sur le stockage distant)")
+                    RunFailure.Unexpected("${RunFailure.GUARD_MASS_DELETION} ($delDst fichiers sur le stockage distant)")
                 tooMany(delSrc, srcFiles) || allSrc ->
-                    RunFailure.Unexpected("garde-fou : suppression massive ($delSrc fichiers sur le téléphone)")
+                    RunFailure.Unexpected("${RunFailure.GUARD_MASS_DELETION} ($delSrc fichiers sur le téléphone)")
                 else -> null
             }
         }
@@ -1379,6 +1504,7 @@ class DefaultSyncEngine(
             val s = session!!
             val rel = folderIn(to, a.path)
             refuseInternal(rel)?.let { return it }
+            checkPath(to, rel)?.let { return it }
             to.client.mkdirs(to.abs(rel))
             val other = if (to === s.dst) s.src else s.dst
             val otherRel = (if (to === s.dst) a.source else a.destination)?.let { other.rel(it) } ?: a.path
@@ -1711,7 +1837,7 @@ class DefaultSyncEngine(
         ): CopyResult {
             refuseInternal(toRel)?.let { return CopyResult.NotCopied(it) }
             val name = StoragePaths.name(toRel)
-            checkName(to, name)?.let { return CopyResult.NotCopied(it) }
+            checkPath(to, toRel)?.let { return CopyResult.NotCopied(it) }
             val mirror = setup.method.isMirror
 
             // 1. Revérifications.
@@ -1874,6 +2000,7 @@ class DefaultSyncEngine(
                         } else {
                             to.client.delete(swapPath)
                         }
+                        dropSwapDir(to, swapPath)
                     } catch (e: StorageException) {
                         // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
                         if (e.error.connectionLevel) throw e
@@ -1967,19 +2094,28 @@ class DefaultSyncEngine(
             return ItemResult.Failed(FileErrorKind.NoSpace, "place insuffisante sur le téléphone", null)
         }
 
-        /** Met [finalPath] de côté sous un nom `.allsync-swap-*`, puis met le temporaire à sa place ; renvoie le nom d'échange. */
+        /**
+         * Met [finalPath] de côté, puis met le temporaire à sa place ; renvoie où est l'ancien fichier. Il s'appelle
+         * `.allsync-swap-<n>-<nom>` ; si ce nom ne tient pas, il garde le sien dans un dossier `.allsync-swap-<n>/` : après
+         * une coupure, on retrouve toujours le nom d'origine en entier.
+         */
         private suspend fun swapReplace(to: Side, tempPath: String, finalPath: String, parentRel: String, name: String): String {
-            val swapName = truncateName(
-                GlobFilter.SWAP_PREFIX + (if (setup.tag.isEmpty()) "" else setup.tag + ".") + java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8) + "-" + name,
-                to.caps.maxNameBytes,
-            )
-            val swapPath = to.abs(if (parentRel.isEmpty()) swapName else "$parentRel/$swapName")
-            to.client.rename(finalPath, swapPath)
+            val id = GlobFilter.SWAP_PREFIX + (if (setup.tag.isEmpty()) "" else setup.tag + ".") +
+                java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8)
+            fun at(rel: String) = to.abs(if (parentRel.isEmpty()) rel else "$parentRel/$rel")
+            val swapPath = if (bytes("$id-$name") <= to.caps.maxNameBytes) at("$id-$name") else {
+                to.client.mkdirs(at(id))
+                at("$id/$name")
+            }
             try {
+                to.client.rename(finalPath, swapPath)
                 to.client.rename(tempPath, finalPath)
             } catch (e: Throwable) {
                 // Même après un arrêt : sinon seule la prochaine exécution remettrait l'original.
-                withContext(NonCancellable) { runCatching { to.client.rename(swapPath, finalPath) } }
+                withContext(NonCancellable) {
+                    runCatching { if (to.client.stat(finalPath) == null) to.client.rename(swapPath, finalPath) }
+                    runCatching { dropSwapDir(to, swapPath) }
+                }
                 throw e
             }
             return swapPath
@@ -1989,10 +2125,14 @@ class DefaultSyncEngine(
             this@DefaultSyncEngine.moveToVersions(on, rel, entry) { versionDirs += on.kind to it }
 
         private fun checkName(to: Side, name: String): ItemResult? {
-            val bad = to.caps.forbiddenNameChars.any { it in name } ||
-                name.toByteArray(Charsets.UTF_8).size > to.caps.maxNameBytes
-            return if (bad) ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom refusé : $name", StorageError.NameNotAllowed(name)) else null
+            return if (refusedPart(to, name) { false } != null) ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom refusé : $name", StorageError.NameNotAllowed(name)) else null
         }
+
+        /** Comme [checkName] pour chaque dossier de [rel] qui n'existe pas encore sur [to], et pour son dernier élément. */
+        private fun checkPath(to: Side, rel: String): ItemResult? =
+            refusedPart(to, rel) { session!!.key(it) in folders.getValue(to.kind) }?.let { part ->
+                ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom refusé : $part", StorageError.NameNotAllowed(part))
+            }
 
         /** Jamais d'écriture hors de la racine du job ni dans `.allsync/` (sauf versions). */
         private fun guardWrite(rel: String) {
@@ -2172,10 +2312,15 @@ class DefaultSyncEngine(
 
         const val MAX_RECENT = 20
 
+        private const val MAX_EXTENSION_BYTES = 64
+
         /** `failure_kind` de [RunFailure.StorageUnreachable]. */
         private val UNREACHABLE = RunFailure.StorageUnreachable(0).toColumns().first
 
-        /** Fin d'un temporaire comparée à la source avant de continuer une copie coupée. */
+        /**
+         * Fin d'un temporaire comparée à la source avant de continuer une copie coupée. Doit rester au-dessus de ce qu'un
+         * client envoie d'avance (SMB : 4 × 2 Mio ; SFTP : 64 × 32 Kio) : un bloc jamais écrit ne peut être que là.
+         */
         const val RESUME_CHECK_BYTES = 16L shl 20
 
         /** Place laissée libre sur le téléphone ; les fichiers plus petits que ça sont toujours tentés. */
@@ -2243,16 +2388,25 @@ class DefaultSyncEngine(
         internal fun swapOwner(swapName: String): String =
             swapName.removePrefix(GlobFilter.SWAP_PREFIX).substringBefore('-').substringBefore('.', "")
 
+        internal fun bytes(name: String): Int = name.toByteArray(Charsets.UTF_8).size
+
+        /** [name] est peut-être passé par [truncateName] : il en a la forme et la longueur (jamais d'erreur dans ce sens). */
+        internal fun maybeShortened(name: String, maxBytes: Int): Boolean =
+            bytes(name) >= maxBytes - 8 && Regex(""".*~[0-9a-f]{8}(\..*)?""", RegexOption.DOT_MATCHES_ALL).matches(name)
+
         internal fun truncateName(name: String, maxBytes: Int, keepSuffix: String = ""): String {
-            if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
+            if (bytes(name) <= maxBytes) return name
             val tag = "~" + Sha256.hex(MessageDigest.getInstance("SHA-256").digest(name.toByteArray())).take(8)
             val (base, ext) = if (keepSuffix.isNotEmpty() && name.endsWith(keepSuffix)) {
                 name.removeSuffix(keepSuffix) to keepSuffix
             } else {
-                splitName(name)
+                // Une « extension » interminable n'en est pas une : sans ça, il ne resterait rien à raccourcir.
+                splitName(name).let { if (bytes(it.second) > MAX_EXTENSION_BYTES) name to "" else it }
             }
             var b = base
-            while (b.isNotEmpty() && (b + tag + ext).toByteArray(Charsets.UTF_8).size > maxBytes) b = b.dropLast(1)
+            while (b.isNotEmpty() && bytes(b + tag + ext) > maxBytes) {
+                b = b.dropLast(if (b.length > 1 && Character.isSurrogatePair(b[b.length - 2], b.last())) 2 else 1)
+            }
             return b + tag + ext
         }
 

@@ -1,5 +1,6 @@
 package com.allsync.sync
 
+import com.allsync.storage.RemoteEntry
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageError
@@ -37,6 +38,7 @@ internal class Scanner(
     private val notFollowed = ConcurrentLinkedQueue<String>()
     private val undecodable = ConcurrentLinkedQueue<String>()
     private val folders = ConcurrentLinkedQueue<String>()
+    private val swapDirs = ConcurrentLinkedQueue<SwapDir>()
     private val seen = AtomicInteger()
 
     /** Les sous-dossiers qui n'ont pas pu être lus (chemins relatifs). */
@@ -61,6 +63,7 @@ internal class Scanner(
             notFollowed = notFollowed.toSet(),
             undecodable = undecodable.toSet(),
             folders = realFolders,
+            swapDirs = swapDirs.toList(),
         )
     }
 
@@ -92,6 +95,7 @@ internal class Scanner(
                 }
                 if (GlobFilter.isInternal(name)) {
                     if (!e.isDirectory) leftovers += ScanItem(childRel, e)
+                    else if (name.startsWith(GlobFilter.SWAP_PREFIX)) swapDirs += SwapDir(childRel, swapContent(childRel))
                     continue
                 }
                 if (GlobFilter.isMediaStoreHidden(name)) continue
@@ -110,6 +114,15 @@ internal class Scanner(
                 }
             }
         }
+    }
+
+    /** Ce que contient un dossier d'échange : vide s'il vient de disparaître, null s'il ne se lit pas. */
+    private suspend fun swapContent(rel: String): List<RemoteEntry>? = try {
+        permits.withPermit { client.list(StoragePaths.join(root, rel)) }
+            .takeIf { l -> l.none { it.isDirectory || it.skipped != null } }
+    } catch (e: StorageException) {
+        if (e.error.connectionLevel) throw e
+        if (e.error is StorageError.NotFound) emptyList() else null
     }
 
     private fun tooBig(what: String) = StorageException(StorageError.Unsupported("parcours abandonné, dossier trop grand ou en boucle : $what"))

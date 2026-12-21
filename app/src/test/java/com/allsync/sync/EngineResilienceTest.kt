@@ -450,4 +450,221 @@ class EngineResilienceTest : EngineTestBase() {
         assertTrue(out.failure.toString(), "parcours abandonné" in out.failure.toString())
         assertEquals("A", src.read("/Photos/a.txt"))
     }
+
+    // ---- Noms longs mis de côté ------------------------------------------------------------------------------------------
+
+    private val longNames = listOf("a".repeat(236) + ".txt", "é".repeat(118) + ".txt", "Phrase. " + "à".repeat(120))
+
+    /** Le remplacement de [name] est coupé entre les deux renommages, et l'original ne peut pas être remis. */
+    private fun cutBetweenRenames(target: Long, name: String) = wrapped { storage, c ->
+        var cut = false
+        if (storage != target) c else object : StorageClient by c {
+            override suspend fun rename(from: String, to: String, replace: Boolean) {
+                if (cut || to.endsWith("/$name") && "/.allsync-swap-" !in to) {
+                    cut = true
+                    throw lost()
+                }
+                c.rename(from, to, replace)
+            }
+        }
+    }
+
+    private fun noTraces(storage: com.allsync.testing.MemoryStorage) = assertTrue(
+        storage.files.keys.toString(),
+        storage.files.keys.none { "allsync-swap" in it || it.endsWith(".allsync-part") } && storage.dirs.none { "allsync-swap" in it },
+    )
+
+    private fun cutThenNextRun(method: SyncMethod, name: String, phoneSends: Boolean) {
+        val (from, to) = if (phoneSends) src to dst else dst to src
+        val (fromRoot, toRoot) = if (phoneSends) "/Photos" to "/Backup" else "/Backup" to "/Photos"
+        from.write("$fromRoot/d/$name", "v1", t1)
+        from.write("$fromRoot/b.txt", "B", t1)
+        val id = job(method)
+        rebuildEngine()
+        assertEquals(RunState.Success, sync(id).state)
+        from.write("$fromRoot/d/$name", "v2", t2)
+        cutBetweenRenames(if (phoneSends) 2 else 1, name)
+        assertEquals(RunState.Failed, sync(id).state)
+        assertNull(to.read("$toRoot/d/$name"))
+        assertTrue(to.files.any { (k, v) -> "allsync-swap" in k && k.endsWith("/$name") && v.bytes.decodeToString() == "v1" })
+
+        rebuildEngine()
+        val plan = analyze(id)
+        assertEquals(0, plan.toDelete)
+        assertTrue(plan.pendingRecovery)
+        val out = sync(id)
+        assertEquals(RunState.Success, out.state)
+        assertEquals(0, run(out.runId).deleted)
+        assertEquals("v2", from.read("$fromRoot/d/$name"))
+        assertEquals("v2", to.read("$toRoot/d/$name"))
+        assertEquals(tree(from, fromRoot), tree(to, toRoot))
+        assertEquals(1, versions(to, toRoot).size)
+        noTraces(to)
+        noTraces(from)
+    }
+
+    @Test
+    fun `nom long coupe entre les deux renommages - double sens vers le NAS`() =
+        longNames.forEach { reset(); cutThenNextRun(SyncMethod.TwoWay, it, true) }
+
+    @Test
+    fun `nom long coupe entre les deux renommages - double sens vers le telephone`() =
+        longNames.forEach { reset(); cutThenNextRun(SyncMethod.TwoWay, it, false) }
+
+    @Test
+    fun `nom long coupe entre les deux renommages - miroir vers le NAS`() =
+        longNames.forEach { reset(); cutThenNextRun(SyncMethod.SendMirror, it, true) }
+
+    @Test
+    fun `nom long coupe entre les deux renommages - miroir vers le telephone`() =
+        longNames.forEach { reset(); cutThenNextRun(SyncMethod.ReceiveMirror, it, false) }
+
+    private fun reset() {
+        listOf(src to "/Photos", dst to "/Backup").forEach { (s, root) ->
+            s.files.clear()
+            s.dirs.removeAll { it.startsWith("$root/") }
+        }
+        runBlocking { db.jobs().all().forEach { db.jobs().delete(it.id) } }
+    }
+
+    /** Ce que la version 0.4 laissait : le nom d'échange raccourci, avec l'empreinte du nom entier. */
+    private fun oldSwap(name: String) = DefaultSyncEngine.truncateName(".allsync-swap-1a2b3c4d-$name", 255)
+
+    @Test
+    fun `echange raccourci de la version 0-4 - remis sous son vrai nom`() {
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendMirror, SyncMethod.ReceiveMirror)) for (name in longNames) {
+            reset()
+            src.write("/Photos/$name", "v1", t1)
+            src.write("/Photos/b.txt", "B", t1)
+            dst.write("/Backup/$name", "v1", t1)
+            dst.write("/Backup/b.txt", "B", t1)
+            val id = job(method)
+            assertEquals(RunState.Success, sync(id).state)
+            val (s, root) = if (method == SyncMethod.ReceiveMirror) src to "/Photos" else dst to "/Backup"
+            s.files["$root/${oldSwap(name)}"] = s.files.remove("$root/$name")!!
+            assertEquals(0, analyze(id).toDelete)
+            val out = sync(id)
+            assertEquals(RunState.Success, out.state)
+            assertEquals(0, run(out.runId).deleted)
+            assertEquals("v1", src.read("/Photos/$name"))
+            assertEquals("v1", dst.read("/Backup/$name"))
+            noTraces(s)
+        }
+    }
+
+    @Test
+    fun `echange raccourci au nom incertain - laisse en place, signale, rien n'est copie ni supprime`() {
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendMirror, SyncMethod.ReceiveMirror)) {
+            reset()
+            val name = longNames[1]
+            src.write("/Photos/$name", "v1", t1)
+            src.write("/Photos/b.txt", "B", t1)
+            dst.write("/Backup/b.txt", "B", t1)
+            dst.write("/Backup/$name", "v1", t1)
+            val id = job(method)
+            assertEquals(RunState.Success, sync(id).state)
+            // Même début, mais une autre fin que tous les fichiers connus.
+            val swap = oldSwap("é".repeat(118) + "x.txt")
+            val (s, root) = if (method == SyncMethod.ReceiveMirror) src to "/Photos" else dst to "/Backup"
+            s.files["$root/$swap"] = s.files.remove("$root/$name")!!
+            assertEquals(0, analyze(id).toDelete)
+            val out = sync(id)
+            assertEquals(RunState.Partial, out.state)
+            assertEquals(swap, runBlocking { db.runs().failedItems(out.runId) }.single().path)
+            assertEquals(0, run(out.runId).deleted)
+            assertEquals("v1", s.read("$root/$swap"))
+            assertNull(s.read("$root/$name"))
+            val (other, otherRoot) = if (s === src) dst to "/Backup" else src to "/Photos"
+            assertEquals("v1", other.read("$otherRoot/$name"))
+        }
+    }
+
+    @Test
+    fun `noms internes - toujours 255 octets au plus, meme accentues`() {
+        val tag = DefaultSyncEngine.ownerTag("installation", 7)
+        for (name in longNames + "é".repeat(127) + "😀".repeat(63) + ("x." + "é".repeat(126)) + "日".repeat(85)) {
+            val temp = DefaultSyncEngine.tempName(name, 255, tag)
+            assertTrue(temp, temp.toByteArray().size <= 255)
+            assertTrue(GlobFilter.isInternal(temp))
+            assertEquals(tag, DefaultSyncEngine.tempOwner(temp))
+            assertFalse("�" in String(temp.toByteArray()) || "?" in String(temp.toByteArray()))
+            // Le stockage de test refuse un nom de plus de 255 octets : temporaire, mise de côté et version passent.
+            reset()
+            src.write("/Photos/$name", "v1", t1)
+            val id = job(SyncMethod.SendOnly)
+            wrapped("installation")
+            assertEquals(RunState.Success, sync(id).state)
+            src.write("/Photos/$name", "v2", t2)
+            assertEquals(RunState.Success, sync(id).state)
+            assertEquals("v2", dst.read("/Backup/$name"))
+            assertEquals(1, versions(dst, "/Backup").size)
+            noTraces(dst)
+        }
+    }
+
+    // ---- Blocs envoyés en avance ---------------------------------------------------------------------------------------
+
+    @Test
+    fun `temporaire troue apres une coupure - jamais continue d'apres sa seule taille`() {
+        val block = 2 * 1024 * 1024
+        val content = ByteArray(11 * block) { (it * 31 + it / 251).toByte() }
+        src.files["/Photos/film.mp4"] = com.allsync.testing.MemoryStorage.File(content, t1)
+        // Quatre blocs en vol, le premier jamais écrit : la taille le couvre pourtant.
+        val holed = content.copyOf(10 * block).also { it.fill(0, 6 * block, 7 * block) }
+        var done = false
+        hooks.upload = { c, path, stream, length, append ->
+            if (!done) {
+                done = true
+                stream.readNBytes(10 * block)
+                c.upload(path, ByteArrayInputStream(holed), holed.size.toLong(), append)
+                throw lost()
+            }
+            c.upload(path, stream, length, append)
+        }
+        val id = job(SyncMethod.SendOnly)
+        assertEquals(RunState.Failed, sync(id).state)
+        assertEquals(RunState.Success, sync(id).state)
+        assertTrue(content.contentEquals(dst.files["/Backup/film.mp4"]!!.bytes))
+    }
+
+    // ---- Dossiers aux noms refusés ----------------------------------------------------------------------------------------
+
+    @Test
+    fun `dossier au nom refuse par l'autre cote - signale, jamais cree ailleurs ni supprime`() {
+        dst = com.allsync.testing.MemoryStorage(com.allsync.storage.StorageCapabilities(atomicReplace = true, forbiddenNameChars = "\\:"))
+        rebuildEngine()
+        mkdir(dst, "/Backup/a")
+        src.write("/Photos/a\\b/sous/f.txt", "F", t1)
+        src.write("/Photos/ok.txt", "O", t1)
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendMirror, SyncMethod.SendThenDelete)) {
+            val id = job(method)
+            repeat(2) {
+                val out = sync(id)
+                assertEquals("$method", RunState.Partial, out.state)
+                val failed = runBlocking { db.runs().failedItems(out.runId) }
+                assertTrue(failed.isNotEmpty() && failed.all { it.errorKind == FileErrorKind.NameNotAllowed.name })
+                assertEquals("F", src.read("/Photos/a\\b/sous/f.txt"))
+                assertTrue((dst.files.keys + dst.dirs).none { '\\' in it })
+            }
+        }
+    }
+
+    @Test
+    fun `dossier au nom refuse deja dans l'etat - son absence en face n'est pas une suppression`() {
+        dst = com.allsync.testing.MemoryStorage(com.allsync.storage.StorageCapabilities(atomicReplace = true))
+        rebuildEngine()
+        src.write("/Photos/a\\b/f.txt", "F", t1)
+        src.write("/Photos/ok.txt", "O", t1)
+        mkdir(dst, "/Backup")
+        val id = job(SyncMethod.TwoWay)
+        assertEquals(RunState.Success, sync(id).state)
+        dst = com.allsync.testing.MemoryStorage(com.allsync.storage.StorageCapabilities(atomicReplace = true, forbiddenNameChars = "\\"))
+        dst.write("/Backup/a/b/f.txt", "F", t1) // là où un serveur SMB l'avait vraiment mis
+        dst.write("/Backup/ok.txt", "O", t1)
+        rebuildEngine()
+        assertEquals(0, analyze(id).toDelete)
+        assertEquals(RunState.Partial, sync(id).state)
+        assertEquals("F", src.read("/Photos/a\\b/f.txt"))
+        assertEquals("F", dst.read("/Backup/a/b/f.txt"))
+    }
 }

@@ -60,6 +60,13 @@ class MemoryStorage(
     private inner class Client : StorageClient {
         override val capabilities get() = this@MemoryStorage.capabilities
 
+        /** Un vrai système de fichiers refuse un nom de plus de 255 octets. */
+        private fun checkCreated(path: String) {
+            if (path.split('/').any { it.toByteArray().size > capabilities.maxNameBytes }) {
+                throw StorageException(StorageError.NameNotAllowed(path))
+            }
+        }
+
         private fun check(path: String) {
             if (offline) throw StorageException(StorageError.Unreachable("hors ligne"))
             failNext.remove(StoragePaths.normalize(path))?.let { throw StorageException(it) }
@@ -101,6 +108,7 @@ class MemoryStorage(
 
         override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) {
             check(path)
+            checkCreated(path)
             val p = StoragePaths.normalize(path)
             if (key(StoragePaths.parent(p)) !in dirs) throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
             if (key(p) in dirs) throw StorageException(StorageError.IsADirectory(p))
@@ -113,6 +121,7 @@ class MemoryStorage(
 
         override suspend fun mkdirs(path: String) {
             check(path)
+            checkCreated(path)
             var p = StoragePaths.normalize(path)
             while (p != "/") {
                 if (key(p) in files) throw StorageException(StorageError.NotADirectory(p))
@@ -136,6 +145,7 @@ class MemoryStorage(
 
         override suspend fun rename(from: String, to: String, replace: Boolean) {
             check(from)
+            checkCreated(to)
             val fk = key(from)
             val tk = key(to)
             val exists = tk in files || tk in dirs
