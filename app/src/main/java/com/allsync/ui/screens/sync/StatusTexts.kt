@@ -9,6 +9,8 @@ import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.Storage
 import com.allsync.storage.StorageError
+import com.allsync.ui.components.storageRef
+import com.allsync.util.NameForm
 import com.allsync.util.formatCount
 import java.time.LocalDateTime
 
@@ -39,6 +41,11 @@ internal fun transferredText(e: HistoryEntry): String = when {
 internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, retryAt: LocalDateTime? = null): String {
     val unknown = stringResource(R.string.cfg_history_unknown_storage)
     fun name(id: Long) = storages[id]?.name ?: unknown
+    // Dans une phrase, le nom prend son article (« sur le NAS », « du NAS ») ; en tête d'un libellé bref, non.
+    @Composable
+    fun plain(id: Long) = storages[id]?.let { storageRef(it.name) } ?: stringResource(R.string.dash_unknown_storage_plain)
+    @Composable
+    fun de(id: Long) = storages[id]?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.dash_unknown_storage_de)
     val retry = retryAt?.format(TimeFormat)
     return when (failure) {
         is RunFailure.StorageUnreachable ->
@@ -47,18 +54,28 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
         is RunFailure.AuthRejected ->
             if (retry != null) stringResource(R.string.cfg_history_auth_retry, name(failure.storageId), retry)
             else stringResource(R.string.cfg_history_auth, name(failure.storageId))
-        is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, name(failure.storageId))
-        is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, name(failure.storageId))
-        is RunFailure.NoSpace -> stringResource(R.string.dash_failure_no_space, name(failure.storageId))
+        is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, de(failure.storageId))
+        is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, plain(failure.storageId))
+        is RunFailure.NoSpace -> stringResource(R.string.dash_failure_no_space, plain(failure.storageId))
         RunFailure.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
         RunFailure.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
         RunFailure.Interrupted -> stringResource(R.string.dash_failure_interrupted)
-        is RunFailure.Unexpected ->
-            when (failure.message) {
+        is RunFailure.Unexpected -> when (val guard = failure.guard) {
+            is RunFailure.Guard.MassDeletion -> {
+                val n = guard.count ?: 0
+                when {
+                    guard.count == null -> stringResource(R.string.dash_failure_deletions)
+                    guard.onPhone -> pluralStringResource(R.plurals.dash_failure_deletions_phone, n, formatCount(n))
+                    else -> pluralStringResource(R.plurals.dash_failure_deletions_remote, n, formatCount(n))
+                }
+            }
+            RunFailure.Guard.NestedFolders -> stringResource(R.string.dash_failure_nested)
+            null -> when (failure.message) {
                 RunFailure.TLS_SESSION_REUSE -> stringResource(R.string.dash_failure_tls_reuse)
                 RunFailure.JOB_INVALID -> stringResource(R.string.dash_failure_job_invalid)
                 else -> stringResource(R.string.dash_failure_unexpected)
             }
+        }
         null -> stringResource(R.string.cfg_history_failed)
     }
 }
@@ -87,31 +104,39 @@ internal fun notCopiedText(count: Int, kind: FileErrorKind?): String {
 
 /**
  * Ce que dit une erreur de stockage, pour un test de connexion, une analyse ou un dossier qu'on n'a pas pu ouvrir
- * ([name] : le nom du stockage, avec son article dans la phrase).
+ * ([name] : le nom du stockage seul ; chaque phrase lui donne l'article qu'il faut).
  */
 @Composable
-internal fun storageErrorText(error: StorageError, name: String): String = when (error) {
-    is StorageError.Unreachable -> stringResource(R.string.dash_error_unreachable, name)
+internal fun storageErrorText(error: StorageError, name: String): String {
+    val capital = storageRef(name, NameForm.Capital)
+    val plain = storageRef(name)
+    val de = storageRef(name, NameForm.De)
+    return storageErrorText(error, capital, plain, de)
+}
+
+@Composable
+private fun storageErrorText(error: StorageError, capital: String, plain: String, de: String): String = when (error) {
+    is StorageError.Unreachable -> stringResource(R.string.dash_error_unreachable, capital)
     StorageError.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
-    StorageError.AuthFailed -> stringResource(R.string.dash_error_auth, name)
-    StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, name)
-    is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, name)
-    is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, name)
+    StorageError.AuthFailed -> stringResource(R.string.dash_error_auth, capital)
+    StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, de)
+    is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, capital)
+    is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, de)
     is StorageError.TlsError ->
-        if (error.detail == StorageError.TlsError.SESSION_REUSE) stringResource(R.string.dash_error_tls_reuse, name)
-        else stringResource(R.string.dash_error_tls, name)
-    is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), name)
+        if (error.detail == StorageError.TlsError.SESSION_REUSE) stringResource(R.string.dash_error_tls_reuse, capital)
+        else stringResource(R.string.dash_error_tls, plain)
+    is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), plain)
     StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
     is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)
     is StorageError.AlreadyExists -> stringResource(R.string.dash_error_exists, error.path)
     is StorageError.AccessDenied -> stringResource(R.string.dash_error_access, error.path)
-    StorageError.NoSpace -> stringResource(R.string.dash_failure_no_space, name)
+    StorageError.NoSpace -> stringResource(R.string.dash_failure_no_space, plain)
     is StorageError.NotADirectory -> stringResource(R.string.dash_error_not_directory, error.path)
     is StorageError.IsADirectory -> stringResource(R.string.dash_error_other)
     is StorageError.DirectoryNotEmpty -> stringResource(R.string.dash_error_other)
     is StorageError.NameNotAllowed -> stringResource(R.string.dash_error_name, error.path)
     is StorageError.Busy -> stringResource(R.string.dash_error_busy, error.path)
-    is StorageError.Unsupported -> stringResource(R.string.dash_error_unsupported, name)
-    is StorageError.Protocol -> stringResource(R.string.dash_error_protocol, name)
+    is StorageError.Unsupported -> stringResource(R.string.dash_error_unsupported, capital)
+    is StorageError.Protocol -> stringResource(R.string.dash_error_protocol, capital)
     is StorageError.Io -> stringResource(R.string.dash_error_other)
 }

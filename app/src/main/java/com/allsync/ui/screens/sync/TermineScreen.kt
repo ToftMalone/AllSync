@@ -29,6 +29,7 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Storage
+import com.allsync.data.model.needsDeletionReview
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.storageRef
@@ -121,6 +122,12 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
                         failureText(entry.failure, storages, entry.retryAt),
                         Modifier.padding(top = 8.dp), style = rf(14, 20, 600), color = cs.error, textAlign = TextAlign.Center,
                     )
+                    if (job != null && entry.failure.needsDeletionReview) {
+                        TextPillButton(
+                            stringResource(R.string.sync_analyze), onClick = { nav.open(Screen.Analyse(job.id)) },
+                            modifier = Modifier.padding(top = 8.dp), icon = Sym.Search,
+                        )
+                    }
                 }
                 if (entry.outcome == RunOutcome.Conflicts && job != null) {
                     TextPillButton(

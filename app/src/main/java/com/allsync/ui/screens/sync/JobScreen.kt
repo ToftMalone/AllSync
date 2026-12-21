@@ -36,6 +36,7 @@ import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
+import com.allsync.data.model.needsDeletionReview
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BarButton
@@ -192,9 +193,16 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     onClick = when (lastRun.outcome) {
                         RunOutcome.Success -> ({ nav.open(Screen.Termine(lastRun.runId)) })
                         RunOutcome.Conflicts -> ({ nav.open(Screen.Analyse(jobId)) })
-                        RunOutcome.Failed -> null
+                        RunOutcome.Failed -> if (lastRun.failure.needsDeletionReview) ({ nav.open(Screen.Analyse(jobId)) }) else null
                     },
                 )
+                if (lastRun.failure.needsDeletionReview) {
+                    Text(
+                        stringResource(R.string.sync_deletions_hint),
+                        Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                        style = rf(13, 18), color = cs.onSurfaceVariant,
+                    )
+                }
                 if (lastRun.errors > 0) {
                     FileErrorSection(repo, lastRun.runId, lastRun.errors, Modifier.padding(top = 20.dp))
                 }
@@ -207,7 +215,8 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 stringResource(R.string.sync_analyze), icon = Sym.Search, tonal = true, modifier = Modifier.weight(1f),
                 enabled = valid,
                 onClick = {
-                    repo.analyze(jobId)
+                    // Toujours une analyse fraîche ; sans analyse en mémoire, c'est la page qui la lance (pas deux fois).
+                    if (repo.analyses.value[jobId] != null) repo.analyze(jobId)
                     nav.open(Screen.Analyse(jobId))
                 },
             )

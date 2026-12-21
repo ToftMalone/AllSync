@@ -91,6 +91,7 @@ import com.allsync.ui.components.shapeSpec
 import com.allsync.ui.components.spinning
 import com.allsync.ui.pages.LocalDockSpace
 import com.allsync.ui.screens.config.relativeAgo
+import com.allsync.data.model.needsDeletionReview
 import com.allsync.ui.screens.sync.failureText
 import com.allsync.ui.screens.sync.notCopiedText
 import com.allsync.ui.screens.sync.rememberNow
@@ -454,7 +455,8 @@ private fun AlertRow(
                 index, count, icon, roles.container, roles.onContainer, jobName(alert.jobId),
                 stringResource(R.string.dash_alert_failed, failureText(alert.failure, storages)),
                 subtitleColor = cs.error,
-            ) { open(Screen.Job(alert.jobId)) }
+                // Suppressions à confirmer : l'Analyse les montre et permet de lancer la synchro.
+            ) { open(if (alert.failure.needsDeletionReview) Screen.Analyse(alert.jobId) else Screen.Job(alert.jobId)) }
         }
         is Alert.FilesNotCopied -> {
             val (roles, icon) = jobRoles(alert.jobId)

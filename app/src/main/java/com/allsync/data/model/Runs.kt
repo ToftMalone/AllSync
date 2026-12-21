@@ -81,9 +81,33 @@ sealed interface RunFailure {
     data object Interrupted : RunFailure
 
     /** Autre erreur ; [message] technique, montré seulement dans le détail. */
-    data class Unexpected(val message: String) : RunFailure
+    data class Unexpected(val message: String) : RunFailure {
+        /** Le garde-fou qui a arrêté la synchro avant toute action, null pour une autre erreur. */
+        val guard: Guard?
+            get() = when {
+                message.startsWith(GUARD_MASS_DELETION) -> Guard.MassDeletion(
+                    count = Regex("\\((\\d+) ").find(message)?.groupValues?.get(1)?.toIntOrNull(),
+                    onPhone = "sur le téléphone" in message,
+                )
+                message.startsWith(GUARD_NESTED) -> Guard.NestedFolders
+                else -> null
+            }
+    }
+
+    /** Une protection du moteur, pas une panne : rien n'a été touché. */
+    sealed interface Guard {
+        /** Trop de suppressions pour les faire sans que l'Analyse les ait montrées ; [count] null si inconnu. */
+        data class MassDeletion(val count: Int?, val onPhone: Boolean) : Guard
+
+        /** Les deux dossiers du job sont l'un dans l'autre. */
+        data object NestedFolders : Guard
+    }
 
     companion object {
+        /** Début du [Unexpected.message] des garde-fous du moteur (aussi dans les exécutions déjà enregistrées). */
+        const val GUARD_MASS_DELETION = "garde-fou : suppression massive"
+        const val GUARD_NESTED = "garde-fou : dossiers imbriqués"
+
         /** [Unexpected.message] d'un serveur FTPS qui exige la réutilisation de session TLS (texte dédié). */
         const val TLS_SESSION_REUSE = "ftps-session-reuse"
 
@@ -94,6 +118,10 @@ sealed interface RunFailure {
         const val JOB_INVALID = "job-invalid"
     }
 }
+
+/** L'échec vient du garde-fou de suppression massive : l'Analyse montre les suppressions et permet de les confirmer. */
+val RunFailure?.needsDeletionReview: Boolean
+    get() = (this as? RunFailure.Unexpected)?.guard is RunFailure.Guard.MassDeletion
 
 /** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */
 enum class RunTrigger {

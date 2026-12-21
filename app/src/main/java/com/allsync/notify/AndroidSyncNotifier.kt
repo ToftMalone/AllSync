@@ -109,9 +109,14 @@ class AndroidSyncNotifier(
         RunFailure.AllFilesAccessMissing -> context.getString(R.string.exec_fail_all_files)
         RunFailure.LocalNetworkDenied -> context.getString(R.string.exec_fail_local_network)
         RunFailure.Interrupted -> context.getString(R.string.exec_fail_interrupted)
-        is RunFailure.Unexpected ->
-            if (failure.message == RunFailure.JOB_INVALID) context.getString(R.string.exec_fail_job_invalid)
-            else context.getString(R.string.exec_fail_other)
+        is RunFailure.Unexpected -> context.getString(
+            when {
+                failure.message == RunFailure.JOB_INVALID -> R.string.exec_fail_job_invalid
+                failure.guard is RunFailure.Guard.MassDeletion -> R.string.exec_fail_deletions
+                failure.guard is RunFailure.Guard.NestedFolders -> R.string.dash_failure_nested
+                else -> R.string.exec_fail_other
+            },
+        )
         null -> context.getString(R.string.exec_fail_other)
     }
 }
