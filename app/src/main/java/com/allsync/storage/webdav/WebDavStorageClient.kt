@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -70,11 +71,18 @@ class WebDavStorageClient(
     )
 
     private val password: CharArray? = (secret as? StorageSecret.Password)?.value
-    private val auth = DavAuth(storage.username.orEmpty(), password)
+    private val auth = DavAuth(
+        storage.username.orEmpty(), password, origin = { base },
+        memoryKey = DigestMemory.key(
+            storage.id, "${if (storage.secure) "https" else "http"}://${storage.host?.trim()}:${storage.port}", storage.username.orEmpty(),
+        ),
+    )
     private val trust: PinningTrustManager? = if (storage.secure) PinningTrustManager(storage.pinnedFingerprint) else null
 
     private val http: OkHttpClient by lazy {
         shared.newBuilder()
+            .addInterceptor(safetyNet)
+            .addInterceptor(responseTimeout)
             .addInterceptor(auth.interceptor)
             .authenticator(auth.authenticator)
             .apply {
@@ -96,11 +104,11 @@ class WebDavStorageClient(
             throw StorageException(StorageError.Unreachable("Adresse invalide : $host"), e)
         }
         builder.port(storage.port ?: if (storage.secure) 443 else 80)
-        segments(storage.share).forEach { builder.addPathSegment(it) }
+        baseSegments.forEach { builder.addPathSegment(it) }
         builder.build()
     }
 
-    private val baseSegments: List<String> by lazy { segments(storage.share) }
+    private val baseSegments: List<String> by lazy { segments(storage.share?.replace('\\', '/')) }
 
     @Volatile
     private var closed = false
@@ -115,9 +123,13 @@ class WebDavStorageClient(
 
     /**
      * Fichiers envoyés par ce client et pas encore déplacés ni supprimés : [rename] sait que ce sont des fichiers (pour
-     * l'URL sans `/` final) sans les relire. Un fichier remplacé entre-temps par un dossier fait échouer le MOVE.
+     * l'URL sans `/` final) et leur taille sans les relire. Un fichier remplacé entre-temps par un dossier fait échouer le MOVE.
      */
-    private val uploadedFiles: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val uploadedFiles = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Ce serveur veut un `Destination` sans protocole ni hôte (Apache derrière un proxy qui porte le HTTPS). */
+    @Volatile
+    private var pathOnlyDestination = false
 
     // ---------------------------------------------------------------------------------------------------------------
 
@@ -156,17 +168,41 @@ class WebDavStorageClient(
                 }
                 else -> throw httpError(r.code, p, "PROPFIND")
             }
-            val all = DavXml.parseMultiStatus(r.body.byteStream())
-            val entries = all.mapNotNull { res -> toEntry(r.request.url, res)?.let { it to res } }
-            val self = entries.firstOrNull { it.first.path == p }
-            if (self != null && !self.first.isDirectory) throw StorageException(StorageError.NotADirectory(p))
-            entries.map { it.first }.filter { it.path != p && StoragePaths.parent(it.path) == p }.distinctBy { it.path }
+            listing(p, r.request.url, DavXml.parseMultiStatus(r.body.byteStream()))
         }
+    }
+
+    /**
+     * Le contenu de [p] d'après la réponse [all]. Une liste incomplète ferait passer les fichiers manquants pour
+     * supprimés : un élément en erreur, sans type sûr ou impossible à situer fait échouer toute la liste.
+     */
+    private fun listing(p: String, requestUrl: HttpUrl, all: List<DavResource>): List<RemoteEntry> {
+        var answered = false
+        val children = LinkedHashMap<String, RemoteEntry>()
+        for (res in all) {
+            if (res.status == 404 || res.status == 410) continue // supprimé pendant le listage
+            fun unusable(why: String): Nothing =
+                throw StorageException(StorageError.Protocol("Liste de $p : $why (${res.href.take(200)})"))
+            if (res.status != null && res.status !in 200..299) unusable("HTTP ${res.status}")
+            val e = toEntry(requestUrl, res) ?: unusable("adresse hors du dossier")
+            if (!res.kindKnown) unusable("type inconnu")
+            answered = true
+            when {
+                e.path == p -> if (!e.isDirectory) throw StorageException(StorageError.NotADirectory(p))
+                StoragePaths.parent(e.path) == p -> children.putIfAbsent(e.path, e)
+                StoragePaths.relativize(p, e.path) == null -> unusable("adresse hors du dossier")
+            }
+        }
+        if (!answered) throw StorageException(StorageError.Protocol("Liste de $p : réponse vide"))
+        return children.values.toList()
     }
 
     override suspend fun openRead(path: String, offset: Long): InputStream = op("openRead", path) {
         val p = StoragePaths.normalize(path)
-        val req = Request.Builder().url(url(p)).get().apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
+        val req = Request.Builder().url(url(p)).get()
+            // Sans cela, OkHttp demande du gzip et décompresse lui-même un `.gz` servi avec `Content-Encoding: gzip`.
+            .header("Accept-Encoding", "identity")
+            .apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
         val r = execute(req)
         when (r.code) {
             206 -> MappedInputStream(r.body.byteStream(), p, r)
@@ -197,7 +233,7 @@ class WebDavStorageClient(
             val r = try {
                 execute(req)
             } catch (e: IOException) {
-                throw body.sourceError ?: e
+                throw body.sourceError ?: e // l'erreur d'origine, dont l'annulation pendant une pause
             }
             r.use {
                 if (it.code !in 200..299) {
@@ -208,7 +244,7 @@ class WebDavStorageClient(
                 }
                 when (it.code) {
                     200, 201, 204 -> {
-                        uploadedFiles += p
+                        uploadedFiles[p] = body.written
                         onProgress(body.written)
                     }
                     409 -> throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
@@ -245,7 +281,7 @@ class WebDavStorageClient(
     private suspend fun mkdirsFromRoot(p: String) {
         var current = StoragePaths.ROOT
         var creating = false
-        for (seg in segments(p)) {
+        for (seg in p.split('/').filter { it.isNotEmpty() }) {
             current = StoragePaths.join(current, seg)
             if (!creating) {
                 val e = statBlocking(current)
@@ -264,10 +300,10 @@ class WebDavStorageClient(
         r.close()
         when (r.code) {
             200, 201, 204 -> {}
-            405, 403, 409, 301, 302 -> {
+            405, 403, 409, in REDIRECTS -> {
                 val e = statBlocking(dir) // créé entre-temps par un autre ?
                 when {
-                    e == null -> throw httpError(r.code, dir, "MKCOL")
+                    e == null -> throw redirectError(r) ?: httpError(r.code, dir, "MKCOL")
                     !e.isDirectory -> throw StorageException(StorageError.NotADirectory(dir))
                 }
             }
@@ -282,8 +318,7 @@ class WebDavStorageClient(
         val e = statBlocking(p) ?: return@op
         if (e.isDirectory) {
             // DELETE sur une collection est récursif en WebDAV : on vérifie d'abord qu'elle est vide.
-            val children = listBlocking(p)
-            if (children.isNotEmpty()) throw StorageException(StorageError.DirectoryNotEmpty(p))
+            requireEmpty(p)
         }
         val r = execute(Request.Builder().url(url(p, dir = e.isDirectory)).delete().build())
         r.close()
@@ -299,27 +334,56 @@ class WebDavStorageClient(
         val t = StoragePaths.normalize(to)
         if (f == t) return@op
         // Un fichier que ce client vient d'envoyer n'a pas à être relu : un MOVE sur un chemin absent répond 404.
-        val srcIsDir = if (f in uploadedFiles) false else (statBlocking(f) ?: throw StorageException(StorageError.NotFound(f))).isDirectory
+        val src = uploadedFiles[f]?.let { RemoteEntry(f, false, it) } ?: statBlocking(f) ?: throw StorageException(StorageError.NotFound(f))
         if (replace) {
             val dst = statBlocking(t)
             // Overwrite: T sur un dossier le supprimerait avec tout son contenu : jamais.
-            if (dst != null && (dst.isDirectory || srcIsDir)) throw StorageException(StorageError.AlreadyExists(t))
+            if (dst != null && (dst.isDirectory || src.isDirectory)) throw StorageException(StorageError.AlreadyExists(t))
         }
         forgetUploaded(f)
         forgetUploaded(t)
-        val req = Request.Builder().url(url(f, dir = srcIsDir)).method("MOVE", null)
-            .header("Destination", url(t, dir = srcIsDir).toString())
-            .header("Overwrite", if (replace) "T" else "F")
-            .build()
-        val r = execute(req)
-        r.close()
-        when (r.code) {
+        val pathOnly = pathOnlyDestination
+        var code = move(f, t, src.isDirectory, replace, pathOnly)
+        if (code == 502 || code == 400) {
+            // Apache derrière un proxy qui porte le HTTPS prend le `Destination` complet pour un autre serveur (502) :
+            // on réessaie une fois avec l'autre forme. Mais un 502 du proxy peut aussi cacher un MOVE réussi.
+            if (moved(src, t)) return@op
+            val first = code
+            code = move(f, t, src.isDirectory, replace, !pathOnly)
+            when (code) {
+                201, 204 -> pathOnlyDestination = !pathOnly // retenu pour les fichiers suivants
+                404 -> if (moved(src, t)) return@op
+                502, 400 -> {
+                    if (moved(src, t)) return@op
+                    // Le serveur vient de répondre aux relectures : il n'est pas injoignable.
+                    throw if (first == 502) StorageException(StorageError.Protocol("MOVE $f : HTTP 502, Destination refusé"))
+                    else httpError(first, f, "MOVE")
+                }
+            }
+        }
+        when (code) {
             201, 204 -> {}
             412 -> throw StorageException(StorageError.AlreadyExists(t))
             409 -> throw StorageException(StorageError.NotFound(StoragePaths.parent(t)))
             404 -> throw StorageException(StorageError.NotFound(f))
-            else -> throw httpError(r.code, f, "MOVE")
+            else -> throw httpError(code, f, "MOVE")
         }
+    }
+
+    private suspend fun move(f: String, t: String, dir: Boolean, replace: Boolean, pathOnly: Boolean): Int {
+        val target = url(t, dir = dir)
+        val req = Request.Builder().url(url(f, dir = dir)).method("MOVE", null)
+            .header("Destination", if (pathOnly) target.encodedPath else target.toString())
+            .header("Overwrite", if (replace) "T" else "F")
+            .build()
+        return execute(req).use { it.code }
+    }
+
+    /** Vrai si [src] n'est plus à sa place et se trouve en [to] : le déplacement a eu lieu malgré l'erreur reçue. */
+    private suspend fun moved(src: RemoteEntry, to: String): Boolean {
+        if (statBlocking(src.path) != null) return false
+        val dst = statBlocking(to) ?: throw StorageException(StorageError.NotFound(src.path))
+        return dst.isDirectory == src.isDirectory && dst.size == src.size
     }
 
     override suspend fun setModified(path: String, modifiedAt: Long): Boolean = op("setModified", path) {
@@ -394,7 +458,10 @@ class WebDavStorageClient(
             return when (r.code) {
                 207 -> {
                     val res = DavXml.parseMultiStatus(r.body.byteStream()).firstOrNull() ?: return null
-                    if (res.status != null && res.status !in 200..299) return null
+                    if (res.status == 404 || res.status == 410) return null
+                    if (res.status != null && res.status !in 200..299) throw httpError(res.status, p, "PROPFIND")
+                    // Un dossier pris pour un fichier serait supprimé avec tout son contenu.
+                    if (!res.kindKnown) throw StorageException(StorageError.Protocol("$p : type inconnu"))
                     toEntry(r.request.url, res)?.copy(path = p) ?: RemoteEntry(
                         p, res.isCollection, if (res.isCollection) 0 else res.contentLength ?: 0, res.lastModified, res.etag,
                     )
@@ -408,14 +475,21 @@ class WebDavStorageClient(
     /** [p] et ce qu'il contenait ne sont plus des fichiers envoyés connus. */
     private fun forgetUploaded(p: String) {
         uploadedFiles.remove(p)
-        if (p == StoragePaths.ROOT) uploadedFiles.clear() else uploadedFiles.removeIf { it.startsWith("$p/") }
+        if (p == StoragePaths.ROOT) uploadedFiles.clear() else uploadedFiles.keys.removeIf { it.startsWith("$p/") }
     }
 
-    private suspend fun listBlocking(path: String): List<RemoteEntry> {
-        propfind(url(path, dir = true), 1, DavXml.PROPFIND_ENTRIES).use { r ->
-            if (r.code != 207) throw httpError(r.code, path, "PROPFIND")
-            return DavXml.parseMultiStatus(r.body.byteStream()).mapNotNull { toEntry(r.request.url, it) }
-                .filter { it.path != path && StoragePaths.parent(it.path) == path }
+    /**
+     * Refuse si le serveur annonce dans [p] quoi que ce soit d'autre que le dossier lui-même, même un élément en erreur ou
+     * au nom illisible : le DELETE l'emporterait.
+     */
+    private suspend fun requireEmpty(p: String) {
+        propfind(url(p, dir = true), 1, DavXml.PROPFIND_ENTRIES).use { r ->
+            if (r.code != 207) throw httpError(r.code, p, "PROPFIND")
+            val own = r.request.url.names()
+            val (self, others) = DavXml.parseMultiStatus(r.body.byteStream())
+                .partition { resolve(r.request.url, it.href)?.names() == own }
+            if (self.isEmpty()) throw StorageException(StorageError.Protocol("$p : contenu du dossier illisible"))
+            if (others.isNotEmpty()) throw StorageException(StorageError.DirectoryNotEmpty(p))
         }
     }
 
@@ -425,9 +499,7 @@ class WebDavStorageClient(
 
     /** Chemin du stockage d'un `<d:href>` (absolu ou relatif à [requestUrl]), null s'il est hors du chemin de base. */
     private fun toEntry(requestUrl: HttpUrl, res: DavResource): RemoteEntry? {
-        if (res.status != null && res.status !in 200..299) return null
-        val url = requestUrl.resolve(res.href) ?: return null
-        val segs = url.pathSegments.filter { it.isNotEmpty() }
+        val segs = resolve(requestUrl, res.href)?.names() ?: return null
         if (segs.size < baseSegments.size || segs.subList(0, baseSegments.size) != baseSegments) return null
         val rel = segs.drop(baseSegments.size)
         if (rel.any { it == "." || it == ".." || '/' in it }) return null
@@ -440,6 +512,12 @@ class WebDavStorageClient(
             etag = res.etag,
         )
     }
+
+    /** Adresse complète de [href] ; un `\` brut y fait partie d'un nom, alors qu'OkHttp le prendrait pour un `/`. */
+    private fun resolve(requestUrl: HttpUrl, href: String): HttpUrl? =
+        if (href.isEmpty()) null else requestUrl.resolve(href.replace("\\", "%5C"))
+
+    private fun HttpUrl.names(): List<String> = pathSegments.filter { it.isNotEmpty() }
 
     private fun spaceOf(res: DavResource): SpaceInfo? {
         val free = res.quotaAvailable?.takeIf { it >= 0 } ?: return null // Nextcloud : -1/-2/-3 = inconnu / illimité
@@ -454,8 +532,46 @@ class WebDavStorageClient(
         return b.build()
     }
 
-    /** Envoie [request] ; annuler la coroutine annule l'appel. Un 401 restant (auth refusée) → [StorageError.AuthFailed]. */
+    /**
+     * Envoie [request] ; un 401 restant (auth refusée) → [StorageError.AuthFailed]. Les redirections sont traitées ici,
+     * car OkHttp transformerait un PUT, un DELETE ou un MOVE en GET, dont le succès passerait pour celui de l'écriture :
+     *
+     * - PROPFIND : seulement l'ajout ou le retrait du `/` final (Apache sur un dossier), redemandé à notre serveur ;
+     * - GET : suivi, jamais de https vers http ; [DavAuth] ne s'adresse qu'à l'origine du stockage ;
+     * - le reste : erreur (sauf MKCOL, qui relit le dossier).
+     */
     private suspend fun execute(request: Request): Response {
+        var req = request
+        var hops = 0
+        while (true) {
+            val r = send(req)
+            val error = (if (r.code in REDIRECTS && r.request.method != "MKCOL") redirectError(r) else null) ?: return r
+            r.close()
+            if (request.method == "PUT") http.connectionPool.evictAll() // corps peut-être envoyé à moitié
+            val target = r.header("Location")?.let(req.url::resolve)
+            val next = when {
+                target == null || ++hops > MAX_REDIRECTS -> null
+                req.method == "GET" -> target.takeIf { it.isHttps || !req.url.isHttps }
+                req.method == "PROPFIND" && target.names() == req.url.names() && target.endsWithSlash() != req.url.endsWithSlash() ->
+                    req.url.newBuilder().encodedPath(target.encodedPath).build()
+                else -> null
+            } ?: throw error
+            req = req.newBuilder().url(next).build()
+        }
+    }
+
+    private fun HttpUrl.endsWithSlash() = pathSegments.last().isEmpty()
+
+    /** L'erreur « cette adresse renvoie ailleurs » pour la redirection [r], null si [r] n'en est pas une. */
+    private fun redirectError(r: Response): StorageException? {
+        if (r.code !in REDIRECTS) return null
+        val to = r.header("Location")?.let(r.request.url::resolve)
+            ?.let { "${it.newBuilder().username("").password("").query(null).fragment(null).build()}".take(300) }
+        return StorageException(StorageError.Protocol("${r.request.method} : HTTP ${r.code}, redirigé vers ${to ?: "?"}", redirect = to))
+    }
+
+    /** Une requête, une réponse ; annuler la coroutine annule l'appel. */
+    private suspend fun send(request: Request): Response {
         if (closed) throw StorageException(StorageError.Io("Client fermé"))
         val call = http.newCall(request)
         val r = suspendCancellableCoroutine { cont ->
@@ -512,7 +628,7 @@ class WebDavStorageClient(
         private val onProgress: (Long) -> Unit,
     ) : RequestBody() {
         @Volatile var written = 0L
-        @Volatile var sourceError: IOException? = null
+        @Volatile var sourceError: Exception? = null
 
         override fun contentType() = OCTET
         override fun contentLength() = length
@@ -523,16 +639,30 @@ class WebDavStorageClient(
             while (true) {
                 val n = try {
                     source.read(buf)
-                } catch (e: IOException) {
-                    sourceError = e; throw e
+                } catch (e: Exception) {
+                    throw failed(e)
                 }
                 if (n < 0) break
                 sink.write(buf, 0, n)
                 written += n
                 if (written - lastReport >= 256 * 1024) {
-                    lastReport = written; onProgress(written)
+                    lastReport = written
+                    try {
+                        onProgress(written)
+                    } catch (e: Exception) {
+                        throw failed(e)
+                    }
                 }
             }
+        }
+
+        /**
+         * On est sur un fil d'OkHttp, où toute autre exception qu'une IOException tue l'app (l'arrêt pendant une pause
+         * lance CancellationException) : [upload] relance l'original.
+         */
+        private fun failed(e: Exception): IOException {
+            sourceError = e
+            return e as? IOException ?: IOException("Lecture de la source interrompue", e)
         }
     }
 
@@ -572,13 +702,41 @@ class WebDavStorageClient(
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
+                .followRedirects(false) // voir [execute]
                 .followSslRedirects(false)
                 .build()
         }
 
+        private val REDIRECTS = setOf(301, 302, 303, 307, 308)
+        private const val MAX_REDIRECTS = 5
+
+        /** Sur un fil d'OkHttp, une exception qui n'est pas une IOException tue l'app : elle devient une erreur normale. */
+        private val safetyNet = Interceptor { chain ->
+            try {
+                chain.proceed(chain.request())
+            } catch (e: RuntimeException) {
+                throw IOException("Requête WebDAV impossible : ${e.message}", e)
+            }
+        }
+
+        /**
+         * Attente de la réponse d'un PUT ou d'un MOVE : le serveur (ou son proxy) ne répond souvent qu'après avoir recopié,
+         * haché ou chiffré tout le fichier. 5 min, plus 1 s par tranche de 20 Mo, 30 min au plus. Les autres requêtes
+         * gardent 60 s, pour voir vite un serveur injoignable.
+         */
+        internal fun responseTimeoutSeconds(method: String, length: Long): Int? = when (method) {
+            "PUT", "MOVE" -> (300 + length.coerceAtLeast(0) / 20_000_000).coerceAtMost(1_800).toInt()
+            else -> null
+        }
+
+        private val responseTimeout = Interceptor { chain ->
+            val req = chain.request()
+            val s = responseTimeoutSeconds(req.method, req.body?.contentLength() ?: 0)
+            (if (s != null) chain.withReadTimeout(s, TimeUnit.SECONDS) else chain).proceed(req)
+        }
+
         private fun segments(path: String?): List<String> =
-            path?.replace('\\', '/')?.split('/')?.filter { it.isNotEmpty() && it != "." }?.also { s ->
+            path?.split('/')?.filter { it.isNotEmpty() && it != "." }?.also { s ->
                 if (s.any { it == ".." }) throw StorageException(StorageError.NameNotAllowed(path))
             } ?: emptyList()
 
