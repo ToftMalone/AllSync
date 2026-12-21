@@ -79,7 +79,7 @@ internal fun CustomIntervalFields(
         FilledField(
             value = text,
             onValueChange = { v -> onText(v.filterNot { it.isWhitespace() }.take(6)) },
-            label = stringResource(R.string.create_interval_every),
+            label = stringResource(if (unit == IntervalUnit.Days) R.string.create_interval_every_days else R.string.create_interval_every),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
             // Le dialogue est déjà sur `surfaceContainerHigh`, le fond habituel des champs.
