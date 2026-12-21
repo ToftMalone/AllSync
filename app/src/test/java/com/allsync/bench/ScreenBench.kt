@@ -62,6 +62,8 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.allsync.ui.screens.onboarding.BienvenueScreen
 import com.allsync.ui.screens.onboarding.OnboardingFlow
@@ -317,6 +319,14 @@ class ScreenBench {
         open(Screen.Nouveau2())
     }
 
+    /** « Réception miroir » choisie au doigt : l'avertissement remonte au-dessus des boutons du bas. */
+    @Test fun nouveau2ReceptionChoisie() =
+        shell("Nouveau2-reception-choisie", interact = { rule.onNodeWithText("Réception miroir").performClick() }) {
+            vm.startDraft(photosDraft())
+            open(Screen.Nouveau1())
+            open(Screen.Nouveau2())
+        }
+
     /** Nouveau job vide : les deux cartes neutres, distant en haut. */
     @Test fun nouveau1Vide() = shell("Nouveau1-vide") {
         vm.startDraft()
@@ -342,6 +352,15 @@ class ScreenBench {
 
     @Test fun historique() = shell("Historique") { selectTab(Tab.History) }
 
+    /** Un très grand texte système : les en-têtes et les lignes s'agrandissent, les puces défilent. */
+    @Test fun historiqueGrandTexte() = shell("Historique-grand-texte", fontScale = 2f) { selectTab(Tab.History) }
+
+    @Test fun dossierGrandTexte() = shell("Dossier-grand-texte", fontScale = 2f) {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+        open(Screen.Dossier(Side.Remote))
+    }
+
     @Test fun stockages() = shell("Stockages") { selectTab(Tab.Storages) }
 
     @Test fun ajoutStockage() = shell("AjoutStockage") {
@@ -366,18 +385,18 @@ class ScreenBench {
     private fun photosDraft(): JobDraft = JobDraft.from(checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS)))
 
     /** Un écran de la coquille : onglets et dock, ou pages ouvertes par [navigate] par-dessus. */
-    private fun shell(name: String, interact: () -> Unit = {}, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
+    private fun shell(name: String, interact: () -> Unit = {}, fontScale: Float = 1f, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
         vm.nav.navigate()
-        shot(name, interact = interact) { MainShell(vm) }
+        shot(name, interact = interact, fontScale = fontScale) { MainShell(vm) }
     }
 
     /** [interact] : touches faites avant la capture (puce de filtre…), une fois l'écran posé. */
-    private fun shot(name: String, settleMs: Long = 2_000, interact: () -> Unit = {}, content: @Composable () -> Unit) {
+    private fun shot(name: String, settleMs: Long = 2_000, interact: () -> Unit = {}, fontScale: Float = 1f, content: @Composable () -> Unit) {
         val activity = rule.activity
         rule.setContent {
             val toaster = remember { Toaster() }
             AllSyncTheme(settings) {
-                CompositionLocalProvider(LocalToaster provides toaster) {
+                CompositionLocalProvider(LocalToaster provides toaster, LocalDensity provides Density(1f, fontScale)) {
                     Box(Modifier.fillMaxSize().background(cs.surface)) { content() }
                 }
             }
