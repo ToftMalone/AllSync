@@ -162,5 +162,6 @@
     <string name="dash_error_busy">%1$s est utilisé par une autre application.</string>
     <string name="dash_error_unsupported">%1$s ne permet pas cette opération.</string>
     <string name="dash_error_protocol">%1$s a répondu par une erreur.</string>
+    <string name="dash_error_redirect">%1$s renvoie vers une autre adresse\u202F: %2$s. Enregistre cette adresse à la place de l’actuelle.</string>
     <string name="dash_error_other">Une erreur est survenue.</string>
 </resources>

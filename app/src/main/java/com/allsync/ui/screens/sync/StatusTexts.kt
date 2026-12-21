@@ -137,6 +137,8 @@ private fun storageErrorText(error: StorageError, capital: String, plain: String
     is StorageError.NameNotAllowed -> stringResource(R.string.dash_error_name, error.path)
     is StorageError.Busy -> stringResource(R.string.dash_error_busy, error.path)
     is StorageError.Unsupported -> stringResource(R.string.dash_error_unsupported, capital)
-    is StorageError.Protocol -> stringResource(R.string.dash_error_protocol, capital)
+    is StorageError.Protocol ->
+        if (error.redirect != null) stringResource(R.string.dash_error_redirect, capital, error.redirect)
+        else stringResource(R.string.dash_error_protocol, capital)
     is StorageError.Io -> stringResource(R.string.dash_error_other)
 }

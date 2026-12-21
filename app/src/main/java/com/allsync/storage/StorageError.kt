@@ -96,8 +96,11 @@ sealed interface StorageError {
     /** Opération que ce protocole ou ce serveur ne sait pas faire. */
     data class Unsupported(val operation: String) : StorageError
 
-    /** Réponse inattendue du serveur (code FTP, statut HTTP, statut SMB) : [detail] pour le journal. */
-    data class Protocol(val detail: String) : StorageError {
+    /**
+     * Réponse inattendue du serveur (code FTP, statut HTTP, statut SMB) : [detail] pour le journal. [redirect] : adresse
+     * vers laquelle un serveur WebDAV renvoie, que l'utilisateur doit enregistrer à la place de la sienne.
+     */
+    data class Protocol(val detail: String, val redirect: String? = null) : StorageError {
         override val transient get() = true
     }
 
