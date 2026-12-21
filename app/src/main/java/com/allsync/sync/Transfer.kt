@@ -43,24 +43,34 @@ internal object Sha256 {
 
 /**
  * Le flux lu à la source pendant une copie : compte les octets, calcule l'empreinte si demandé, et respecte la pause et
- * l'arrêt tous les 1 Mio (docs/spec/etape2.md §5.1, étape 7). La lecture étant bloquante (dans `upload`), la pause
- * attend ici sur le fil d'entrée/sortie.
+ * l'arrêt tous les 1 Mio (docs/spec/etape2.md §5.1, étape 7). La lecture étant bloquante (dans `upload`), une courte
+ * pause attend ici sur le fil d'entrée/sortie ; au-delà de [maxPauseMs], le serveur finirait par couper le transfert
+ * laissé ouvert : on l'arrête nous-mêmes ([pausedTooLong]).
  */
 internal class TransferInputStream(
     input: InputStream,
     private val digest: MessageDigest?,
     private val job: Job?,
     private val paused: StateFlow<Boolean>?,
+    private val maxPauseMs: Long,
     private val onBytes: (Long) -> Unit,
 ) : FilterInputStream(input) {
     var count: Long = 0
         private set
     private var sinceCheck = 0L
 
+    /** La pause dure trop pour garder un transfert ouvert : la lecture a échoué exprès, la copie reprendra après. */
+    @Volatile
+    var pausedTooLong = false
+        private set
+
     private fun check() {
         if (job != null && !job.isActive) throw CancellationException("arrêt")
         if (paused != null) {
+            val since = System.nanoTime()
             while (paused.value) {
+                if (System.nanoTime() - since >= maxPauseMs * 1_000_000) pausedTooLong = true
+                if (pausedTooLong) throw StorageException(StorageError.Io("pause"))
                 if (job != null && !job.isActive) throw CancellationException("arrêt")
                 Thread.sleep(100)
             }
@@ -78,7 +88,12 @@ internal class TransferInputStream(
         }
     }
 
+    private fun refuseAfterPause() {
+        if (pausedTooLong) throw StorageException(StorageError.Io("pause"))
+    }
+
     override fun read(): Int {
+        refuseAfterPause()
         val b = super.read()
         if (b >= 0) {
             digest?.update(b.toByte())
@@ -88,6 +103,7 @@ internal class TransferInputStream(
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        refuseAfterPause()
         if (count == 0L) check()
         val n = super.read(b, off, len)
         if (n > 0) {

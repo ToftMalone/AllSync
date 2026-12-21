@@ -566,7 +566,11 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(interrupted.id, out.runId)
         assertEquals(RunState.Success, out.state)
         assertEquals(big, dst.read("/Backup/big.bin"))
-        assertEquals(listOf("/Photos/big.bin" to 4000L), hooks.reads.toList())
+        // La fin du temporaire est comparée à la source, puis la copie continue après.
+        assertEquals(
+            listOf("/Photos/big.bin" to 0L, "/Backup/.big.bin.allsync-part" to 0L, "/Photos/big.bin" to 4000L),
+            hooks.reads.toList(),
+        )
         assertTrue(dst.files.keys.none { it.endsWith(".allsync-part") })
         val r = run(out.runId)
         assertEquals(2, r.sent)

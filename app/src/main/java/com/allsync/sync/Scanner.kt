@@ -2,9 +2,11 @@ package com.allsync.sync
 
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageClient
+import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -23,6 +25,7 @@ internal class Scanner(
     private val filter: GlobFilter,
     private val caseInsensitive: Boolean,
     parallelism: Int,
+    private val maxEntries: Int = MAX_ENTRIES,
     private val onEntry: () -> Unit = {},
 ) {
     private val permits = Semaphore(parallelism.coerceAtLeast(1))
@@ -33,6 +36,8 @@ internal class Scanner(
 
     private val notFollowed = ConcurrentLinkedQueue<String>()
     private val undecodable = ConcurrentLinkedQueue<String>()
+    private val folders = ConcurrentLinkedQueue<String>()
+    private val seen = AtomicInteger()
 
     /** Les sous-dossiers qui n'ont pas pu être lus (chemins relatifs). */
     val unreadableDirs: List<String> get() = unreadable.toList()
@@ -45,6 +50,8 @@ internal class Scanner(
             val key = StoragePaths.matchKey(item.rel, caseInsensitive)
             if (items.putIfAbsent(key, item) != null) duplicates += item.rel
         }
+        val realFolders = HashMap<String, String>()
+        folders.sorted().forEach { realFolders.putIfAbsent(StoragePaths.matchKey(it, caseInsensitive), it) }
         return SideScan(
             items = items,
             ignored = ignored.map { StoragePaths.matchKey(it, caseInsensitive) }.toSet(),
@@ -53,6 +60,7 @@ internal class Scanner(
             unreadable = unreadable.toList(),
             notFollowed = notFollowed.toSet(),
             undecodable = undecodable.toSet(),
+            folders = realFolders,
         )
     }
 
@@ -71,6 +79,7 @@ internal class Scanner(
                 if (name.isEmpty() || name == "." || name == "..") continue
                 val childRel = if (rel.isEmpty()) name else "$rel/$name"
                 onEntry()
+                if (seen.incrementAndGet() > maxEntries) throw tooBig("plus de $maxEntries éléments")
                 // Existe, mais le client ne sait ni le suivre ni le nommer : inconnu, surtout pas « supprimé ».
                 if (e.skipped != null) {
                     when {
@@ -87,6 +96,9 @@ internal class Scanner(
                 }
                 if (GlobFilter.isMediaStoreHidden(name)) continue
                 if (e.isDirectory) {
+                    // Arbre qui boucle ou inventé par le serveur : tout s'arrête (surtout pas une liste incomplète).
+                    if (childRel.count { it == '/' } >= MAX_DEPTH || childRel.length > MAX_PATH) throw tooBig(childRel.take(200))
+                    folders += childRel
                     if (filter.isExcluded(childRel, true)) {
                         ignored += childRel
                         continue
@@ -98,5 +110,16 @@ internal class Scanner(
                 }
             }
         }
+    }
+
+    private fun tooBig(what: String) = StorageException(StorageError.Unsupported("parcours abandonné, dossier trop grand ou en boucle : $what"))
+
+    companion object {
+        /** Dossiers imbriqués au plus, et longueur d'un chemin relatif : bien au-delà d'un vrai classement. */
+        const val MAX_DEPTH = 100
+        const val MAX_PATH = 4096
+
+        /** Éléments par côté : au-delà, la mémoire du téléphone ne suffirait plus. */
+        const val MAX_ENTRIES = 1_000_000
     }
 }

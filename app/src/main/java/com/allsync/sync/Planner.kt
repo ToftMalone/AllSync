@@ -33,6 +33,8 @@ internal data class SideScan(
     val notFollowed: Set<String> = emptySet(),
     /** Comme [notFollowed], pour un nom que le stockage n'a pas su décoder : en plus, signalé comme erreur de fichier. */
     val undecodable: Set<String> = emptySet(),
+    /** Tous les dossiers vus, filtrés ou non : clé de comparaison → chemin relatif réel. */
+    val folders: Map<String, String> = emptyMap(),
 ) {
     /** Chemins dont le contenu est inconnu de ce côté. */
     val unknown: Set<String> get() = unreadable.toSet() + notFollowed + undecodable

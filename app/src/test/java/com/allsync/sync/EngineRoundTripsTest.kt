@@ -80,20 +80,49 @@ class EngineRoundTripsTest : EngineTestBase() {
     }
 
     @Test
-    fun `fichier apparu a destination pendant l'envoi - mis de cote en version, jamais ecrase`() {
-        src.write("/Photos/a.txt", "source", t1)
-        val id = job(SyncMethod.SendOnly, keepVersions = 5)
-        hooks.upload = { c, path, stream, _, _ ->
-            dst.write("/Backup/a.txt", "apparu", t1 + 1) // créé par quelqu'un d'autre pendant l'envoi
-            c.upload(path, stream)
+    fun `fichier apparu a destination pendant l'envoi - conflit, rien n'est ecrase, meme sans versions`() {
+        for (keep in listOf(0, 5)) {
+            tearDownBase()
+            setUpBase()
+            src.write("/Photos/a.txt", "source", t1)
+            val id = job(SyncMethod.SendOnly, keepVersions = keep)
+            hooks.upload = { c, path, stream, _, _ ->
+                dst.write("/Backup/a.txt", "apparu", t1 + 3_600_000) // créé par quelqu'un d'autre pendant l'envoi
+                c.upload(path, stream)
+            }
+            val out = sync(id)
+            assertEquals(RunState.Conflicts, out.state)
+            assertEquals("apparu", dst.read("/Backup/a.txt"))
+            assertEquals("a.txt", conflicts(id).single().path)
+            assertTrue(dst.files.keys.none { "allsync" in it })
         }
-        val out = sync(id)
-        assertEquals(RunState.Success, out.state)
-        assertEquals("source", dst.read("/Backup/a.txt"))
-        val kept = versions(dst, "/Backup")
-        assertEquals(1, kept.size)
-        assertEquals("apparu", dst.files["/Backup/.allsync/versions/" + kept.single()]!!.bytes.decodeToString())
-        assertTrue(dst.files.keys.none { it.endsWith(".allsync-part") || "allsync-swap" in it })
+    }
+
+    @Test
+    fun `fichier modifie a destination pendant l'envoi - conflit, sauf en Miroir ou l'autre version est gardee`() {
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendOnly, SyncMethod.SendMirror)) {
+            tearDownBase()
+            setUpBase()
+            hooks.upload = null
+            src.write("/Photos/a.txt", "v1", t1)
+            val id = job(method, keepVersions = if (method.isMirror) 5 else 0)
+            sync(id)
+            src.write("/Photos/a.txt", "v2", t1 + 3_600_000)
+            hooks.upload = { c, path, stream, _, _ ->
+                dst.write("/Backup/a.txt", "NAS", t1 + 7_200_000)
+                c.upload(path, stream)
+            }
+            val out = sync(id)
+            if (method.isMirror) {
+                assertEquals(RunState.Success, out.state)
+                assertEquals("v2", dst.read("/Backup/a.txt"))
+                assertEquals("NAS", dst.read("/Backup/.allsync/versions/" + versions(dst, "/Backup").single()))
+            } else {
+                assertEquals(RunState.Conflicts, out.state)
+                assertEquals("NAS", dst.read("/Backup/a.txt"))
+                assertEquals("v2", src.read("/Photos/a.txt"))
+            }
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.allsync.sync
 
 import com.allsync.data.model.ActivityItem
 import com.allsync.data.model.Conflict
+import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
 import com.allsync.storage.RemoteEntry
@@ -152,6 +153,9 @@ data class PlannedAction(
     val alreadyCopied: Boolean = false,
 )
 
+/** Un élément laissé de côté par le parcours et signalé (dossier illisible, doublon de casse, nom illisible…). */
+data class ScanNote(val path: String, val kind: FileErrorKind, val message: String)
+
 /**
  * Le résultat d'une analyse.
  *
@@ -187,6 +191,14 @@ data class SyncPlan(
     /** Fichiers vus côté distant, et premier passage du job : pour le garde-fou quand le plan est réutilisé. */
     val destinationFiles: Int = -1,
     val firstSync: Boolean = false,
+    /** Ce que le parcours n'a pas pu prendre : écrit comme erreurs de fichier quand le plan est exécuté. */
+    val notes: List<ScanNote> = emptyList(),
+    /**
+     * Dossiers vus de chaque côté, clé de comparaison → chemin relatif réel : un nouveau fichier va dans le dossier qui
+     * existe déjà, même écrit avec une autre casse ou une autre forme Unicode (« photos » pour « Photos »).
+     */
+    val sourceFolders: Map<String, String> = emptyMap(),
+    val destinationFolders: Map<String, String> = emptyMap(),
 ) {
     /** Fichiers à transférer (« À copier »), déplacements compris. */
     val toCopy: Int

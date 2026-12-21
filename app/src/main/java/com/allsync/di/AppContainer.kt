@@ -1,7 +1,9 @@
 package com.allsync.di
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Environment
+import android.provider.Settings
 import com.allsync.R
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.RealRepository
@@ -87,7 +89,13 @@ open class DefaultAppContainer(
         )
     }
 
-    override val engine: SyncEngine by lazy { DefaultSyncEngine(database, storageClients) }
+    override val engine: SyncEngine by lazy { DefaultSyncEngine(database, storageClients, installId = installId()) }
+
+    /** Il ne sort que haché avec le job, dans le nom des fichiers temporaires (deux téléphones, un même dossier). */
+    @SuppressLint("HardwareIds")
+    private fun installId(): String =
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+
     override val registry by lazy { RunRegistry() }
 
     // Lot D : notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs).

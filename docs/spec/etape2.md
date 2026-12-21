@@ -340,6 +340,12 @@ le téléphone) est refusé sans créer d'exécution.
 8. **Finalizing** : purge des versions au-delà de `keepVersions`, `pruneItems`, état final (§5.10), `jobs.setLastRun`,
    `runs` terminé, retour `SyncOutcome`.
 
+   Parcours borné (100 dossiers imbriqués, 4096 caractères de chemin, 1 000 000 d'éléments par côté) : au-delà, la synchro
+   échoue sans rien toucher, jamais une liste incomplète.
+
+Une exécution du plan de l'Analyse signale les mêmes éléments laissés de côté (`SyncPlan.notes` : dossiers illisibles,
+doublons de casse, noms illisibles) que si elle avait fait le parcours elle-même.
+
 ### 5.2 Classement d'un chemin (comparaison à trois points)
 
 Pour chaque clé : `S` = entrée source, `D` = entrée destination, `B` = état de base (`job_file_state`).
@@ -458,6 +464,9 @@ l'utilisateur qui décide, la copie dans l'autre sens est alors autorisée), `Bo
 conflit (sauf fichier contre dossier). Un conflit appliqué est supprimé de la table ; un conflit dont les deux
 côtés sont redevenus identiques aussi.
 
+Un choix ne vaut que pour ce qui était affiché : si la raison du conflit ou la taille / la date / l'existence d'une des
+deux versions a changé depuis, il est oublié et le conflit revient « À trancher » (ou à la politique du job).
+
 ### 5.6 Ordre du plan
 1. `MkdirOn*` (parents d'abord) ; 2. `KeepBoth` ; 3. copies `CopyTo*` (petits fichiers d'abord ? non : ordre des
 chemins, pour un journal lisible) ; 4. `Delete*` de fichiers ; 5. `Delete*` de dossiers (enfants d'abord) ;
@@ -467,17 +476,25 @@ chemins, pour un journal lisible) ; 4. `Delete*` de fichiers ; 5. `Delete*` de d
 
 Copie de `rel` de X vers Y :
 1. Revérifier X (`stat`) : taille/date ≠ celles du plan (`expected_modified`) → l'action est replanifiée à la prochaine
-   exécution (Skipped, pas d'erreur) ; revérifier Y : changé depuis l'analyse → Skipped + conflit.
-2. `mkdirs(parent)` côté Y.
-3. Temporaire `parent/.<nom>.allsync-part` (nom tronqué si > `maxNameBytes`) ; `upload(temp, X.openRead(path, offset),
+   exécution (Skipped, pas d'erreur) ; revérifier Y : changé depuis l'analyse → Skipped + conflit. Sur un nouvel essai, Y
+   peut aussi être ce que l'essai précédent y a mis (réponse du renommage perdue : même taille et date que notre
+   temporaire, qui n'existe plus) → fait.
+2. `mkdirs(parent)` côté Y. Le dossier garde le nom qu'il a déjà côté Y s'il n'en diffère que par la casse ou la forme
+   Unicode. Vers le téléphone, un fichier de plus de 16 Mio qui ne tient pas (avec 16 Mio de marge) est refusé
+   (`NoSpace`) sans rien écrire et sans compter dans les trois `NoSpace` de suite du §5.8.
+3. Temporaire `parent/.<nom>.<marque>.allsync-part` (`<marque>` = 8 chiffres hexadécimaux tirés de l'installation et du
+   job, toujours les mêmes ; nom tronqué si > `maxNameBytes`) ; `upload(temp, X.openRead(path, offset),
    append = offset > 0)` ; checkpoint `run_items.temp_path`/`bytes_done` toutes les 4 Mio.
+   Plus de place → le temporaire partiel est supprimé.
 4. Vérifier : taille du temporaire = taille source ; avec `compareByHash`, SHA-256 calculé pendant la lecture =
    relecture du temporaire (sinon on se fie à la taille).
 5. `setModified(temp, X.modifiedAt)` (si `capabilities.setModified`) ; sinon on mémorisera la date relue.
+   Y créé ou modifié par quelqu'un d'autre pendant l'envoi → temporaire supprimé, Skipped + conflit, rien n'est écrasé
+   (sauf en Miroir, où l'autre version est remplacée et gardée comme au point 6).
 6. Si Y existe et `keepVersions > 0` : `rename(Y, .allsync/versions/<rel>/<nom>.<AAAAMMJJ-HHmmss>.<ext>)` (dossiers
    créés au besoin) ; si `keepVersions = 0` : rien n'est gardé (c'est le choix de l'utilisateur).
 7. Remplacement : `rename(temp, final, replace = true)` si `atomicReplace` (ou si le final n'existe plus) ; sinon
-   échange en trois temps : `rename(final, .allsync-swap-<rand>)` → `rename(temp, final)` → `delete(swap)` (en cas
+   échange en trois temps : `rename(final, .allsync-swap-<marque>.<rand>-<nom>)` → `rename(temp, final)` → `delete(swap)` (en cas
    d'échec au 2ᵉ temps, on remet `swap` à sa place).
 8. `stat(final)` ; écrire `job_file_state` avec les deux côtés (date relue côté Y si setModified a échoué).
 
@@ -488,8 +505,17 @@ Skipped, rien de forcé). Puis `deleteTree` de l'état.
 Versions : `.allsync/versions/<rel>/` à la racine **du côté écrit** ; on en garde au plus `keepVersions` par fichier
 (les plus anciennes supprimées en Finalizing) ; elles ne sont jamais synchronisées (exclues des deux côtés).
 
+Restes (`…allsync-part`, `.allsync-swap-*`) : ceux de ce job (même marque) sont nettoyés ou remis en place tout de suite.
+Ceux d'un autre job, d'un autre téléphone ou d'une version 0.4 sont peut-être en cours d'écriture : un temporaire n'est
+supprimé que s'il est plus vieux de 7 jours que le fichier le plus récent du même stockage et n'a pas bougé pendant l'exécution ;
+un original mis de côté n'est remis que s'il manque encore après 5 s. Un original qui n'a pas pu être remis est traité
+comme inconnu, jamais comme supprimé. « … puis supprimer » : un temporaire dont le fichier n'est plus d'aucun côté est
+peut-être la dernière copie (coupure de courant) ; il est gardé, et signalé s'il est de ce job.
+
 ### 5.8 Erreurs pendant la synchro
-- Erreur `connectionLevel` → arrêt, `Failed` (le reste reste Pending → reprise possible si `transient`).
+- Erreur `connectionLevel` → arrêt, `Failed`. Stockage injoignable : les copies commencées
+  restent notées avec leur temporaire, et la synchro suivante (nouvelle exécution, nouvelle analyse ; mêmes réglages,
+  moins de 24 h) les continue. L'échec nomme toujours le stockage distant, qu'il soit lu ou écrit.
 - Erreur de fichier (NotFound, AccessDenied, NoSpace sur un fichier, NameNotAllowed, Busy…) → `run_items.Failed`
   avec `FileErrorKind`, `errors++`, on continue. `NoSpace` 3 fois de suite → arrêt `Failed(NoSpace)`.
 - Erreur transitoire (`Io`, `Protocol`, `Busy`) : 2 nouveaux essais (1 s puis 5 s) avant Failed.
@@ -497,6 +523,8 @@ Versions : `.allsync/versions/<rel>/` à la racine **du côté écrit** ; on en 
 
 ### 5.9 Reprise, pause, annulation
 - **Pause** : `RunControl.checkpoint()` suspend ; `runs.state = Paused`. La pause ne libère pas le job UIDT (simple).
+  Au milieu d'un fichier, au bout de 20 s, le transfert est fermé (le serveur finirait par le couper) ; à la reprise, la
+  copie continue le temporaire si les deux côtés le permettent, sinon recommence, sans compter comme une erreur.
 - **Arrêt utilisateur** : l'exécutant appelle `registry.requestStop(jobId, User)` puis annule la coroutine ; le moteur,
   dans `finally` / `withContext(NonCancellable)`, passe la ligne en `Cancelled`, garde les fichiers déjà copiés et leur
   état, laisse le `.allsync-part` (supprimé au prochain passage).
@@ -504,7 +532,9 @@ Versions : `.allsync/versions/<rel>/` à la racine **du côté écrit** ; on en 
 - **Processus tué** : la ligne reste `Running` ; au démarrage suivant elle est traitée comme `Interrupted`.
 - **Reprise** (`SyncEngine.run` voit une exécution non finie du job) : même `run_id`, état `Running`, trigger d'origine
   conservé ; reconnexion, puis on ne rejoue que les `run_items` Pending (chacun revérifié au 5.7-1) ; un `temp_path`
-  avec `bytes_done > 0` reprend en ajout si `resumeRead` (X) et `resumeWrite` (Y), sinon recommence. Les Done ne sont
+  avec `bytes_done > 0` reprend en ajout si `resumeRead` (X) et `resumeWrite` (Y) et que ses 16
+  derniers Mio sont ceux de la source, sinon recommence. Un plan confirmé depuis l'Analyse remplace l'exécution
+  interrompue (Cancelled), dont il reprend les temporaires. Les Done ne sont
   pas refaits (l'état est déjà écrit). Pas de rescan complet à la reprise (gain de temps) ; le prochain passage normal
   rattrapera ce qui a changé entre-temps.
 

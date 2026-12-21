@@ -47,18 +47,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Le moteur de l'app (lot C, docs/spec/etape2.md §5). Signature du constructeur figée (AppContainer) ; [retryDelaysMs]
- * (délais des nouveaux essais d'un fichier après une erreur passagère) n'existe que pour les tests.
+ * Le moteur de l'app (lot C, docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier après une
+ * erreur passagère) et [maxOpenPauseMs] n'existent que pour les tests.
  *
  * @param db jobs, stockages, état de la dernière synchro, exécutions, conflits.
  * @param clients ouvre un client par côté (deux clients distincts même si les deux côtés sont le même stockage).
  * @param clock heure courante en ms epoch (figée dans les tests).
+ * @param installId identifiant stable de cette installation : avec le job, il marque les fichiers temporaires, pour ne pas
+ *   toucher à ceux qu'un autre job ou un autre téléphone est en train d'écrire au même endroit. Vide = pas de marque.
+ * @param maxOpenPauseMs au-delà, une pause au milieu d'un fichier ferme le transfert, repris ensuite.
  */
 class DefaultSyncEngine(
     private val db: AllSyncDatabase,
     private val clients: StorageClientFactory,
     private val clock: () -> Long = System::currentTimeMillis,
     private val retryDelaysMs: List<Long> = listOf(1_000L, 5_000L),
+    private val installId: String = "",
+    private val maxOpenPauseMs: Long = 20_000L,
 ) : SyncEngine {
 
     // ---- API ----------------------------------------------------------------------------------------------------
@@ -101,6 +106,8 @@ class DefaultSyncEngine(
         val job: JobEntity,
         val sourceEntity: StorageEntity,
         val destinationEntity: StorageEntity,
+        /** Marque des fichiers temporaires de ce job sur ce téléphone (vide = aucune). */
+        val tag: String,
     ) {
         val source: Storage = sourceEntity.toModel()
         val destination: Storage = destinationEntity.toModel()
@@ -130,7 +137,7 @@ class DefaultSyncEngine(
         val job = db.jobs().get(jobId) ?: return null
         val src = db.storages().get(job.localStorageId) ?: return null
         val dst = db.storages().get(job.remoteStorageId) ?: return null
-        return Setup(job, src, dst)
+        return Setup(job, src, dst, ownerTag(installId, job.id))
     }
 
     /** Un côté du job : son stockage, son client, sa racine. */
@@ -184,7 +191,13 @@ class DefaultSyncEngine(
             runCatching { src.client.close() }
             throw e
         }
-        return Session(setup, src, dst)
+        return try {
+            Session(setup, src, dst)
+        } catch (e: Throwable) {
+            runCatching { src.client.close() }
+            runCatching { dst.client.close() }
+            throw e
+        }
     }
 
     private suspend fun connect(storage: Storage, root: String, kind: FileComparator.SideKind, mark: Boolean): Side {
@@ -228,7 +241,52 @@ class DefaultSyncEngine(
         val dstHashes: Map<String, String>,
         /** Aucun état connu : premier passage du job. */
         val firstSync: Boolean,
+        /** Temporaires trouvés du côté que le job écrit. */
+        val leftovers: List<Leftover>,
     )
+
+    /**
+     * Un `…allsync-part` trouvé par le parcours.
+     *
+     * @property own il porte la marque de ce job.
+     * @property old bien plus ancien que le fichier le plus récent de ce stockage (jamais l'heure du téléphone).
+     * @property onlyCopy « … puis supprimer » seulement : plus aucun côté n'a le fichier dont c'est le temporaire. Il
+     *   est peut-être complet (renommage perdu dans une coupure de courant, original déjà supprimé) : on le garde.
+     */
+    private class Leftover(val side: Side, val item: ScanItem, val own: Boolean, val old: Boolean, val onlyCopy: Boolean)
+
+    private fun leftoversOf(session: Session, side: Side, scan: SideScan, other: SideScan): List<Leftover> {
+        val setup = session.setup
+        val parts = scan.leftovers.filter { StoragePaths.name(it.rel).endsWith(GlobFilter.PART_SUFFIX) }
+        if (parts.isEmpty()) return emptyList()
+        val newest = (scan.items.values + scan.leftovers).mapNotNull { it.entry.modifiedAt }.maxOrNull()
+        fun present(rel: String) = session.key(rel).let { k -> listOf(scan, other).any { k in it.items || k in it.ignored } }
+        return parts.map { p ->
+            val name = StoragePaths.name(p.rel)
+            val owner = tempOwner(name)
+            val parent = p.rel.substringBeforeLast('/', "")
+            val target = tempTarget(name)
+            val onlyCopy = setup.method.deletesAfterTransfer && if (target != null) {
+                !present(if (parent.isEmpty()) target else "$parent/$target")
+            } else {
+                // Nom raccourci : on cherche le fichier qui donnerait ce temporaire.
+                listOf(scan, other).none { s ->
+                    s.items.values.any { tempName(StoragePaths.name(it.rel), side.caps.maxNameBytes, owner) == name }
+                }
+            }
+            val date = p.entry.modifiedAt
+            Leftover(side, p, owner == setup.tag, date != null && newest != null && newest - date > FOREIGN_TEMP_AGE_MS, onlyCopy)
+        }
+    }
+
+    /** Doublons de casse, dossiers et noms illisibles d'un côté, à signaler comme erreurs de fichier (§12, Q18-19). */
+    private fun scanNotes(scan: SideScan, side: Side): List<ScanNote> {
+        val where = side.storage.name
+        return scan.duplicates.map {
+            ScanNote(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
+        } + scan.unreadable.map { ScanNote(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") } +
+            scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") }
+    }
 
     private suspend fun buildPlan(session: Session, dryRun: Boolean, progress: Progress, started: Long): PlanResult {
         val setup = session.setup
@@ -365,7 +423,11 @@ class DefaultSyncEngine(
             if (!isDir && (c.source != null || c.destination != null)) compared++
             val usesPolicy = Decisions.usesPolicy(c.situation, setup.method)
             val row = conflictRows[c.key]
-            val choice = if (usesPolicy) row?.choice?.let { enumOr(it, ConflictChoice.Both) } else null
+            // Un choix ne vaut que pour les versions montrées à l'utilisateur : sinon le conflit est de nouveau à trancher.
+            val stale = row?.choice != null && !(row.reason == c.situation.conflictReason.name &&
+                seen(row, c.source?.entry, c.destination?.entry, session))
+            if (stale) unapplicable += c.key
+            val choice = if (usesPolicy && !stale) row?.choice?.let { enumOr(it, ConflictChoice.Both) } else null
             var type = Decisions.decide(c.situation, setup.method, isDir, setup.policy, choice, c.newer)
             // « … puis supprimer » ne garde pas d'état : ce qui n'est pas déplacé est oublié.
             if (setup.method.deletesAfterTransfer && c.base != null && (type == null || type == ActionType.RecordState)) {
@@ -406,6 +468,15 @@ class DefaultSyncEngine(
             entity.copy(id = if (row != null) row.id else id).toModel()
         }
 
+        // Restes à nettoyer : seulement du côté que ce job écrit.
+        val leftovers = (if (setup.writesSource) leftoversOf(session, session.src, srcItems, dstScan) else emptyList()) +
+            (if (setup.writesDestination) leftoversOf(session, session.dst, dstScan, srcItems) else emptyList())
+        val notes = scanNotes(srcItems, session.src) + scanNotes(dstScan, session.dst) +
+            leftovers.filter { it.own && it.onlyCopy }.map {
+                ScanNote(it.item.rel, FileErrorKind.Other,
+                    "copie interrompue gardée : ce fichier n'est plus d'aucun côté (${it.side.storage.name})")
+            }
+
         val plan = SyncPlan(
             jobId = jobId,
             createdAt = clock(),
@@ -423,8 +494,19 @@ class DefaultSyncEngine(
             pendingRecovery = pendingRecovery,
             destinationFiles = dstScan.fileCount,
             firstSync = base.isEmpty(),
+            notes = notes,
+            sourceFolders = srcItems.folders,
+            destinationFolders = dstScan.folders,
         )
-        return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty())
+        return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty(), leftovers = leftovers)
+    }
+
+    /** Les deux versions sont encore celles que la ligne [row] décrit (absence comprise). */
+    private fun seen(row: ConflictEntity, source: RemoteEntry?, destination: RemoteEntry?, session: Session): Boolean {
+        fun same(e: RemoteEntry?, size: Long?, modified: Long?, side: Side) = if (e == null) size == null else
+            size == e.size && (e.isDirectory || FileComparator.sameTime(e.modifiedAt, modified, side.caps.mtimeToleranceMs))
+        return same(source, row.srcSize, row.srcModified, session.src) &&
+            same(destination, row.dstSize, row.dstModified, session.dst)
     }
 
     /** Le côté dont la racine peut être créée au premier passage : celui qui reçoit (le distant à double sens). */
@@ -461,20 +543,46 @@ class DefaultSyncEngine(
      * Un `.allsync-swap-<n>-<nom>` est l'original mis de côté pendant un remplacement : s'il n'y a plus de `<nom>`,
      * le remplacement a été coupé avant la fin et on remet l'original ; sinon il devient une ancienne version (ou est
      * supprimé sans versions gardées).
+     *
+     * Celui d'un autre job ou d'un autre téléphone est peut-être un remplacement en train de se faire : on ne remet
+     * l'original que s'il manque encore après une attente, et on ne range rien d'autre. Un original qui ne peut pas être
+     * remis est marqué inconnu : il existe encore, il ne faut pas le prendre pour supprimé.
      */
     private suspend fun recoverSwaps(session: Session, side: Side, scan: SideScan): SideScan {
         val swaps = swapsOf(scan)
         if (swaps.isEmpty()) return scan
         val items = HashMap(scan.items)
         val unknown = UnknownKeys(scan.unknown.map { session.key(it) })
+        val held = HashSet<String>()
+        var waited = false
         for (swap in swaps) {
             val rel = swapTarget(swap.rel) ?: continue
             val key = session.key(rel)
             if (key in unknown) continue
+            val owner = swapOwner(StoragePaths.name(swap.rel))
+            val own = owner.isEmpty() || owner == session.setup.tag
+            fun found(e: RemoteEntry) {
+                if (items[key] == null && session.filter.accepts(rel, e.isDirectory)) items[key] = ScanItem(rel, e)
+            }
             try {
-                if (items[key] == null && side.client.stat(side.abs(rel)) == null) {
+                var there = items[key]?.entry ?: side.client.stat(side.abs(rel))
+                if (there == null && !own) {
+                    if (!waited) delay(retryDelaysMs.lastOrNull() ?: 0)
+                    waited = true
+                    there = side.client.stat(side.abs(rel))
+                    // Ni l'original ni son remplaçant : l'autre exécution est encore en train d'écrire.
+                    if (there == null && side.client.stat(side.abs(swap.rel)) == null) {
+                        held += rel
+                        continue
+                    }
+                }
+                // Mis en place depuis le parcours : présent, pas supprimé.
+                there?.let(::found)
+                if (there == null) {
                     side.client.rename(side.abs(swap.rel), side.abs(rel))
-                    side.client.stat(side.abs(rel))?.let { if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, it) }
+                    side.client.stat(side.abs(rel))?.let(::found)
+                } else if (!own) {
+                    continue
                 } else if (session.setup.keepVersions > 0) {
                     moveToVersions(side, rel, swap.entry)
                 } else {
@@ -482,9 +590,10 @@ class DefaultSyncEngine(
                 }
             } catch (e: StorageException) {
                 if (e.error.connectionLevel) throw e
+                if (items[key] == null) held += rel
             }
         }
-        return scan.copy(items = items, leftovers = scan.leftovers - swaps.toSet())
+        return scan.copy(items = items, leftovers = scan.leftovers - swaps.toSet(), notFollowed = scan.notFollowed + held)
     }
 
     /** Analyse à blanc : ce que [recoverSwaps] remettrait en place, sans rien toucher. Renvoie [scan] s'il n'y a rien. */
@@ -614,6 +723,9 @@ class DefaultSyncEngine(
     /** Un arrêt de toute l'exécution pendant les transferts. */
     private class FatalError(val failure: RunFailure) : Exception(failure.toString())
 
+    /** La copie en cours a été arrêtée par une longue pause : à refaire (ou à continuer) après la reprise. */
+    private class PausedCopy : Exception("pause")
+
     private inner class Execution(
         private val setup: Setup,
         private val request: SyncRequest,
@@ -637,14 +749,27 @@ class DefaultSyncEngine(
          * [copyFile] quand l'envoi échoue.
          */
         private val knownDirs = HashSet<Pair<FileComparator.SideKind, String>>()
+        /** Dossiers réels de chaque côté : clé de comparaison → chemin relatif (voir [SyncPlan.sourceFolders]). */
+        private val folders = FileComparator.SideKind.entries.associateWith { HashMap<String, String>() }
+        /** Octets envoyés par cette exécution dans chaque temporaire : un nouvel essai continue au lieu de recommencer. */
+        private val sentTemps = HashMap<Pair<FileComparator.SideKind, String>, Long>()
+        /** Ce que cette exécution allait mettre en place sous chaque nom final (entrée du temporaire, empreinte). */
+        private val placing = HashMap<Pair<FileComparator.SideKind, String>, Pair<RemoteEntry, String?>>()
         private val errorKinds = HashMap<FileErrorKind, Int>()
         private var noSpaceStreak = 0
+        /** Exécution coupée par une perte de connexion dont on reprend les temporaires. */
+        private var cutRunId: Long? = null
+        /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
+        private var planWritten = false
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
         private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
         suspend fun execute(): SyncOutcome {
             val started = clock()
-            val resumed = takeResumableRun(started)
+            // Un plan que l'utilisateur vient de confirmer remplace l'exécution interrompue ; ses temporaires servent encore.
+            val confirmedPlan = request.plan?.takeIf { it.deletionsConfirmed && request.trigger == RunTrigger.Manual && usable(it) }
+            val carried = ArrayList<RunItemEntity>()
+            val resumed = takeResumableRun(started, replacedBy = confirmedPlan, carried = carried)
             run = resumed?.copy(state = RunState.Running.name, phase = SyncPhase.Connecting.name, errors = 0)
                 ?: RunEntity(
                     jobId = jobId,
@@ -654,13 +779,10 @@ class DefaultSyncEngine(
                     startedAt = started,
                     failureDetail = setup.signature,
                 ).let { it.copy(id = db.runs().insert(it)) }
-            if (resumed != null) {
-                db.runs().upsert(run)
-                resumeTemps = db.runs().items(run.id)
-                    .filter { it.tempPath != null && it.status == ItemStatus.Pending.name }
-                    .associateBy { it.action to it.path }
-                db.runs().deleteItems(run.id)
-            }
+            if (resumed != null) db.runs().upsert(run)
+            if (carried.isNotEmpty()) db.runs().insertItems(carried.map { it.copy(id = 0, runId = run.id) })
+            // Les lignes reprises restent en base jusqu'à l'écriture du nouveau plan : une coupure d'ici là ne perd rien.
+            resumeTemps = (cutRun(started) + pendingTemps(run.id)).associateBy { it.action to it.path }
             progress = Progress(run.id, jobId, run.startedAt, listener, clock).also {
                 it.update { p ->
                     p.copy(
@@ -682,20 +804,44 @@ class DefaultSyncEngine(
         }
 
         /** Exécution non finie du job : reprise si récente et pour les mêmes réglages, sinon abandonnée. */
-        private suspend fun takeResumableRun(now: Long): RunEntity? {
+        private suspend fun takeResumableRun(
+            now: Long,
+            replacedBy: SyncPlan?,
+            carried: MutableList<RunItemEntity>,
+        ): RunEntity? {
             val unfinished = db.runs().unfinished().filter { it.jobId == jobId }.sortedByDescending { it.startedAt }
             var chosen: RunEntity? = null
             for (r in unfinished) {
                 val ok = chosen == null && now - r.startedAt < RESUME_WINDOW_MS && r.failureDetail == setup.signature
-                if (ok) {
+                if (ok && replacedBy == null) {
                     chosen = r
                 } else {
+                    if (ok) carried += pendingTemps(r.id)
                     db.runs().pruneItems(r.id)
                     db.runs().upsert(r.copy(state = RunState.Cancelled.name, endedAt = now, failureDetail = null))
                 }
             }
             return chosen
         }
+
+        private suspend fun pendingTemps(runId: Long): List<RunItemEntity> =
+            db.runs().items(runId).filter { it.tempPath != null && it.status == ItemStatus.Pending.name }
+
+        /**
+         * Les copies commencées par la dernière exécution, si elle a échoué sur une connexion perdue il y a peu et avec les
+         * mêmes réglages. C'est une nouvelle exécution (nouvelle analyse) : seuls ses temporaires sont repris.
+         */
+        private suspend fun cutRun(now: Long): List<RunItemEntity> {
+            val last = setup.job.lastRunId?.let { db.runs().get(it) } ?: return emptyList()
+            if (last.id == run.id || last.jobId != jobId || last.state != RunState.Failed.name) return emptyList()
+            cutRunId = last.id
+            if (last.failureKind != UNREACHABLE || last.failureDetail != setup.signature) return emptyList()
+            return pendingTemps(last.id).filter { now - it.updatedAt < RESUME_WINDOW_MS }
+        }
+
+        /** Le plan de l'écran Analyse peut servir : même job, mêmes réglages, récent. */
+        private fun usable(plan: SyncPlan): Boolean = !plan.pendingRecovery && plan.jobId == jobId &&
+            plan.jobSignature == setup.signature && clock() - plan.createdAt in 0 until SyncPlan.MAX_AGE_MS
 
         private suspend fun body(resuming: Boolean): SyncOutcome {
             // 2. Connexion.
@@ -709,14 +855,10 @@ class DefaultSyncEngine(
             session = s
 
             // 3-5. Analyse (ou plan récent de l'écran Analyse).
-            val reusable = request.plan?.takeIf {
-                !resuming && !it.pendingRecovery && it.jobId == jobId && it.jobSignature == setup.signature &&
-                    clock() - it.createdAt in 0 until SyncPlan.MAX_AGE_MS
-            }
+            val reusable = request.plan?.takeIf { !resuming && usable(it) }
             var srcHashes: Map<String, String> = emptyMap()
             var dstHashes: Map<String, String> = emptyMap()
-            var leftovers: List<Pair<Side, ScanItem>> = emptyList()
-            var notes: List<Triple<String, FileErrorKind, String>> = emptyList()
+            var leftovers: List<Leftover> = emptyList()
             val plan: SyncPlan
             var dstFiles = -1
             var firstSync = false
@@ -745,11 +887,7 @@ class DefaultSyncEngine(
                     dstHashes = r.dstHashes
                     dstFiles = r.dstScan.fileCount
                     firstSync = r.firstSync
-                    // Restes à nettoyer : seulement du côté que ce job écrit.
-                    val srcLeft = if (setup.writesSource) r.srcScan.leftovers else emptyList()
-                    val dstLeft = if (setup.writesDestination) r.dstScan.leftovers else emptyList()
-                    leftovers = srcLeft.map { s.src to it } + dstLeft.map { s.dst to it }
-                    notes = scanNotes(r.srcScan, s.src) + scanNotes(r.dstScan, s.dst)
+                    leftovers = r.leftovers
                     r.srcScan.items.values.forEach { if (it.isDirectory) knowDir(s.src, it.entry.path) }
                     r.dstScan.items.values.forEach { if (it.isDirectory) knowDir(s.dst, it.entry.path) }
                 }
@@ -769,6 +907,9 @@ class DefaultSyncEngine(
             val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual
             if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
 
+            folders.getValue(s.src.kind) += plan.sourceFolders
+            folders.getValue(s.dst.kind) += plan.destinationFolders
+
             // 6. Le plan dans run_items.
             try {
                 ensureSetupCurrent()
@@ -779,9 +920,12 @@ class DefaultSyncEngine(
             val work = plan.actions.filter {
                 it.type != ActionType.RecordState && it.type != ActionType.ForgetState && it.type != ActionType.Conflict
             }
+            db.runs().deleteItems(run.id)
             db.runs().insertItems(work.mapIndexed { i, a -> itemOf(a, i) })
+            planWritten = true
+            cutRunId?.let { db.runs().pruneItems(it) }
             val items = db.runs().items(run.id)
-            reportNotes(notes, work.size)
+            reportNotes(plan.notes, work.size)
             val conflicts = plan.actions.count { it.type == ActionType.Conflict }
             progress.baseBytes(run.doneBytes)
             run = run.copy(
@@ -810,6 +954,8 @@ class DefaultSyncEngine(
             try {
                 work.forEachIndexed { i, a -> perform(a, items[i]) }
             } catch (e: FatalError) {
+                // Plus de place : nos vieux temporaires en prennent peut-être.
+                if (e.failure is RunFailure.NoSpace) cleanLeftovers(leftovers)
                 return failed(e.failure)
             }
 
@@ -824,17 +970,8 @@ class DefaultSyncEngine(
 
         // -- ce que le parcours n'a pas pu prendre --
 
-        /** Doublons de casse et sous-dossiers illisibles d'un côté : (chemin, type d'erreur, message). */
-        private fun scanNotes(scan: SideScan, side: Side): List<Triple<String, FileErrorKind, String>> {
-            val where = side.storage.name
-            return scan.duplicates.map {
-                Triple(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
-            } + scan.unreadable.map { Triple(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") } +
-                scan.undecodable.sorted().map { Triple(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") }
-        }
-
-        /** Les écrit comme erreurs de fichier de l'exécution (bilan « Synchro terminée avec des erreurs »). */
-        private suspend fun reportNotes(notes: List<Triple<String, FileErrorKind, String>>, firstSeq: Int) {
+        /** Écrit les [notes] comme erreurs de fichier de l'exécution (bilan « Synchro terminée avec des erreurs »). */
+        private suspend fun reportNotes(notes: List<ScanNote>, firstSeq: Int) {
             if (notes.isEmpty()) return
             val now = clock()
             db.runs().insertItems(
@@ -894,8 +1031,10 @@ class DefaultSyncEngine(
             if (rows.isEmpty()) return plan
             val actions = plan.actions.map { a ->
                 val row = rows[a.key] ?: return@map a
-                val situation = situationOf(a, enumOr(row.reason, ConflictReason.ModifiedBothSides))
-                val choice = row.choice?.let { enumOr(it, ConflictChoice.Both) }
+                val situation = situationOf(a)
+                // Choix fait sur d'autres versions que celles du plan : il ne vaut pas pour elles.
+                val choice = row.choice?.takeIf { seen(row, a.source, a.destination, session!!) }
+                    ?.let { enumOr(it, ConflictChoice.Both) }
                 val newer = newerOf(a)
                 val type = Decisions.decide(situation, setup.method, a.isDirectory, setup.policy, choice, newer)
                     ?: return@map null
@@ -913,11 +1052,11 @@ class DefaultSyncEngine(
             return plan.copy(actions = actions)
         }
 
-        private fun situationOf(a: PlannedAction, reason: ConflictReason): Situation = when {
+        private fun situationOf(a: PlannedAction): Situation = when {
             a.source != null && a.destination != null && a.source.isDirectory != a.destination.isDirectory ->
                 Situation.TypeMismatch
-            reason == ConflictReason.DeletedOnOneSide && a.source == null -> Situation.DeletedSourceModifiedDestination
-            reason == ConflictReason.DeletedOnOneSide -> Situation.DeletedDestinationModifiedSource
+            a.source == null -> Situation.DeletedSourceModifiedDestination
+            a.destination == null -> Situation.DeletedDestinationModifiedSource
             else -> Situation.ModifiedBoth
         }
 
@@ -1024,7 +1163,10 @@ class DefaultSyncEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: StorageException) {
-                if (e.error.connectionLevel) throw FatalError(failureOf(e.error, storageOf(a), null))
+                if (e.error.connectionLevel) {
+                    // Le téléphone n'a pas de connexion à perdre : l'erreur vient du distant, lu ou écrit.
+                    throw FatalError(failureOf(e.error, setup.destination.id, null))
+                }
                 ItemResult.Failed(kindOf(e.error), e.error.toString(), e.error)
             } catch (e: IllegalStateException) {
                 throw FatalError(RunFailure.Unexpected(e.message ?: "état inattendu"))
@@ -1034,7 +1176,7 @@ class DefaultSyncEngine(
             finish(a, item, result)
         }
 
-        /** Le stockage écrit par l'action (celui à nommer dans un échec). */
+        /** Le stockage écrit par l'action (celui qui n'a plus de place). */
         private fun storageOf(a: PlannedAction): Long = when (a.type) {
             ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource, ActionType.MoveToSource ->
                 setup.source.id
@@ -1052,7 +1194,12 @@ class DefaultSyncEngine(
             db.runs().updateItem(item.id, status.name, if (status == ItemStatus.Done) a.size else 0, null, kind?.name, message, now)
             if (result is ItemResult.Failed) {
                 errorKinds[result.kind] = (errorKinds[result.kind] ?: 0) + 1
-                noSpaceStreak = if (result.error == StorageError.NoSpace) noSpaceStreak + 1 else 0
+                noSpaceStreak = when {
+                    result.error == StorageError.NoSpace -> noSpaceStreak + 1
+                    // Fichier trop gros, pas commencé : les suivants, plus petits, peuvent passer.
+                    result.kind == FileErrorKind.NoSpace -> noSpaceStreak
+                    else -> 0
+                }
             } else if (result == ItemResult.Done) {
                 noSpaceStreak = 0
             }
@@ -1103,7 +1250,10 @@ class DefaultSyncEngine(
         private val activityIds = AtomicLong()
         private fun nextActivity() = activityIds.incrementAndGet()
 
-        /** Essaie l'action, avec deux nouveaux essais après une erreur passagère (1 s puis 5 s). */
+        /**
+         * Essaie l'action, avec deux nouveaux essais après une erreur passagère (1 s puis 5 s). Une copie arrêtée par une
+         * longue pause est refaite après la reprise, sans compter comme un essai.
+         */
         private suspend fun attempt(a: PlannedAction, item: RunItemEntity): ItemResult {
             var tries = 0
             var firstTry = true
@@ -1113,6 +1263,9 @@ class DefaultSyncEngine(
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel || !e.error.transient || tries >= retryDelaysMs.size) throw e
                     delay(retryDelaysMs[tries++])
+                    firstTry = false
+                    checkpoint()
+                } catch (_: PausedCopy) {
                     firstTry = false
                     checkpoint()
                 }
@@ -1136,7 +1289,34 @@ class DefaultSyncEngine(
         }
 
         private fun targetRel(from: Side, to: Side, fromEntry: RemoteEntry?, toEntry: RemoteEntry?, fallback: String): String =
-            toEntry?.let { to.rel(it) } ?: fromEntry?.let { from.rel(it) } ?: fallback
+            toEntry?.let { to.rel(it) } ?: fileIn(to, fromEntry?.let { from.rel(it) } ?: fallback)
+
+        /** [rel] écrit avec le nom réel des dossiers qui existent déjà sur [side] (casse, forme Unicode). */
+        private fun folderIn(side: Side, rel: String): String {
+            val known = folders.getValue(side.kind)
+            var end = rel.length
+            while (end > 0) {
+                known[session!!.key(rel.substring(0, end))]?.let { return it + rel.substring(end) }
+                end = rel.lastIndexOf('/', end - 1)
+            }
+            return rel
+        }
+
+        /** Comme [folderIn] pour un fichier : son propre nom ne change pas. */
+        private fun fileIn(side: Side, rel: String): String {
+            val slash = rel.lastIndexOf('/')
+            return if (slash <= 0) rel else folderIn(side, rel.substring(0, slash)) + rel.substring(slash)
+        }
+
+        private fun learnFolder(side: Side, rel: String) {
+            val known = folders.getValue(side.kind)
+            GlobFilter.ancestors("$rel/").forEach { known.putIfAbsent(session!!.key(it), it) }
+        }
+
+        private fun forgetFolder(side: Side, rel: String) {
+            val key = session!!.key(rel)
+            folders.getValue(side.kind).keys.removeAll { it == key || it.startsWith("$key/") }
+        }
 
         private suspend fun copyAction(
             a: PlannedAction,
@@ -1149,7 +1329,7 @@ class DefaultSyncEngine(
         ): ItemResult {
             val fromRel = fromEntry?.let { from.rel(it) } ?: a.path
             val toRel = targetRel(from, to, fromEntry, toEntry, a.path)
-            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item)
+            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, firstTry, item)
             if (r is CopyResult.Copied) {
                 recordCopy(a.key, from, r)
                 db.conflicts().deleteByKey(jobId, a.key)
@@ -1189,18 +1369,23 @@ class DefaultSyncEngine(
             if (dirKey(side, path) in knownDirs) return true
             side.client.mkdirs(path)
             knowDir(side, path)
+            StoragePaths.relativize(side.root, path)?.let { if (it.isNotEmpty()) learnFolder(side, it) }
             return false
         }
 
         private suspend fun mkdirAction(a: PlannedAction, to: Side): ItemResult {
             val s = session!!
-            val rel = a.path
-            guardWrite(rel)
+            val rel = folderIn(to, a.path)
+            refuseInternal(rel)?.let { return it }
             to.client.mkdirs(to.abs(rel))
             val other = if (to === s.dst) s.src else s.dst
+            val otherRel = (if (to === s.dst) a.source else a.destination)?.let { other.rel(it) } ?: a.path
             val here = to.client.stat(to.abs(rel)) ?: return ItemResult.Failed(FileErrorKind.Other, "dossier non créé", null)
-            if (here.isDirectory) knowDir(to, to.abs(rel))
-            val there = other.client.stat(other.abs(rel)) ?: RemoteEntry(other.abs(rel), true)
+            if (here.isDirectory) {
+                knowDir(to, to.abs(rel))
+                learnFolder(to, rel)
+            }
+            val there = other.client.stat(other.abs(otherRel)) ?: RemoteEntry(other.abs(otherRel), true)
             val (src, dst) = if (to === s.dst) there to here else here to there
             if (src.isDirectory && dst.isDirectory) {
                 db.fileStates().upsert(stateOf(a.key, s.src.rel(src), src, dst, null, null, clock()))
@@ -1219,7 +1404,12 @@ class DefaultSyncEngine(
                 return ItemResult.Done
             }
             if (expected != null && !sameEntry(current, expected, on.caps.mtimeToleranceMs)) {
-                if (!current.isDirectory) changedConflict(a.key, on)
+                if (!current.isDirectory) {
+                    val s = session!!
+                    val other = if (on === s.dst) s.src else s.dst
+                    val there = if (on === s.dst) a.source else a.destination
+                    changedConflict(a.key, on, rel, other, there?.let { other.rel(it) } ?: fileIn(other, a.path))
+                }
                 return ItemResult.Skipped("modifié depuis l'analyse")
             }
             if (current.isDirectory) {
@@ -1230,6 +1420,7 @@ class DefaultSyncEngine(
                     if (e.error is StorageError.DirectoryNotEmpty) return ItemResult.Skipped("dossier non vide")
                     throw e
                 }
+                forgetFolder(on, rel)
             } else if (setup.keepVersions > 0) {
                 moveToVersions(on, rel, current)
             } else {
@@ -1280,7 +1471,8 @@ class DefaultSyncEngine(
                 to.client.rename(to.abs(toRel), to.abs(conflictRel))
             }
             val copied = try {
-                copyFile(a.key, from, to, fromRel, toRel, fromEntry, null, checkTarget = false, item = item,
+                // Le nom vient d'être libéré : un fichier qui y réapparaît est celui de quelqu'un d'autre.
+                copyFile(a.key, from, to, fromRel, toRel, fromEntry, null, firstTry = true, item = item,
                     verifyFinal = setup.method.deletesAfterTransfer)
             } catch (e: Exception) {
                 // Remet la version renommée à sa place si la copie n'a pas abouti.
@@ -1306,8 +1498,16 @@ class DefaultSyncEngine(
                 val fromConflictRel = if (fromParent.isEmpty()) conflictName else "$fromParent/$conflictName"
                 val renamed = to.client.stat(to.abs(conflictRel))
                 if (renamed != null) {
-                    val back = copyFile(s.key(fromConflictRel), to, from, conflictRel, fromConflictRel, renamed, null,
-                        checkTarget = true, item = null)
+                    var back: CopyResult? = null
+                    while (back == null) {
+                        back = try {
+                            copyFile(s.key(fromConflictRel), to, from, conflictRel, fromConflictRel, renamed, null,
+                                firstTry = true, item = null)
+                        } catch (_: PausedCopy) {
+                            checkpoint()
+                            null
+                        }
+                    }
                     if (back is CopyResult.Copied) recordCopy(s.key(fromConflictRel), to, back) else return back.result
                 }
             }
@@ -1346,11 +1546,11 @@ class DefaultSyncEngine(
                 if (fromEntry == null || !sameEntry(src, fromEntry, from.caps.mtimeToleranceMs) || dst == null ||
                     !sameEntry(dst, toEntry, to.caps.mtimeToleranceMs)
                 ) {
-                    if (dst != null && !dst.isDirectory) changedConflict(a.key, to)
+                    if (dst != null && !dst.isDirectory) changedConflict(a.key, from, fromRel, to, toRel)
                     return ItemResult.Skipped("modifié depuis l'analyse")
                 }
                 if (!verifiedCopy(from, fromRel, src, to, toRel, dst)) {
-                    changedConflict(a.key, to)
+                    changedConflict(a.key, from, fromRel, to, toRel)
                     return ItemResult.Skipped("versions différentes des deux côtés")
                 }
                 return deleteSent(a.key, from, fromRel, src)
@@ -1359,7 +1559,7 @@ class DefaultSyncEngine(
             copiedBefore(a.key, from, fromRel, to, toRel)?.let { (f, t) ->
                 if (verifiedCopy(from, fromRel, f, to, toRel, t)) return deleteSent(a.key, from, fromRel, f)
             }
-            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, checkTarget = firstTry, item = item,
+            val r = copyFile(a.key, from, to, fromRel, toRel, fromEntry, toEntry, firstTry, item,
                 verifyFinal = true)
             if (r !is CopyResult.Copied) return r.result
             // copyFile a vérifié le temporaire (taille, empreinte avec l'option) avant de le mettre en place ; on
@@ -1461,27 +1661,40 @@ class DefaultSyncEngine(
             }
         }
 
-        /** Le fichier a changé entre l'analyse et l'action : on ne touche à rien et on le signale (sauf en Miroir). */
-        private suspend fun changedConflict(key: String, on: Side) {
+        /**
+         * Le fichier a changé entre l'analyse et l'action : on ne touche à rien et on le signale (sauf en Miroir). Chaque
+         * côté est revu sous son propre chemin ; un choix déjà fait ne vaut pas pour ces nouvelles versions.
+         */
+        private suspend fun changedConflict(key: String, a: Side, aRel: String, b: Side, bRel: String) {
             if (setup.method.isMirror) return
             val s = session!!
             val existing = db.conflicts().get(jobId, key)
-            val rel = existing?.path ?: key
-            val src = runCatching { s.src.client.stat(s.src.abs(rel)) }.getOrNull()
-            val dst = runCatching { s.dst.client.stat(s.dst.abs(rel)) }.getOrNull()
+            suspend fun look(side: Side) = try {
+                side.client.stat(side.abs(if (side === a) aRel else bRel))
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw e
+                null
+            }
+            val src = look(s.src)
+            val dst = look(s.dst)
+            val rel = if (src != null || dst == null) (if (s.src === a) aRel else bRel) else (if (s.dst === a) aRel else bRel)
             db.conflicts().upsert(
                 ConflictEntity(
                     id = existing?.id ?: 0, jobId = jobId, key = key, path = rel,
                     reason = (if (src == null || dst == null) ConflictReason.DeletedOnOneSide else ConflictReason.ModifiedBothSides).name,
                     srcSize = src?.size, srcModified = src?.modifiedAt, dstSize = dst?.size, dstModified = dst?.modifiedAt,
-                    choice = existing?.choice, detectedAt = existing?.detectedAt ?: clock(), runId = run.id,
+                    choice = null, detectedAt = existing?.detectedAt ?: clock(), runId = run.id,
                 ),
             )
         }
 
         // -- écriture sûre --
 
-        /** Copie sûre (docs/spec/etape2.md §5.7). */
+        /**
+         * Copie sûre (docs/spec/etape2.md §5.7). [expectedTo] : ce que l'analyse a vu à la destination (null = rien).
+         * [firstTry] faux : cette action a déjà été essayée, la destination peut aussi être ce que cet essai y a mis (réponse
+         * perdue), ou rien (mise de côté par cet essai).
+         */
         private suspend fun copyFile(
             key: String,
             from: Side,
@@ -1490,13 +1703,14 @@ class DefaultSyncEngine(
             toRel: String,
             expectedFrom: RemoteEntry?,
             expectedTo: RemoteEntry?,
-            checkTarget: Boolean,
+            firstTry: Boolean,
             item: RunItemEntity?,
             verifyFinal: Boolean = false,
         ): CopyResult {
-            guardWrite(toRel)
+            refuseInternal(toRel)?.let { return CopyResult.NotCopied(it) }
             val name = StoragePaths.name(toRel)
             checkName(to, name)?.let { return CopyResult.NotCopied(it) }
+            val mirror = setup.method.isMirror
 
             // 1. Revérifications.
             val src = from.client.stat(from.abs(fromRel))
@@ -1505,33 +1719,45 @@ class DefaultSyncEngine(
             if (expectedFrom != null && !sameEntry(src, expectedFrom, from.caps.mtimeToleranceMs)) {
                 return CopyResult.NotCopied(ItemResult.Skipped("source modifiée depuis l'analyse"))
             }
+            val parentRel = toRel.substringBeforeLast('/', "")
+            val parentPath = to.abs(parentRel)
+            val tempName = tempName(name, to.caps.maxNameBytes, setup.tag)
+            val tempPath = to.abs(if (parentRel.isEmpty()) tempName else "$parentRel/$tempName")
             val finalPath = to.abs(toRel)
             val existing = to.client.stat(finalPath)
             if (existing?.isDirectory == true) return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
-            if (checkTarget) {
-                val unchanged = if (expectedTo == null) existing == null else
-                    existing != null && sameEntry(existing, expectedTo, to.caps.mtimeToleranceMs)
-                if (!unchanged) {
-                    if (existing != null) changedConflict(key, to)
+            val asPlanned = if (expectedTo == null) existing == null else
+                existing != null && sameEntry(existing, expectedTo, to.caps.mtimeToleranceMs)
+            if (!asPlanned) {
+                if (!firstTry && existing != null) {
+                    placedBefore(to, finalPath, tempPath, existing)?.let { hash ->
+                        return CopyResult.Copied(src, existing, fromRel, toRel, hash.ifEmpty { null })
+                    }
+                }
+                if (firstTry || (existing != null && !mirror)) {
+                    if (existing != null) changedConflict(key, from, fromRel, to, toRel)
                     return CopyResult.NotCopied(ItemResult.Skipped("destination modifiée depuis l'analyse"))
                 }
             }
 
             // 2-3. Temporaire.
-            val parentRel = toRel.substringBeforeLast('/', "")
-            val parentPath = to.abs(parentRel)
             val parentKnown = parentRel.isNotEmpty() && ensureDir(to, parentPath)
-            val tempName = tempName(name, to.caps.maxNameBytes)
-            val tempRel = if (parentRel.isEmpty()) tempName else "$parentRel/$tempName"
-            val tempPath = to.abs(tempRel)
-            usedTemps += to.kind to tempPath
+            val tempKey = to.kind to tempPath
+            usedTemps += tempKey
             val hashing = setup.compareByHash
             var offset = 0L
-            val resumeFrom = item?.tempPath
-            if (!hashing && resumeFrom == tempPath && from.caps.resumeRead && to.caps.resumeWrite) {
-                val t = runCatching { to.client.stat(tempPath) }.getOrNull()
-                if (t != null && !t.isDirectory && t.size in 1..src.size) offset = t.size
+            if (!hashing && item != null && from.caps.resumeRead && to.caps.resumeWrite) {
+                val mine = sentTemps[tempKey]
+                if (mine != null || item.tempPath == tempPath) {
+                    val t = to.client.stat(tempPath)
+                    if (t != null && !t.isDirectory && t.size in 1..minOf(src.size, mine ?: src.size) &&
+                        sameTail(from, from.abs(fromRel), to, tempPath, t.size)
+                    ) {
+                        offset = t.size
+                    }
+                }
             }
+            noRoom(to, parentPath, tempPath, src.size, offset)?.let { return CopyResult.NotCopied(it) }
             if (item != null) {
                 db.runs().updateItem(item.id, ItemStatus.Pending.name, offset, tempPath, null, null, clock())
             }
@@ -1539,10 +1765,21 @@ class DefaultSyncEngine(
             suspend fun transfer(base: Long) {
                 val job = currentCoroutineContext()[Job]
                 val input = from.client.openRead(from.abs(fromRel), base)
+                val stream = TransferInputStream(input, digest, job, control.paused, maxOpenPauseMs) { n -> progress.live(base + n) }
                 try {
-                    val stream = TransferInputStream(input, digest, job, control.paused) { n -> progress.live(base + n) }
                     to.client.upload(tempPath, stream, src.size - base, append = base > 0)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (stream.pausedTooLong) throw PausedCopy()
+                    // Un temporaire qui a rempli le stockage le laisserait plein.
+                    if ((e as? StorageException)?.error == StorageError.NoSpace) {
+                        withContext(NonCancellable) { runCatching { to.client.delete(tempPath) } }
+                    }
+                    throw e
                 } finally {
+                    // Des octets lus : le temporaire a été ouvert par cet essai, son contenu est à nous.
+                    if (stream.count > 0) sentTemps[tempKey] = base + stream.count
                     runCatching { input.close() }
                 }
             }
@@ -1563,7 +1800,24 @@ class DefaultSyncEngine(
                 }
             }
 
-            // 4. Date, posée avant la vérification : le `stat` du temporaire donne alors à la fois sa taille et la date
+            // 4. Vérification. L'empreinte d'abord : la date de la source, posée ensuite, ferait passer le temporaire pour
+            // un vieux reste aux yeux d'un autre job.
+            var hash: String? = null
+            if (digest != null) {
+                hash = Sha256.hex(digest.digest())
+                val reread = try {
+                    Sha256.of(to.client, tempPath, currentCoroutineContext()[Job])
+                } catch (e: StorageException) {
+                    if (e.error is StorageError.NotFound) throw StorageException(StorageError.Io("temporaire absent"), e)
+                    throw e
+                }
+                if (reread != hash) {
+                    runCatching { to.client.delete(tempPath) }
+                    throw StorageException(StorageError.Io("empreinte différente après envoi"))
+                }
+            }
+
+            // 5. Date, posée avant de relire l'entrée : le `stat` du temporaire donne alors à la fois sa taille et la date
             // que le serveur a réellement enregistrée (arrondie, ou refusée), celle que l'état doit retenir.
             if (to.caps.setModified && src.modifiedAt != null) {
                 try {
@@ -1572,28 +1826,18 @@ class DefaultSyncEngine(
                     if (e.error.connectionLevel) throw e
                 }
             }
-
-            // 5. Vérification.
             val temp = to.client.stat(tempPath) ?: throw StorageException(StorageError.Io("temporaire absent"))
             if (temp.size != src.size) {
                 runCatching { to.client.delete(tempPath) }
                 throw StorageException(StorageError.Io("taille ${temp.size} au lieu de ${src.size}"))
-            }
-            var hash: String? = null
-            if (digest != null) {
-                hash = Sha256.hex(digest.digest())
-                val reread = Sha256.of(to.client, tempPath, currentCoroutineContext()[Job])
-                if (reread != hash) {
-                    runCatching { to.client.delete(tempPath) }
-                    throw StorageException(StorageError.Io("empreinte différente après envoi"))
-                }
             }
 
             // 6-7. Remplacement. Un fichier déjà là est d'abord mis de côté sous `.allsync-swap-*` dans le même
             // dossier (sauf remplacement atomique sans version à garder) : une coupure à ce moment laisse l'original
             // retrouvable, et la prochaine exécution le remet en place avant de comparer (recoverSwaps).
             // Rien à la destination au début de la copie : on tente directement le renommage sans écrasement, qui
-            // échoue si un fichier est apparu pendant l'envoi ; on le revoit alors et on le traite comme avant.
+            // échoue si un fichier est apparu pendant l'envoi ; on le revoit alors.
+            placing[to.kind to finalPath] = temp to hash
             var current = if (existing == null) null else to.client.stat(finalPath)
             var placed = false
             if (current == null) {
@@ -1603,25 +1847,34 @@ class DefaultSyncEngine(
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) throw e
                     current = to.client.stat(finalPath) ?: throw e
+                    // Renommage fait mais réponse perdue : c'est notre fichier.
+                    placed = placedBefore(to, finalPath, tempPath, current) != null
                 }
             }
             if (!placed) {
                 val there = current!!
-                when {
-                    there.isDirectory -> return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
-                    setup.keepVersions == 0 && to.caps.atomicReplace -> to.client.rename(tempPath, finalPath, replace = true)
-                    else -> {
-                        val swapPath = swapReplace(to, tempPath, finalPath, parentRel, name)
-                        try {
-                            if (setup.keepVersions > 0) {
-                                moveToVersions(to, toRel, there.copy(path = swapPath))
-                            } else {
-                                to.client.delete(swapPath)
-                            }
-                        } catch (e: StorageException) {
-                            // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
-                            if (e.error.connectionLevel) throw e
+                // Créé ou modifié par quelqu'un d'autre pendant l'envoi : conflit, rien n'est écrasé. En Miroir, le côté
+                // qui envoie fait foi : l'autre version est remplacée (et gardée en version).
+                val changed = existing == null || !sameEntry(there, existing, to.caps.mtimeToleranceMs)
+                if (there.isDirectory || (changed && !mirror)) {
+                    runCatching { to.client.delete(tempPath) }
+                    if (there.isDirectory) return CopyResult.NotCopied(ItemResult.Skipped("un dossier porte ce nom"))
+                    changedConflict(key, from, fromRel, to, toRel)
+                    return CopyResult.NotCopied(ItemResult.Skipped("destination modifiée pendant l'envoi"))
+                }
+                if (setup.keepVersions == 0 && to.caps.atomicReplace) {
+                    to.client.rename(tempPath, finalPath, replace = true)
+                } else {
+                    val swapPath = swapReplace(to, tempPath, finalPath, parentRel, name)
+                    try {
+                        if (setup.keepVersions > 0) {
+                            moveToVersions(to, toRel, there.copy(path = swapPath))
+                        } else {
+                            to.client.delete(swapPath)
                         }
+                    } catch (e: StorageException) {
+                        // Le nouveau fichier est en place ; l'ancien reste en `.allsync-swap-*`, rangé au prochain passage.
+                        if (e.error.connectionLevel) throw e
                     }
                 }
             }
@@ -1635,10 +1888,87 @@ class DefaultSyncEngine(
             return CopyResult.Copied(src, written, fromRel, toRel, hash)
         }
 
+        /**
+         * [current], trouvé sous le nom final, est ce qu'un essai précédent de cette exécution y a mis : même taille et même
+         * date que son temporaire, qui a disparu, et même empreinte avec l'option. Renvoie cette empreinte ("" sans
+         * l'option), ou null si ce n'est pas notre fichier.
+         */
+        private suspend fun placedBefore(to: Side, finalPath: String, tempPath: String, current: RemoteEntry): String? {
+            val (entry, hash) = placing[to.kind to finalPath] ?: return null
+            if (current.isDirectory || !sameEntry(current, entry, to.caps.mtimeToleranceMs)) return null
+            if (to.client.stat(tempPath) != null) return null
+            if (hash == null) return ""
+            return hash.takeIf { Sha256.of(to.client, finalPath, currentCoroutineContext()[Job]) == it }
+        }
+
+        /**
+         * Les derniers octets du temporaire (16 Mio au plus) sont ceux de la source : une taille plausible ne suffit pas
+         * pour continuer une copie coupée, un bloc envoyé en avance a pu être écrit sans celui d'avant.
+         */
+        private suspend fun sameTail(from: Side, fromPath: String, to: Side, tempPath: String, size: Long): Boolean {
+            val start = (size - RESUME_CHECK_BYTES).coerceAtLeast(0)
+            if (start > 0 && !to.caps.resumeRead) return false
+            val job = currentCoroutineContext()[Job]
+            return try {
+                from.client.openRead(fromPath, start).use { a ->
+                    to.client.openRead(tempPath, start).use { b ->
+                        var left = size - start
+                        while (left > 0) {
+                            if (job != null && !job.isActive) throw CancellationException("arrêt")
+                            val n = minOf(left, Sha256.BUFFER.toLong()).toInt()
+                            val x = readFully(a, n) ?: return false
+                            if (!x.contentEquals(readFully(b, n) ?: return false)) return false
+                            left -= n
+                        }
+                    }
+                }
+                true
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel) throw e
+                false
+            } catch (_: java.io.IOException) {
+                false
+            }
+        }
+
+        /** Exactement [n] octets, ou null si le flux finit avant. */
+        private fun readFully(input: java.io.InputStream, n: Int): ByteArray? {
+            val buf = ByteArray(n)
+            var got = 0
+            while (got < n) {
+                val r = input.read(buf, got, n - got)
+                if (r < 0) return null
+                got += r
+            }
+            return buf
+        }
+
+        /** Copie vers le téléphone : pas assez de place pour ce fichier, inutile de remplir l'appareil pour le voir. */
+        private suspend fun noRoom(to: Side, parentPath: String, tempPath: String, size: Long, offset: Long): ItemResult? {
+            val need = size - offset
+            if (to.storage.type != StorageType.PHONE || need <= FREE_MARGIN_BYTES) return null
+            suspend fun short(): Boolean {
+                val free = try {
+                    to.client.space(parentPath)?.freeBytes
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) throw e
+                    null
+                }
+                return free != null && need + FREE_MARGIN_BYTES > free
+            }
+            if (!short()) return null
+            if (offset == 0L) {
+                // Un temporaire inutilisable de ce même fichier prend peut-être la place qui manque.
+                runCatching { to.client.delete(tempPath) }
+                if (!short()) return null
+            }
+            return ItemResult.Failed(FileErrorKind.NoSpace, "place insuffisante sur le téléphone", null)
+        }
+
         /** Met [finalPath] de côté sous un nom `.allsync-swap-*`, puis met le temporaire à sa place ; renvoie le nom d'échange. */
         private suspend fun swapReplace(to: Side, tempPath: String, finalPath: String, parentRel: String, name: String): String {
             val swapName = truncateName(
-                GlobFilter.SWAP_PREFIX + java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8) + "-" + name,
+                GlobFilter.SWAP_PREFIX + (if (setup.tag.isEmpty()) "" else setup.tag + ".") + java.lang.Long.toHexString(clock() xor System.nanoTime()).takeLast(8) + "-" + name,
                 to.caps.maxNameBytes,
             )
             val swapPath = to.abs(if (parentRel.isEmpty()) swapName else "$parentRel/$swapName")
@@ -1668,6 +1998,15 @@ class DefaultSyncEngine(
             StoragePaths.normalize(rel) // refuse « .. »
         }
 
+        /** Comme [guardWrite] pour ce qui crée : un nom piégé ne fait échouer que ce fichier, pas toute la synchro. */
+        private fun refuseInternal(rel: String): ItemResult? {
+            if (GlobFilter.isInsideInternal(rel)) {
+                return ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom réservé : $rel", StorageError.NameNotAllowed(rel))
+            }
+            StoragePaths.normalize(rel) // refuse « .. »
+            return null
+        }
+
         // -- fin --
 
         private suspend fun pruneVersions() {
@@ -1685,12 +2024,22 @@ class DefaultSyncEngine(
             }
         }
 
-        private suspend fun cleanLeftovers(leftovers: List<Pair<Side, ScanItem>>) {
-            for ((side, item) in leftovers) {
-                if (!StoragePaths.name(item.rel).endsWith(GlobFilter.PART_SUFFIX)) continue
-                if ((side.kind to item.entry.path) in usedTemps) continue
+        /**
+         * Supprime les temporaires oubliés : ceux de ce job tout de suite ; ceux d'un autre job, d'un autre téléphone ou
+         * d'une ancienne version de l'app seulement s'ils sont vieux et n'ont pas bougé depuis le parcours (quelqu'un
+         * les écrit peut-être) ; jamais ce qui est peut-être la dernière copie d'un fichier ([Leftover.onlyCopy]).
+         */
+        private suspend fun cleanLeftovers(leftovers: List<Leftover>) {
+            for (l in leftovers) {
+                val path = l.item.entry.path
+                if (l.onlyCopy || (l.side.kind to path) in usedTemps) continue
+                if (!l.own && !l.old) continue
                 try {
-                    side.client.delete(item.entry.path)
+                    if (!l.own) {
+                        val now = l.side.client.stat(path) ?: continue
+                        if (now.size != l.item.entry.size || now.modifiedAt != l.item.entry.modifiedAt) continue
+                    }
+                    l.side.client.delete(path)
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) return
                 }
@@ -1722,6 +2071,7 @@ class DefaultSyncEngine(
                     if (side.client.list(path).isNotEmpty()) continue
                     forgetDir(side, path)
                     side.client.delete(path)
+                    forgetFolder(side, rel)
                     db.fileStates().deleteTree(jobId, s.key(rel), likePrefix(s.key(rel)))
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) return
@@ -1779,12 +2129,23 @@ class DefaultSyncEngine(
         private suspend fun failed(failure: RunFailure): SyncOutcome {
             val now = clock()
             val (kind, sid, detail) = failure.toColumns()
+            // Connexion perdue : les copies commencées restent notées, la prochaine exécution les continuera (cutRun). La
+            // signature des réglages va dans `failure_detail`, inutilisé pour cette sorte d'échec.
+            val resumable = failure is RunFailure.StorageUnreachable
+            val temps = when {
+                !resumable -> emptyList()
+                planWritten -> pendingTemps(run.id)
+                else -> resumeTemps.values.toList()
+            }
             run = run.copy(
-                state = RunState.Failed.name, endedAt = now, failureKind = kind, failureStorageId = sid, failureDetail = detail,
+                state = RunState.Failed.name, endedAt = now, failureKind = kind, failureStorageId = sid,
+                failureDetail = if (resumable) setup.signature else detail,
                 mainErrorKind = errorKinds.maxByOrNull { it.value }?.key?.name,
             )
             db.runs().upsert(run)
             db.runs().pruneItems(run.id)
+            if (temps.isNotEmpty()) db.runs().insertItems(temps.map { it.copy(id = 0, runId = run.id) })
+            cutRunId?.let { db.runs().pruneItems(it) }
             db.jobs().setLastRun(jobId, run.id, now, null)
             return SyncOutcome(run.id, jobId, RunState.Failed, failure)
         }
@@ -1808,6 +2169,18 @@ class DefaultSyncEngine(
         const val MASS_DELETE_MIN = 100
 
         const val MAX_RECENT = 20
+
+        /** `failure_kind` de [RunFailure.StorageUnreachable]. */
+        private val UNREACHABLE = RunFailure.StorageUnreachable(0).toColumns().first
+
+        /** Fin d'un temporaire comparée à la source avant de continuer une copie coupée. */
+        const val RESUME_CHECK_BYTES = 16L shl 20
+
+        /** Place laissée libre sur le téléphone ; les fichiers plus petits que ça sont toujours tentés. */
+        const val FREE_MARGIN_BYTES = 16L shl 20
+
+        /** Un temporaire qui n'est pas à ce job n'est nettoyé qu'au-delà. */
+        const val FOREIGN_TEMP_AGE_MS = 7 * 24 * 3_600_000L
 
         private val CONFLICT_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm")
         private val VERSION_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
@@ -1844,9 +2217,29 @@ class DefaultSyncEngine(
             return if (i <= 0) name to "" else name.substring(0, i) to name.substring(i)
         }
 
-        /** `.<nom>.allsync-part`, nom raccourci s'il dépasse la longueur permise. */
-        internal fun tempName(name: String, maxBytes: Int): String =
-            truncateName(".$name${GlobFilter.PART_SUFFIX}", maxBytes, keepSuffix = GlobFilter.PART_SUFFIX)
+        /** Marque d'un job sur ce téléphone, toujours la même (la reprise doit retrouver ses temporaires). */
+        internal fun ownerTag(installId: String, jobId: Long): String = if (installId.isEmpty()) "" else
+            Sha256.hex(MessageDigest.getInstance("SHA-256").digest("$installId\u0000$jobId".toByteArray())).take(8)
+
+        /** `.<nom>.<marque>.allsync-part`, nom raccourci s'il dépasse la longueur permise. */
+        internal fun tempName(name: String, maxBytes: Int, tag: String): String {
+            val suffix = (if (tag.isEmpty()) "" else ".$tag") + GlobFilter.PART_SUFFIX
+            return truncateName(".$name$suffix", maxBytes, keepSuffix = suffix)
+        }
+
+        private val TEMP_NAME = Regex("""\.(.+?)(?:\.([0-9a-f]{8}))?\.allsync-part""")
+        private val SHORTENED = Regex(""".*~[0-9a-f]{8}""")
+
+        /** La marque d'un temporaire, "" sans marque (versions 0.1 à 0.4). */
+        internal fun tempOwner(tempName: String): String = TEMP_NAME.matchEntire(tempName)?.groupValues?.get(2).orEmpty()
+
+        /** Le fichier dont c'est le temporaire, null si son nom a été raccourci ou n'est pas reconnu. */
+        internal fun tempTarget(tempName: String): String? =
+            TEMP_NAME.matchEntire(tempName)?.groupValues?.get(1)?.takeIf { !SHORTENED.matches(it) }
+
+        /** La marque d'un `.allsync-swap-<marque>.<n>-<nom>`, "" pour l'ancien format `.allsync-swap-<n>-<nom>`. */
+        internal fun swapOwner(swapName: String): String =
+            swapName.removePrefix(GlobFilter.SWAP_PREFIX).substringBefore('-').substringBefore('.', "")
 
         internal fun truncateName(name: String, maxBytes: Int, keepSuffix: String = ""): String {
             if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
