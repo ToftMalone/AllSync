@@ -28,7 +28,8 @@ import kotlin.random.Random
  * Client SMB contre un vrai serveur (Samba), à la main : pas de serveur SMB dans la JVM. Sauté sauf si
  * `ALLSYNC_SMB_HOST` (variable d'environnement) ou `-Dallsync.smb.host` est donné. Autres réglages, même forme :
  * `ALLSYNC_SMB_PORT` (445), `ALLSYNC_SMB_SHARE` (Photos), `ALLSYNC_SMB_USER`, `ALLSYNC_SMB_PASSWORD`,
- * `ALLSYNC_SMB_GUEST` (true si le partage accepte les invités).
+ * `ALLSYNC_SMB_GUEST` (true si le partage accepte les invités), `ALLSYNC_SMB_ENCRYPTED` (true ou false : ce que le
+ * serveur doit négocier, à essayer aussi avec `server smb encrypt = off`).
  *
  * Exemple (Samba dans un dossier à part, port 4450) :
  * ```
@@ -116,6 +117,20 @@ class SmbStorageClientIT {
         assertEquals(StorageError.SecretMissing, expectError { client(secret = null).testConnection() })
         val free = ServerSocket(0).use { it.localPort }
         assertTrue(expectError { client(storage(port = free)).testConnection() } is StorageError.Unreachable)
+    }
+
+    @Test
+    fun `chiffrement annonce tel qu'il est negocie`() = runBlocking {
+        val expected = setting("encrypted")
+        assumeTrue(expected != null)
+        assertEquals(expected == "true", client().testConnection().encrypted)
+    }
+
+    /** Avec `map to guest = Bad User`, le serveur répond « succès, invité » à un nom inconnu. */
+    @Test
+    fun `nom inconnu, jamais une session invitee`() = runBlocking {
+        val e = expectError { client(storage().copy(username = "inconnu-allsync")).testConnection() }
+        assertEquals(StorageError.AuthFailed, e)
     }
 
     @Test

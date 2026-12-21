@@ -6,6 +6,7 @@ import com.hierynomus.msdtyp.FileTime
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.protocol.transport.TransportException
 import com.hierynomus.smbj.common.SMBRuntimeException
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -70,11 +71,15 @@ class SmbErrorsTest {
     }
 
     @Test
-    fun `le repli sans chiffrement exige la signature`() {
-        val first = SmbStorageClient.config(encrypt = true, signing = false)
-        assertTrue(first.isEncryptData)
-        val fallback = SmbStorageClient.config(encrypt = false, signing = true)
-        assertTrue(!fallback.isEncryptData)
-        assertTrue(fallback.isSigningRequired)
+    fun `un compte exige la signature et demande le chiffrement`() {
+        val account = SmbStorageClient.config(account = true, SmbWire())
+        assertTrue(account.isEncryptData && account.isSigningRequired)
+        val guest = SmbStorageClient.config(account = false, SmbWire())
+        assertTrue(!guest.isEncryptData && !guest.isSigningRequired)
+    }
+
+    @Test
+    fun `session invitee a la place du compte`() {
+        assertEquals(StorageError.AuthFailed, SmbErrors.of(SMB2GuestSigningRequiredException(), "/", Stage.Authenticate))
     }
 }

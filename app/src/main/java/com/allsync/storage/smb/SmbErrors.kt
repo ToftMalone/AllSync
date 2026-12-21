@@ -6,6 +6,7 @@ import com.hierynomus.mserref.NtStatus
 import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.protocol.transport.TransportException
 import com.hierynomus.smbj.common.SMBRuntimeException
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -24,6 +25,8 @@ internal object SmbErrors {
     fun of(e: Throwable, path: String, stage: Stage = Stage.Operation, share: String? = null): StorageError {
         if (e is StorageException) return e.error
         findApi(e)?.let { return ofStatus(it.status, it.statusCode, path, stage, share, it.message) }
+        // Le serveur n'a ouvert qu'une session invitée pour un compte (nom inconnu de lui, ou faux serveur).
+        if (hasCause(e) { it is SMB2GuestSigningRequiredException }) return StorageError.AuthFailed
         networkError(e)?.let { return it }
         if (stage != Stage.Operation) return StorageError.Unreachable(e.message)
         return when (e) {
@@ -87,6 +90,9 @@ internal object SmbErrors {
 
     private fun statusName(status: NtStatus?, code: Long) =
         status?.name ?: "0x%08X".format(code)
+
+    private fun hasCause(e: Throwable, match: (Throwable) -> Boolean): Boolean =
+        generateSequence(e) { it.cause }.take(8).any(match)
 
     private fun findApi(e: Throwable): SMBApiException? {
         var t: Throwable? = e

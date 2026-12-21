@@ -19,6 +19,7 @@ import com.hierynomus.msfscc.fileinformation.FileBasicInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2Dialect
+import com.hierynomus.mssmb2.SMB2Packet
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.smbj.SMBClient
@@ -26,22 +27,28 @@ import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.AllSyncSmbjConnection
 import com.hierynomus.smbj.connection.Connection
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.AllSyncSmbjShare
 import com.hierynomus.smbj.share.Directory
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.EnumSet
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
-import javax.net.SocketFactory
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -49,8 +56,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * - [Storage.share] = `partage` ou `partage/sous/dossier` : `/` du stockage est la racine du partage, ou ce sous-dossier.
  * - [Storage.domain] facultatif ; `auth = None` → invité.
- * - Dialectes 3.1.1 à 2.1, chiffrement demandé (le serveur peut refuser), signature faite quand le serveur l'exige.
- * - Délais : 30 s pour ouvrir la connexion, 60 s par requête.
+ * - Dialectes 3.1.1 à 2.1. Avec un mot de passe : chiffrement demandé (le serveur peut ne pas le permettre), signature
+ *   exigée sinon, et jamais de session invitée ou anonyme à la place du compte. Voir [SmbWire] pour le contrôle des réponses.
+ * - Délais : 30 s pour ouvrir la connexion, 60 s par requête ; un serveur muet est lâché, voir [guarded].
  *
  * Signature du constructeur figée : c'est celle qu'appelle [com.allsync.storage.DefaultStorageClientFactory].
  */
@@ -84,12 +92,14 @@ class SmbStorageClient(
     @Volatile private var connection: Connection? = null
     @Volatile private var session: Session? = null
     @Volatile private var share: DiskShare? = null
+    @Volatile private var wire: SmbWire? = null
     @Volatile private var closed = false
 
     // ---------------------------------------------------------------- connexion
 
     private fun connected(): Boolean {
         val s = share ?: return false
+        if (wire?.condemned != false) return false
         return s.isConnected && connection?.isConnected == true
     }
 
@@ -102,35 +112,23 @@ class SmbStorageClient(
         if (host.isEmpty()) throw StorageException(StorageError.Unreachable("hôte manquant"))
         if (shareName.isEmpty()) throw StorageException(StorageError.ShareNotFound(null))
         val auth = authContext()
-        val canEncrypt = !auth.isGuest && !auth.isAnonymous
-        // Chiffrement demandé. Repli sans chiffrement si le serveur ne le permet pas (ou qu'un intermédiaire a ramené la
-        // négociation en SMB 2.1) : la signature est alors exigée, pour qu'un tiers sur le réseau puisse au pire lire,
-        // jamais modifier fichiers et listes ; et la connexion est signalée « non chiffrée » (ConnectionInfo.encrypted).
-        // Une session invitée n'a pas de clé : ni chiffrement ni signature possibles, c'est le choix de l'utilisateur.
-        return try {
-            connectOnce(host, auth, encrypt = canEncrypt, signing = false).also { encrypted = canEncrypt }
-        } catch (e: StorageException) {
-            if (!canEncrypt || !mentionsEncryption(e)) throw e
-            connectOnce(host, auth, encrypt = false, signing = true).also { encrypted = false }
-        }
+        // Session invitée ou anonyme voulue par l'utilisateur : pas de clé, donc ni chiffrement ni signature possibles.
+        return connectOnce(host, auth, account = !auth.isGuest && !auth.isAnonymous)
     }
 
-    /** La connexion en cours est-elle chiffrée ? */
+    /** La connexion en cours est-elle chiffrée ? Vu sur la session ouverte, pas seulement demandé. */
     @Volatile private var encrypted = false
 
-    private fun mentionsEncryption(e: Throwable): Boolean {
-        var t: Throwable? = e
-        var depth = 0
-        while (t != null && depth < 8) {
-            if (t.message?.contains("encrypt", ignoreCase = true) == true) return true
-            t = t.cause
-            depth++
-        }
-        return false
-    }
-
-    private fun connectOnce(host: String, auth: AuthenticationContext, encrypt: Boolean, signing: Boolean): DiskShare {
-        val c = SMBClient(config(encrypt, signing))
+    /**
+     * [account] : identification avec un compte. La session doit alors être celle de ce compte (certains serveurs
+     * répondent « invité » à un nom inconnu, et un faux serveur peut le faire sans connaître le mot de passe), et chaque
+     * réponse doit être chiffrée ou, si le serveur ne chiffre pas, signée : un tiers sur le réseau peut au pire lire,
+     * jamais modifier fichiers et listes. Une connexion non chiffrée est signalée (ConnectionInfo.encrypted).
+     */
+    private fun connectOnce(host: String, auth: AuthenticationContext, account: Boolean): DiskShare {
+        val w = SmbWire()
+        wire = w
+        val c = SMBClient(config(account, w))
         try {
             val conn = try {
                 c.connect(host, storage.port ?: DEFAULT_PORT)
@@ -138,7 +136,15 @@ class SmbStorageClient(
                 throw StorageException(SmbErrors.of(e, "/", SmbErrors.Stage.Connect), e)
             }
             val sess = try {
-                conn.authenticate(auth)
+                conn.authenticate(auth).also {
+                    if (account && (it.isGuest || it.isAnonymous)) throw SMB2GuestSigningRequiredException()
+                    encrypted = it.shouldEncryptData()
+                    if (account) {
+                        // smbj lève cette exigence quand le serveur impose le chiffrement ; elle vaut pour le clair.
+                        it.sessionContext.isSigningRequired = true
+                        w.protect(it.sessionId, encrypted)
+                    }
+                }
             } catch (e: Exception) {
                 throw StorageException(SmbErrors.of(e, "/", SmbErrors.Stage.Authenticate), e)
             }
@@ -147,16 +153,14 @@ class SmbStorageClient(
             } catch (e: Exception) {
                 throw StorageException(SmbErrors.of(e, "/", SmbErrors.Stage.TreeConnect, shareName), e)
             }
-            if (sh !is DiskShare) {
-                runCatching { sh.close() }
-                throw StorageException(StorageError.ShareNotFound(shareName))
-            }
+            if (sh !is DiskShare) throw StorageException(StorageError.ShareNotFound(shareName))
             client = c
             connection = conn
             session = sess
             share = sh
             return sh
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            w.abort()
             runCatching { c.close() }
             throw e
         }
@@ -173,15 +177,24 @@ class SmbStorageClient(
         else -> throw StorageException(StorageError.AuthFailed) // une clé SSH n'a pas de sens en SMB
     }
 
+    /** Fin de connexion polie, bornée à [GOODBYE_MS] ; immédiate si la connexion est déjà perdue. */
     private fun disconnectQuietly() {
+        val w = wire
+        val cut = w?.let {
+            if (it.condemned) it.abort()
+            it.abortAfter(GOODBYE_MS)
+        }
         runCatching { share?.close() }
         runCatching { session?.close() }
         runCatching { connection?.close(true) }
         runCatching { client?.close() }
+        cut?.cancel(false)
+        w?.abort()
         share = null
         session = null
         connection = null
         client = null
+        wire = null
     }
 
     /** Chemin smbj (relatif au partage, `\`, `""` pour la racine) de [path] du stockage. */
@@ -194,30 +207,66 @@ class SmbStorageClient(
     private suspend fun <T> op(path: String, idempotent: Boolean = true, block: (DiskShare) -> T): T =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val wasConnected = connected()
-                val sh = ensureConnected()
-                try {
-                    block(sh)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val err = translate(e, path)
-                    if (wasConnected && idempotent && err is StorageError.Unreachable) {
-                        disconnectQuietly()
-                        val sh2 = ensureConnected()
-                        try {
-                            block(sh2)
-                        } catch (e2: CancellationException) {
-                            throw e2
-                        } catch (e2: Exception) {
-                            throw StorageException(translate(e2, path), e2)
-                        }
-                    } else {
-                        throw if (e is StorageException) e else StorageException(err, e)
+                guarded {
+                    val wasConnected = connected()
+                    val sh = ensureConnected()
+                    try {
+                        attempt(path, sh, block)
+                    } catch (e: StorageException) {
+                        if (!wasConnected || !idempotent || e.error !is StorageError.Unreachable) throw e
+                        currentCoroutineContext().ensureActive()
+                        attempt(path, ensureConnected(), block)
                     }
                 }
             }
         }
+
+    /** [block], erreurs traduites ; une connexion qui a lâché est coupée (la suivante sera neuve). */
+    private fun <T> attempt(path: String, sh: DiskShare, block: (DiskShare) -> T): T = try {
+        block(sh)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val err = translate(e, path)
+        if (err is StorageError.Unreachable) disconnectQuietly()
+        throw if (e is StorageException) e else StorageException(err, e)
+    } catch (e: StackOverflowError) {
+        // smbj suit les liens renvoyés par le serveur en s'appelant lui-même, sans limite.
+        wire?.abort()
+        disconnectQuietly()
+        throw StorageException(StorageError.Protocol("SMB : boucle de liens"), e)
+    }
+
+    /**
+     * Exécute [block], fait d'appels bloquants que l'annulation d'une coroutine n'interrompt pas, sous surveillance : la
+     * connexion est coupée si un envoi n'avance plus depuis [WRITE_STALL_MS] (smbj n'y met aucune limite), ou si l'arrêt
+     * est demandé et que plus rien ne passe depuis [CANCEL_IDLE_MS]. Tant que des octets passent, un arrêt laisse finir
+     * les écritures en vol : la reprise compte sur un fichier sans trou.
+     */
+    private suspend fun <T> guarded(block: suspend () -> T): T = coroutineScope {
+        val finished = CompletableDeferred<Unit>()
+        launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) {
+            try {
+                while (withTimeoutOrNull(WATCH_MS) { finished.await() } == null) {
+                    wire?.let { if (it.blockedWriteMs() > WRITE_STALL_MS) it.abort() }
+                }
+            } catch (e: CancellationException) {
+                val cancelledAt = System.nanoTime()
+                withContext(NonCancellable) {
+                    while (withTimeoutOrNull(1_000) { finished.await() } == null) {
+                        val waited = (System.nanoTime() - cancelledAt) / 1_000_000
+                        wire?.let { if (minOf(it.idleMs(), waited) > CANCEL_IDLE_MS) it.abort() }
+                    }
+                }
+                throw e
+            }
+        }
+        try {
+            block()
+        } finally {
+            finished.complete(Unit)
+        }
+    }
 
     private fun translate(e: Exception, path: String): StorageError =
         SmbErrors.of(e, StoragePaths.normalize(path), share = shareName)
@@ -461,13 +510,23 @@ class SmbStorageClient(
 
     /** [file] vu par [SmbPipeline] : requêtes asynchrones de smbj, réponses vérifiées comme le fait smbj en synchrone. */
     private fun asyncFile(file: File, path: String) = object : SmbPipeline.AsyncFile {
+        private val used = wire
+
         override fun sendWrite(buf: ByteArray, off: Int, length: Int, fileOffset: Long): SmbPipeline.Pending<Int> {
             val future = AllSyncSmbjShare.writeAsync(file, buf, off, length, fileOffset)
             return SmbPipeline.Pending {
-                val r = AllSyncSmbjShare.receive(file, future, REQUEST_TIMEOUT_MS)
+                val r = receive(file, future)
                 if (r.header.statusCode != NtStatus.STATUS_SUCCESS.value) throw SMBApiException(r.header, "Write failed for $path")
                 r.bytesWritten
             }
+        }
+
+        private fun <P : SMB2Packet> receive(file: File, future: Future<P>): P = try {
+            AllSyncSmbjShare.receive(file, future, REQUEST_TIMEOUT_MS)
+        } catch (e: Exception) {
+            // Sinon chaque requête en vol, puis la fermeture du fichier, attendrait à son tour 60 s.
+            if (translate(e, path) is StorageError.Unreachable) used?.condemn()
+            throw e
         }
 
         override fun writeSync(buf: ByteArray, off: Int, length: Int, fileOffset: Long): Int =
@@ -476,7 +535,7 @@ class SmbStorageClient(
         override fun sendRead(fileOffset: Long, length: Int): SmbPipeline.Pending<ByteArray?> {
             val future = AllSyncSmbjShare.readAsync(file, fileOffset, length)
             return SmbPipeline.Pending {
-                val r = AllSyncSmbjShare.receive(file, future, REQUEST_TIMEOUT_MS)
+                val r = receive(file, future)
                 when (r.header.statusCode) {
                     NtStatus.STATUS_SUCCESS.value -> r.data
                     NtStatus.STATUS_END_OF_FILE.value -> null
@@ -494,44 +553,24 @@ class SmbStorageClient(
         override fun setLength(length: Long) = file.setLength(length)
     }
 
-    /**
-     * Ouvre la socket avec un délai de 30 s (smbj appelle `createSocket(host, port)` sans délai), et sans l'algorithme de
-     * Nagle : smbj envoie l'en-tête de 4 octets à part du corps des requêtes de plus de 9 000 octets, et la fin de chaque
-     * écriture attendait alors l'accusé retardé du serveur (jusqu'à ~40 ms par requête).
-     */
-    private object ConnectTimeoutSocketFactory : SocketFactory() {
-        private fun socket() = Socket().apply { tcpNoDelay = true }
-        override fun createSocket(): Socket = socket()
-        override fun createSocket(host: String, port: Int): Socket =
-            socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
-        override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-            socket().apply {
-                bind(InetSocketAddress(localHost, localPort))
-                connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-            }
-        override fun createSocket(host: InetAddress, port: Int): Socket =
-            socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
-        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
-            socket().apply {
-                bind(InetSocketAddress(localAddress, localPort))
-                connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
-            }
-    }
-
     internal companion object {
-        /** [signing] : exigée pour le repli sans chiffrement (une session non chiffrée reste au moins intègre). */
-        internal fun config(encrypt: Boolean, signing: Boolean): SmbConfig = SmbConfig.builder()
+        /**
+         * [account] : session d'un compte, chiffrée si le serveur le permet et signée sinon (smbj ne signe pas ce qu'il
+         * chiffre). Une session invitée n'a pas de clé.
+         */
+        internal fun config(account: Boolean, wire: SmbWire): SmbConfig = SmbConfig.builder()
             .withSecurityProvider(SmbSecurityProvider())
             .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1)
-            .withEncryptData(encrypt)
-            .withSigningRequired(signing)
+            .withEncryptData(account)
+            .withSigningRequired(account)
             .withDfsEnabled(false)
             .withMultiProtocolNegotiate(false)
             .withTimeout(REQUEST_TIMEOUT_S, TimeUnit.SECONDS)
             // Pas de délai de lecture sur la socket : smbj couperait une connexion simplement inactive. Les requêtes ont
-            // leur propre délai (withTimeout) et l'ouverture le sien (ConnectTimeoutSocketFactory).
+            // leur propre délai (withTimeout) et l'ouverture le sien (SmbWire).
             .withSoTimeout(0)
-            .withSocketFactory(ConnectTimeoutSocketFactory)
+            .withSocketFactory(wire.socketFactory)
+            .withTransportLayerFactory(wire.transportFactory)
             // Requêtes READ/WRITE jusqu'à ce bloc (smbj prend le minimum avec ce que le serveur a négocié).
             .withReadBufferSize(IO_CHUNK)
             .withWriteBufferSize(IO_CHUNK)
@@ -541,6 +580,15 @@ class SmbStorageClient(
         const val CONNECT_TIMEOUT_MS = 30_000
         const val REQUEST_TIMEOUT_S = 60L
         const val REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000
+
+        /** Délai de la déconnexion polie (partage, session), avant de fermer la socket. */
+        private const val GOODBYE_MS = 5_000L
+        private const val WATCH_MS = 5_000L
+        /** Envoi bloqué (le serveur ne lit plus) : au-delà, la connexion est coupée. */
+        private const val WRITE_STALL_MS = 60_000L
+        /** Après une demande d'arrêt, silence au-delà duquel la connexion est coupée. */
+        private const val CANCEL_IDLE_MS = 30_000L
+
         /** Taille visée d'une requête READ/WRITE ; avec [SmbPipeline.DEPTH] en vol, de quoi couvrir l'aller-retour. */
         const val IO_CHUNK = 2 * 1024 * 1024
         /** Octets couverts par un crédit SMB 2.1+. */
