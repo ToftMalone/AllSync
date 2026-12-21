@@ -2,7 +2,12 @@ package com.allsync.storage.webdav
 
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.XMLReader
+import org.xml.sax.ext.LexicalHandler
 import org.xml.sax.helpers.DefaultHandler
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -10,6 +15,7 @@ import javax.xml.parsers.SAXParserFactory
 
 /** Une `<d:response>` d'une réponse 207 Multi-Status, avec les seules propriétés rendues en 2xx. */
 internal data class DavResource(
+    /** Adresse de l'élément, vide si le serveur n'en a pas donné. */
     val href: String,
     /** Statut global de la réponse (`<d:status>` hors propstat), null s'il n'y en a pas. */
     val status: Int? = null,
@@ -21,7 +27,18 @@ internal data class DavResource(
     val quotaUsed: Long? = null,
     /** Statut de chaque propriété (nom local DAV), pour PROPPATCH. */
     val propStatus: Map<String, Int> = emptyMap(),
-)
+) {
+    /**
+     * Faux si on ne sait pas si c'est un dossier : `resourcetype` refusé ou absent. Un dossier pris pour un fichier vide
+     * ferait passer tout son contenu pour supprimé. Un fichier sans `resourcetype` (404) se reconnaît à sa taille.
+     */
+    val kindKnown: Boolean
+        get() = when (propStatus["resourcetype"]) {
+            in 200..299 -> true
+            null, 404 -> contentLength != null && !href.endsWith('/')
+            else -> false
+        }
+}
 
 /** Lecture et écriture du XML WebDAV (RFC 4918), espace de noms `DAV:` seulement. */
 internal object DavXml {
@@ -57,7 +74,29 @@ internal object DavXml {
     /** « HTTP/1.1 200 OK » → 200. */
     private fun statusCode(line: String): Int? = line.trim().split(' ').getOrNull(1)?.toIntOrNull()
 
-    fun parseMultiStatus(input: InputStream): List<DavResource> {
+    /** Taille maximale d'une réponse, une fois décompressée : de quoi lister plus de 100 000 fichiers par dossier. */
+    private const val MAX_BYTES = 64L * 1024 * 1024
+    private const val MAX_RESPONSES = 200_000
+    private const val MAX_TEXT = 64 * 1024
+    private const val MAX_PROPS = 1_000
+    private const val MAX_DEPTH = 100
+
+    /**
+     * Lit une réponse 207. Un serveur hostile ne doit pas pouvoir épuiser la mémoire : taille, nombre d'éléments et
+     * longueur des textes sont bornés, et toute DTD est refusée (donc aussi les entités qui se déploient).
+     */
+    fun parseMultiStatus(input: InputStream, maxBytes: Long = MAX_BYTES, reader: XMLReader = newReader()): List<DavResource> {
+        val handler = Handler()
+        reader.contentHandler = handler
+        reader.errorHandler = handler
+        reader.entityResolver = handler
+        // L'analyseur d'Android ignore `disallow-doctype-decl` : c'est `startDTD` qui refuse la DTD.
+        reader.setProperty("http://xml.org/sax/properties/lexical-handler", handler)
+        reader.parse(InputSource(LimitedInputStream(input, maxBytes)))
+        return handler.result
+    }
+
+    private fun newReader(): XMLReader {
         val factory = SAXParserFactory.newInstance().apply { isNamespaceAware = true }
         // Pas de DTD ni d'entités externes (XXE).
         for ((feature, value) in listOf(
@@ -70,12 +109,21 @@ internal object DavXml {
             } catch (_: Exception) {
             }
         }
-        val handler = Handler()
-        factory.newSAXParser().parse(InputSource(input), handler)
-        return handler.result
+        return factory.newSAXParser().xmlReader
     }
 
-    private class Handler : DefaultHandler() {
+    private class LimitedInputStream(input: InputStream, private var left: Long) : FilterInputStream(input) {
+        private fun count(n: Int): Int {
+            if (n > 0) left -= n
+            if (left < 0) throw IOException("Réponse WebDAV trop longue")
+            return n
+        }
+
+        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = count(super.read(b, off, len))
+    }
+
+    private class Handler : DefaultHandler(), LexicalHandler {
         val result = mutableListOf<DavResource>()
         private val text = StringBuilder()
         private val stack = ArrayDeque<String>()
@@ -97,6 +145,7 @@ internal object DavXml {
             text.setLength(0)
             val inProp = stack.lastOrNull() == "prop"
             stack.addLast(name)
+            if (stack.size > MAX_DEPTH) throw SAXException("trop de niveaux")
             when {
                 name == "response" -> {
                     href = null; status = null; accepted = DavResource(""); propStatus.clear()
@@ -105,11 +154,15 @@ internal object DavXml {
                     psStatus = null; psCollection = false; psValues.clear(); psNames.clear()
                 }
                 name == "collection" && stack.getOrNull(stack.size - 2) == "resourcetype" -> psCollection = true
-                inProp -> psNames += name
+                inProp -> {
+                    psNames += name
+                    if (psNames.size + propStatus.size > MAX_PROPS) throw SAXException("trop de propriétés")
+                }
             }
         }
 
         override fun characters(ch: CharArray, start: Int, length: Int) {
+            if (text.length + length > MAX_TEXT) throw SAXException("texte trop long")
             text.appendRange(ch, start, start + length)
         }
 
@@ -136,11 +189,21 @@ internal object DavXml {
                         )
                     }
                 }
-                name == "response" -> href?.let {
-                    result += accepted.copy(href = it, status = status, propStatus = propStatus.toMap())
+                name == "response" -> {
+                    if (result.size >= MAX_RESPONSES) throw SAXException("trop d'éléments")
+                    // Sans `<href>` : gardé avec une adresse vide, pour que la liste ne passe pas pour complète.
+                    result += accepted.copy(href = href.orEmpty(), status = status, propStatus = propStatus.toMap())
                 }
             }
             text.setLength(0)
         }
+
+        override fun startDTD(name: String?, publicId: String?, systemId: String?) = throw SAXException("DTD refusée")
+        override fun endDTD() {}
+        override fun startEntity(name: String?) {}
+        override fun endEntity(name: String?) {}
+        override fun startCDATA() {}
+        override fun endCDATA() {}
+        override fun comment(ch: CharArray?, start: Int, length: Int) {}
     }
 }
