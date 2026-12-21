@@ -44,6 +44,7 @@ import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
 import com.allsync.storage.StorageSecret
+import com.allsync.storage.webdav.DigestMemory
 import com.allsync.sync.RunState
 import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncPlan
@@ -245,6 +246,7 @@ class RealRepository(
     override suspend fun testStorage(storage: Storage, secret: StorageSecret?): StorageTestResult =
         withContext(Dispatchers.IO) {
             try {
+                DigestMemory.forget(storage.id) // test demandé par l'utilisateur : le serveur a pu passer de Digest à Basic
                 clients.create(storage, secret).use { c ->
                     val info = c.testConnection()
                     // Seulement si c'est bien le stockage enregistré qui a été testé (pas une modification pas encore
