@@ -15,7 +15,7 @@ internal data class ScanItem(val rel: String, val entry: RemoteEntry) {
 }
 
 /** Ce qu'a trouvé le parcours d'un côté. */
-internal class SideScan(
+internal data class SideScan(
     /** Par clé de comparaison. */
     val items: Map<String, ScanItem>,
     /** Clés filtrées (comptées « Ignorés », jamais touchées). */
@@ -26,13 +26,35 @@ internal class SideScan(
     val duplicates: List<String>,
     /** Sous-dossiers illisibles (droits) : leur contenu n'est ni comparé ni touché, des deux côtés. */
     val unreadable: List<String> = emptyList(),
+    /**
+     * Éléments que le stockage a signalés sans pouvoir les suivre (lien vers un dossier, lien cassé…) : ce qui est à ce
+     * chemin ou dessous est inconnu, pas absent. Laissé de côté des deux côtés, sans erreur ; l'état est gardé.
+     */
+    val notFollowed: Set<String> = emptySet(),
+    /** Comme [notFollowed], pour un nom que le stockage n'a pas su décoder : en plus, signalé comme erreur de fichier. */
+    val undecodable: Set<String> = emptySet(),
 ) {
+    /** Chemins dont le contenu est inconnu de ce côté. */
+    val unknown: Set<String> get() = unreadable.toSet() + notFollowed + undecodable
+
     val fileCount: Int get() = items.values.count { !it.isDirectory }
     val bytes: Long get() = items.values.sumOf { if (it.isDirectory) 0L else it.entry.size }
 
     companion object {
         val Empty = SideScan(emptyMap(), emptySet(), emptyList(), emptyList())
     }
+}
+
+/** Clés dont un côté ne sait rien : la clé elle-même et tout ce qui est dessous. */
+internal class UnknownKeys(keys: Collection<String>) {
+    private val roots = keys.toSet()
+    private val parents = roots.flatMap { GlobFilter.ancestors(it).toList() }.toSet()
+
+    operator fun contains(key: String): Boolean =
+        roots.isNotEmpty() && (key in roots || GlobFilter.ancestors(key).any { it in roots })
+
+    /** Une de ces clés est dans le dossier [dir]. */
+    fun anyUnder(dir: String): Boolean = dir in parents
 }
 
 /** Situation d'une clé par rapport au dernier état synchronisé (docs/spec/etape2.md §5.2). */

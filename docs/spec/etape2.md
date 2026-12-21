@@ -328,7 +328,9 @@ le téléphone) est refusé sans créer d'exécution.
    dossier a disparu : on n'en recrée pas un vide qui ferait tout recopier ou, en À double sens, tout supprimer).
 4. **Scanning** : parcours récursif des deux côtés avec `list` (largeur d'abord, 4 dossiers listés en parallèle au plus
    par client sauf FTP : 1), en sautant `.allsync/`, les `…allsync-part` et les dossiers exclus par les filtres
-   (§5.4). Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
+   (§5.4). Un élément rendu avec `RemoteEntry.skipped` (lien vers un dossier, lien cassé, nom illisible…) est **inconnu,
+   pas absent** : lui et tout ce qui est dessous sont laissés de côté des deux côtés, l'état est gardé, et un dossier qui
+   en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
 5. **Comparing** : charge `job_file_state` et les `conflicts`, classe chaque clé (§5.2), applique le mode (§5.3) et la
    politique de conflit (§5.5), ordonne le plan (§5.6). L'analyse s'arrête ici et renvoie le `SyncPlan`.
 6. Écrit la ligne `runs` (Running) puis **tout le plan** dans `run_items` (Pending), dans une transaction.
@@ -429,11 +431,14 @@ l'utilisateur relance après vérification) :
 ### 5.4 Filtres glob
 
 Motifs relatifs à la racine du job, séparateur `/`, insensibles à la casse si un côté l'est. `*` = tout sauf `/` ;
-`**` = n'importe quel nombre de dossiers ; `?` = un caractère sauf `/` ; `[abc]` classes. Un motif **sans `/`**
+`**` = n'importe quel nombre de dossiers ; `?` = un caractère sauf `/` ; `[abc]` classes (vide ou à l'envers, comme
+`[2019-05]` : prise comme du texte). Tout motif non vide compte, `#recycle/` compris : pas de syntaxe de commentaire. Un motif **sans `/`**
 s'applique au nom à n'importe quelle profondeur (`*.tmp`) ; avec `/` il s'ancre à la racine (`Photos/2025/**`). `/` final
 = dossier seulement (`.thumbnails/`, `cache/`). Inclusion vide = tout ; un fichier passe s'il correspond à au moins une
 inclusion (un dossier est parcouru s'il peut contenir une inclusion) et à aucune exclusion ; l'exclusion gagne. Toujours
-exclus : `.allsync/`, `*.allsync-part`, `.allsync-swap-*`. Les fichiers filtrés sont comptés « Ignorés » et **jamais**
+exclus, sans tenir compte de la casse : `.allsync` (dossier ou fichier), `*.allsync-part`, `.allsync-swap-*`, et, des deux
+côtés, les noms qu'Android donne à la corbeille de la galerie et aux fichiers en cours d'écriture
+(`.trashed-<échéance>-…`, `.pending-<échéance>-…`). Les fichiers filtrés sont comptés « Ignorés » et **jamais**
 supprimés, même en Miroir. Code : `sync/Glob.kt` (lot C), testé.
 
 ### 5.5 Politique de conflit (validée Q28)

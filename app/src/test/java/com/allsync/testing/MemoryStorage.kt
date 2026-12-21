@@ -3,6 +3,7 @@ package com.allsync.testing
 import com.allsync.data.model.Storage
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
@@ -32,6 +33,9 @@ class MemoryStorage(
 
     /** Erreur levée par la prochaine opération sur ce chemin (puis oubliée), pour simuler une panne. */
     val failNext = ConcurrentHashMap<String, StorageError>()
+
+    /** Éléments rendus par `list` comme non suivis ou illisibles (chemin → raisons ; plusieurs = entrées de même chemin). */
+    val skipped = ConcurrentHashMap<String, List<SkippedEntry>>()
 
     /** Vrai : toute opération lance [StorageError.Unreachable]. */
     @Volatile var offline = false
@@ -84,7 +88,9 @@ class MemoryStorage(
                 .map { RemoteEntry(StoragePaths.join(p, it.removePrefix(prefix)), true) }
             val childFiles = files.filter { (fk, _) -> fk.startsWith(prefix) && '/' !in fk.removePrefix(prefix) }
                 .map { (fk, f) -> RemoteEntry(StoragePaths.join(p, fk.removePrefix(prefix)), false, f.bytes.size.toLong(), f.modifiedAt) }
-            return childDirs + childFiles
+            val childSkipped = skipped.filterKeys { StoragePaths.parent(it) == p }
+                .flatMap { (path, why) -> why.map { RemoteEntry(path, false, skipped = it) } }
+            return childDirs + childFiles + childSkipped
         }
 
         override suspend fun openRead(path: String, offset: Long): InputStream {
@@ -121,7 +127,7 @@ class MemoryStorage(
             if (files.remove(k) != null) return
             if (k in dirs) {
                 val prefix = "$k/"
-                if (files.keys.any { it.startsWith(prefix) } || dirs.any { it.startsWith(prefix) }) {
+                if (files.keys.any { it.startsWith(prefix) } || skipped.keys.any { key(it).startsWith(prefix) } || dirs.any { it.startsWith(prefix) }) {
                     throw StorageException(StorageError.DirectoryNotEmpty(path))
                 }
                 dirs -= k

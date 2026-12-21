@@ -298,7 +298,12 @@ class DefaultSyncEngine(
         }
         // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en
         // montre aucun. Pas pour « … puis supprimer », qui vide le côté qui envoie et ne supprime jamais en face.
-        val baseFiles = base.values.count { !it.isDirectory && session.filter.accepts(it.path, false) }
+        // Ce qui est inconnu d'un côté (illisible, lien non suivi) ne compte pas : il n'est ni vide ni supprimé.
+        val unknown = UnknownKeys((srcScan.unknown + dstScan.unknown).map { session.key(it) })
+        val baseFiles = base.values.count {
+            !it.isDirectory && it.key !in unknown && !GlobFilter.isAlwaysSkipped(it.path) &&
+                session.filter.accepts(it.path, false)
+        }
         if (baseFiles > 0 && !setup.method.deletesAfterTransfer) {
             if (srcScan.fileCount == 0) throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
             if (dstScan.fileCount == 0) {
@@ -329,15 +334,12 @@ class DefaultSyncEngine(
             }
         }
 
-        val unreadableKeys = (srcItems.unreadable + dstScan.unreadable).map { session.key(it) }.toSet()
-        fun hidden(key: String) = unreadableKeys.any { key == it || key.startsWith("$it/") }
-
         val keys = (srcItems.items.keys + dstScan.items.keys + base.keys).toSortedSet()
         val classified = ArrayList<Classified>(keys.size)
         val mismatched = HashSet<String>()
         var hiddenCount = 0
         for (key in keys) {
-            if (hidden(key)) { hiddenCount++; continue }
+            if (key in unknown) { hiddenCount++; continue }
             val s = srcItems.items[key]
             val d = dstScan.items[key]
             val b = base[key]
@@ -369,6 +371,12 @@ class DefaultSyncEngine(
             if (setup.method.deletesAfterTransfer && c.base != null && (type == null || type == ActionType.RecordState)) {
                 type = ActionType.ForgetState
             }
+            // Un dossier qui contient quelque chose d'inconnu n'est pas vide : il reste.
+            if (isDir && (type == ActionType.DeleteOnDestination || type == ActionType.DeleteOnSource) &&
+                unknown.anyUnder(c.key)
+            ) {
+                continue
+            }
             if (usesPolicy && (type == ActionType.Conflict || choice != null)) conflictKeys += c.key
             // Choix que le moteur ne sait pas appliquer (fichier contre dossier) : le conflit reste « À trancher ».
             if (type == ActionType.Conflict && choice != null) unapplicable += c.key
@@ -388,7 +396,7 @@ class DefaultSyncEngine(
         val now = clock()
         val byKey = classified.associateBy { it.key }
         for ((key, row) in conflictRows) {
-            if (key !in conflictKeys && !hidden(key)) db.conflicts().delete(row.id)
+            if (key !in conflictKeys && key !in unknown) db.conflicts().delete(row.id)
         }
         val conflicts = conflictKeys.sorted().map { key ->
             val c = byKey.getValue(key)
@@ -458,9 +466,11 @@ class DefaultSyncEngine(
         val swaps = swapsOf(scan)
         if (swaps.isEmpty()) return scan
         val items = HashMap(scan.items)
+        val unknown = UnknownKeys(scan.unknown.map { session.key(it) })
         for (swap in swaps) {
             val rel = swapTarget(swap.rel) ?: continue
             val key = session.key(rel)
+            if (key in unknown) continue
             try {
                 if (items[key] == null && side.client.stat(side.abs(rel)) == null) {
                     side.client.rename(side.abs(swap.rel), side.abs(rel))
@@ -474,7 +484,7 @@ class DefaultSyncEngine(
                 if (e.error.connectionLevel) throw e
             }
         }
-        return SideScan(items, scan.ignored, scan.leftovers - swaps.toSet(), scan.duplicates, scan.unreadable)
+        return scan.copy(items = items, leftovers = scan.leftovers - swaps.toSet())
     }
 
     /** Analyse à blanc : ce que [recoverSwaps] remettrait en place, sans rien toucher. Renvoie [scan] s'il n'y a rien. */
@@ -482,15 +492,16 @@ class DefaultSyncEngine(
         val swaps = swapsOf(scan)
         if (swaps.isEmpty()) return scan
         val items = HashMap(scan.items)
+        val unknown = UnknownKeys(scan.unknown.map { session.key(it) })
         var changed = false
         for (swap in swaps) {
             val rel = swapTarget(swap.rel) ?: continue
             val key = session.key(rel)
-            if (items[key] != null || side.client.stat(side.abs(rel)) != null) continue
+            if (key in unknown || items[key] != null || side.client.stat(side.abs(rel)) != null) continue
             if (session.filter.accepts(rel, false)) items[key] = ScanItem(rel, swap.entry.copy(path = side.abs(rel)))
             changed = true
         }
-        return if (changed) SideScan(items, scan.ignored, scan.leftovers, scan.duplicates, scan.unreadable) else scan
+        return if (changed) scan.copy(items = items) else scan
     }
 
     /**
@@ -818,7 +829,8 @@ class DefaultSyncEngine(
             val where = side.storage.name
             return scan.duplicates.map {
                 Triple(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
-            } + scan.unreadable.map { Triple(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") }
+            } + scan.unreadable.map { Triple(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") } +
+                scan.undecodable.sorted().map { Triple(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") }
         }
 
         /** Les écrit comme erreurs de fichier de l'exécution (bilan « Synchro terminée avec des erreurs »). */
@@ -1664,7 +1676,8 @@ class DefaultSyncEngine(
             for ((kind, dir) in versionDirs) {
                 val side = s.side(kind)
                 try {
-                    val files = side.client.list(dir).filter { !it.isDirectory }.sortedWith(versionOrder.reversed())
+                    val files = side.client.list(dir).filter { !it.isDirectory && it.skipped == null }
+                        .sortedWith(versionOrder.reversed())
                     files.drop(setup.keepVersions).forEach { side.client.delete(it.path) }
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) return

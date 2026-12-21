@@ -1,5 +1,6 @@
 package com.allsync.sync
 
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
@@ -13,7 +14,8 @@ import kotlinx.coroutines.sync.withPermit
  * Parcours récursif d'un côté (docs/spec/etape2.md §5.1, étape 4). Saute les éléments internes d'AllSync et ce que les
  * filtres excluent. Une erreur de connexion (ou sur la racine) arrête tout : on ne prend **jamais** une liste
  * incomplète pour la vérité (elle ferait supprimer en face). Un sous-dossier illisible (droits) est noté dans
- * [SideScan] et tout ce qu'il contient est laissé de côté des deux côtés.
+ * [SideScan] et tout ce qu'il contient est laissé de côté des deux côtés ; de même pour un lien non suivi ou un nom
+ * illisible ([com.allsync.storage.RemoteEntry.skipped]).
  */
 internal class Scanner(
     private val client: StorageClient,
@@ -28,6 +30,9 @@ internal class Scanner(
     private val ignored = ConcurrentLinkedQueue<String>()
     private val leftovers = ConcurrentLinkedQueue<ScanItem>()
     private val unreadable = ConcurrentLinkedQueue<String>()
+
+    private val notFollowed = ConcurrentLinkedQueue<String>()
+    private val undecodable = ConcurrentLinkedQueue<String>()
 
     /** Les sous-dossiers qui n'ont pas pu être lus (chemins relatifs). */
     val unreadableDirs: List<String> get() = unreadable.toList()
@@ -46,6 +51,8 @@ internal class Scanner(
             leftovers = leftovers.toList(),
             duplicates = duplicates,
             unreadable = unreadable.toList(),
+            notFollowed = notFollowed.toSet(),
+            undecodable = undecodable.toSet(),
         )
     }
 
@@ -64,10 +71,21 @@ internal class Scanner(
                 if (name.isEmpty() || name == "." || name == "..") continue
                 val childRel = if (rel.isEmpty()) name else "$rel/$name"
                 onEntry()
-                if (GlobFilter.isInternal(name, e.isDirectory)) {
+                // Existe, mais le client ne sait ni le suivre ni le nommer : inconnu, surtout pas « supprimé ».
+                if (e.skipped != null) {
+                    when {
+                        filter.isExcluded(childRel, true) || GlobFilter.isAlwaysSkipped(name) -> Unit
+                        e.skipped == SkippedEntry.UndecodableName &&
+                            (filter.isIncluded(childRel, false) || filter.shouldDescend(childRel)) -> undecodable += childRel
+                        else -> notFollowed += childRel
+                    }
+                    continue
+                }
+                if (GlobFilter.isInternal(name)) {
                     if (!e.isDirectory) leftovers += ScanItem(childRel, e)
                     continue
                 }
+                if (GlobFilter.isMediaStoreHidden(name)) continue
                 if (e.isDirectory) {
                     if (filter.isExcluded(childRel, true)) {
                         ignored += childRel
