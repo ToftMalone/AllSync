@@ -73,6 +73,8 @@ data class Analysis(
      * puis supprimés du côté qui envoie. Ces suppressions-là ne sont pas comptées dans [toDelete].
      */
     val toMove: Int = 0,
+    /** Quand elle a été faite, null si inconnu (données fictives). */
+    val createdAt: LocalDateTime? = null,
 ) {
     val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
 

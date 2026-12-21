@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +61,10 @@ import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
+import com.allsync.sync.SyncPlan
+import com.allsync.util.AppClock
 import com.allsync.util.formatCount
+import java.time.Duration
 
 /** Les puces de filtre de l'Analyse. */
 private enum class AnalysisFilter(val label: Int) {
@@ -108,9 +112,22 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     var ruleDialog by rememberSaveable { mutableStateOf(false) }
     val analysis = rememberLast(current)
     val haptics = AllSyncTheme.haptics
+    val runs by repo.runs.collectAsStateWithLifecycle()
+    // « Synchroniser » touché : la page s'en va, elle garde son contenu et ne relance rien.
+    var leaving by remember { mutableStateOf(false) }
 
-    // Pas encore d'analyse (ouverte depuis l'Accueil ou l'Historique) : on la lance.
-    LaunchedEffect(jobId) { if (repo.analyses.value[jobId] == null) repo.analyze(jobId) }
+    // Une analyse trop vieille ne dit plus l'état des dossiers (le moteur ne la rejouerait pas) : on la refait.
+    LaunchedEffect(jobId) {
+        if (jobId in repo.runs.value) return@LaunchedEffect
+        val ready = repo.analyses.value[jobId]
+        val old = ready?.createdAt?.let { Duration.between(it, AppClock.now()).toMillis() >= SyncPlan.MAX_AGE_MS } ?: false
+        if (ready == null || old) repo.analyze(jobId)
+    }
+    // Analyse périmée sous nos yeux (une synchro planifiée est passée) : on la refait une fois la synchro finie. Après un
+    // échec, c'est « Réessayer » qui relance.
+    val missing = current == null && failed == null && jobId !in runs && !leaving
+    LaunchedEffect(jobId, missing) { if (missing) repo.analyze(jobId) }
+    val fresh = current != null || leaving
 
     var filter by rememberSaveable {
         mutableStateOf(if (analysis == null || analysis.conflicts.isNotEmpty()) AnalysisFilter.Conflicts else AnalysisFilter.All)
@@ -132,14 +149,14 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             PageHeader.DetailSub(
                 title = stringResource(R.string.sync_analysis_title, job.name),
                 onBack = { nav.back() },
-                subtitle = analysis?.let {
+                subtitle = analysis?.takeIf { fresh }?.let {
                     pluralStringResource(
                         R.plurals.sync_analysis_compared, it.comparedFiles, formatCount(it.comparedFiles), durationText(it.duration),
                     )
                 } ?: stringResource(R.string.sync_analysis_loading),
             )
 
-            if (analysis == null && failed != null) {
+            if (!fresh && failed != null) {
                 // L'analyse a échoué (stockage injoignable, mot de passe refusé…) : la raison et « Réessayer ».
                 // Une erreur de connexion vient du stockage distant ; une erreur de dossier peut venir du téléphone.
                 val blamed = if (failed.error.connectionLevel || !remote.isPhone) remote else local
@@ -149,7 +166,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        storageErrorText(failed.error, storageRef(blamed.name, NameForm.Capital)),
+                        storageErrorText(failed.error, blamed.name),
                         style = rf(14, 20), color = cs.onErrorContainer,
                     )
                     TextPillButton(
@@ -160,7 +177,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 return@PageColumn
             }
 
-            if (analysis == null) {
+            if (analysis == null || !fresh) {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(32.dp), color = cs.primary)
                 }
@@ -219,15 +236,16 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             // Règle pour tous les conflits : une même version pour chacun (garder celle du téléphone, du distant, ou les deux).
             IconActionButton(
                 Sym.Tune, onClick = { haptics.tick(); ruleDialog = true },
-                enabled = (analysis?.conflicts?.size ?: 0) > 0, label = stringResource(R.string.sync_rule_all_conflicts),
+                enabled = fresh && (analysis?.conflicts?.size ?: 0) > 0, label = stringResource(R.string.sync_rule_all_conflicts),
             )
             val count = analysis?.filesToSync ?: 0
             BarButton(
                 pluralStringResource(R.plurals.sync_sync_files, count, formatCount(count)),
-                icon = Sym.PlayArrow, large = true, enabled = analysis != null && count > 0,
+                icon = Sym.PlayArrow, large = true, enabled = fresh && count > 0,
                 modifier = Modifier.weight(1f),
                 onClick = {
                     haptics.confirm()
+                    leaving = true
                     repo.startSync(jobId, fromAnalysis = true)
                     nav.replaceTop(Screen.EnCours(jobId))
                 },

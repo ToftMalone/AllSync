@@ -389,6 +389,7 @@ class RealRepository(
         toDeleteOnRemote = toDeleteOnRemote,
         toDeleteOnLocal = toDeleteOnLocal,
         toMove = toMove,
+        createdAt = createdAt.toLocalDateTime(),
     )
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
