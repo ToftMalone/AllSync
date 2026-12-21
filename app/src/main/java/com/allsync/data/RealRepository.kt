@@ -45,18 +45,24 @@ import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.webdav.DigestMemory
+import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.RunState
 import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncPlan
 import com.allsync.system.SystemStatus
 import com.allsync.util.AppClock
 import java.io.IOException
+import androidx.room3.withWriteTransaction
 import java.security.GeneralSecurityException
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job as CoroutineJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +71,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -81,6 +90,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param phoneStorageName nom du stockage « Téléphone » créé au premier lancement.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RealRepository(
     private val scope: CoroutineScope,
     private val db: AllSyncDatabase,
@@ -106,6 +116,22 @@ class RealRepository(
         .map { list -> list.map { it.toHistoryEntry() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    /**
+     * Dernière exécution de chaque job (par id de job), lue à part de [history] : l'historique est plafonné, et l'échec
+     * d'un job rare en sortirait poussé par des jobs fréquents. Null tant que Room n'a pas répondu.
+     */
+    private val lastRuns: StateFlow<Map<Long, HistoryEntry>?> = db.runs().observeLastRuns()
+        .map { list -> list.associate { it.jobId to it.toHistoryEntry() } }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Tic d'une minute pour les règles qui dépendent de l'heure (24 h hors ligne, planification manquée, mois en cours). */
+    private val minuteTick = flow {
+        while (true) {
+            emit(clock())
+            delay(60_000)
+        }
+    }
+
     private val conflictCounts: StateFlow<Map<Long, Int>> = db.conflicts().observeAll()
         .map { list -> list.filter { it.choice == null }.groupingBy { it.jobId }.eachCount() }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
@@ -113,27 +139,29 @@ class RealRepository(
     override val runs: StateFlow<Map<Long, SyncRun>> = registry.runs
 
     override val jobs: StateFlow<List<Job>> = combine(
-        db.jobs().observeAll(), history, conflictCounts, registry.runs,
-    ) { entities, hist, conflicts, running ->
-        val lastById = hist.associateBy { it.runId }
+        db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, registry.runs,
+    ) { entities, lastByJob, conflicts, running ->
         entities.map { e ->
             val pending = conflicts[e.id] ?: 0
-            val last = e.lastRunId?.let(lastById::get)
+            val last = lastByJob[e.id]?.takeIf { it.runId == e.lastRunId }
             val status = when {
                 e.id in running -> JobStatus.Running
                 pending > 0 -> JobStatus.Conflicts
                 last?.outcome == com.allsync.data.model.RunOutcome.Failed -> JobStatus.Failed
-                e.lastRunId != null -> JobStatus.Ok
+                last != null -> JobStatus.Ok
+                // Jamais lancé, ou dernière exécution sortie de l'historique (90 jours) : on ne dit pas « OK » sans savoir.
                 else -> JobStatus.Idle
             }
             e.toModel(status, pending)
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override val runsThisMonth: StateFlow<Int> = flow {
-        val start = clock().toLocalDate().withDayOfMonth(1).atStartOfDay().toEpochMs()
-        db.runs().observeCountSince(start).collect { emit(it) }
-    }.stateIn(scope, SharingStarted.Eagerly, 0)
+    override val runsThisMonth: StateFlow<Int> = minuteTick
+        // Le processus peut vivre d'un mois à l'autre : le début du mois se relit avec l'heure.
+        .map { it.toLocalDate().withDayOfMonth(1).atStartOfDay().toEpochMs() }
+        .distinctUntilChanged()
+        .flatMapLatest { db.runs().observeCountSince(it) }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
 
     override val finishedRuns: SharedFlow<FinishedRun> = registry.finished
 
@@ -146,20 +174,19 @@ class RealRepository(
     /** Plans des dernières analyses, repassés au moteur par « Synchroniser N fichiers ». */
     private val plans = ConcurrentHashMap<Long, SyncPlan>()
 
+    /**
+     * L'analyse en cours de chaque job. Une analyse retirée d'ici (job ou stockage modifié, synchro lancée) ne publie
+     * plus rien, même si le moteur, bloqué sur le réseau, la finit quand même.
+     */
+    private val analysing = HashMap<Long, CoroutineJob>()
+
     override val permissions: StateFlow<PermissionState> = system.permissions
 
-    /** Tic d'une minute pour les règles qui dépendent de l'heure (24 h hors ligne, planification manquée). */
-    private val minuteTick = flow {
-        while (true) {
-            emit(clock())
-            delay(60_000)
-        }
-    }
-
     override val dashboard: StateFlow<DashboardSummary> = combine(
-        jobs, storages, history, system.permissions, combine(registry.runs, minuteTick) { r, _ -> r.keys },
-    ) { j, s, h, p, running ->
-        AlertRules.summary(clock(), j, s, h, p, running)
+        jobs, storages, combine(history, lastRuns.filterNotNull(), ::Pair), system.permissions,
+        combine(registry.runs, minuteTick) { r, _ -> r.keys },
+    ) { j, s, (h, last), p, running ->
+        AlertRules.summary(clock(), j, s, h, p, running, last)
     }.stateIn(scope, SharingStarted.Eagerly, DashboardSummary())
 
     override val alerts: StateFlow<List<Alert>> = dashboard.map { it.alerts }
@@ -169,6 +196,15 @@ class RealRepository(
 
     init {
         scope.launch { ensurePhoneStorage() }
+        // Une synchro (planifiée, par exemple) a changé les dossiers : l'analyse d'avant ne vaut plus.
+        scope.launch {
+            registry.finished.collect { (jobId) ->
+                val asked = synchronized(analysing) { analysing[jobId]?.isActive == true }
+                dropAnalysis(jobId)
+                // Quelqu'un l'attend : elle repart sur les dossiers d'après la synchro.
+                if (asked) analyze(jobId)
+            }
+        }
     }
 
     /** Le stockage « Téléphone » existe toujours (il ne peut pas être supprimé : la carte n'est pas cliquable, Q55). */
@@ -187,10 +223,14 @@ class RealRepository(
     override fun storage(id: Long): Storage? = storages.value.firstOrNull { it.id == id }
     override fun job(id: Long): Job? = jobs.value.firstOrNull { it.id == id }
     override fun historyEntry(runId: Long): HistoryEntry? = history.value.firstOrNull { it.runId == runId }
+        ?: lastRuns.value?.values?.firstOrNull { it.runId == runId }
+
+    /** Exécute [block] jusqu'au bout même si l'écran qui l'a demandé se ferme (son propre travail serait annulé). */
+    private suspend fun <T> toTheEnd(block: suspend () -> T): T = scope.async { block() }.await()
 
     // ---- Stockages --------------------------------------------------------------------------------------------------
 
-    override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long {
+    override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long = toTheEnd {
         val dao = db.storages()
         val existing = if (storage.id != 0L) dao.get(storage.id) else null
         val entity = storage.toEntity(existing, dao.nextPosition(), nowMs())
@@ -198,9 +238,14 @@ class RealRepository(
             // Autre serveur, partage ou compte : ce que les jobs savaient des fichiers ne vaut plus (sinon la prochaine
             // synchro prendrait les fichiers absents du nouvel endroit pour des suppressions).
             val users = db.jobs().all().filter { it.remoteStorageId == entity.id || it.localStorageId == entity.id }
+            // Hors de la transaction : le moteur écrit encore pour finir.
             users.forEach { stopAndWait(it.id) }
-            dao.upsert(entity)
-            users.forEach { forgetSyncState(it.id) }
+            // Tout ou rien : la nouvelle adresse avec l'ancien état ferait supprimer des fichiers.
+            db.withWriteTransaction {
+                dao.upsert(entity)
+                users.forEach { clearSyncState(it.id) }
+            }
+            users.forEach { dropAnalysis(it.id) }
         } else if (existing != null) {
             dao.upsert(entity)
         }
@@ -216,7 +261,7 @@ class RealRepository(
             }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
-        return id
+        id
     }
 
     /** Arrête la synchro du job si elle tourne et attend qu'elle ait fini d'écrire (30 s au plus). */
@@ -226,10 +271,15 @@ class RealRepository(
         withTimeoutOrNull(30_000) { while (registry.isRunning(jobId)) delay(50) }
     }
 
-    /** Oublie l'état de la dernière synchro, les conflits et l'analyse du job : la prochaine est un premier passage. */
-    private suspend fun forgetSyncState(jobId: Long) {
+    /** Oublie l'état de la dernière synchro et les conflits du job : la prochaine est un premier passage. */
+    private suspend fun clearSyncState(jobId: Long) {
         db.fileStates().clear(jobId)
         db.conflicts().clear(jobId)
+    }
+
+    /** Oublie l'analyse du job, finie ou en cours. */
+    private fun dropAnalysis(jobId: Long) = synchronized(analysing) {
+        analysing.remove(jobId)?.cancel()
         plans.remove(jobId)
         _analyses.update { it - jobId }
     }
@@ -337,10 +387,15 @@ class RealRepository(
                 // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire. Une synchro en
                 // cours écrirait encore l'état des anciens dossiers : on l'arrête d'abord, puis on oublie tout.
                 stopAndWait(entity.id)
-                dao.upsert(entity)
-                forgetSyncState(entity.id)
+                db.withWriteTransaction {
+                    dao.upsert(entity)
+                    clearSyncState(entity.id)
+                }
+                dropAnalysis(entity.id)
             } else {
                 dao.upsert(entity)
+                // Méthode, filtres ou règle de conflit changés : l'analyse ne dit plus ce que la synchro ferait.
+                if (DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)) dropAnalysis(entity.id)
             }
             entity.id
         }
@@ -348,12 +403,13 @@ class RealRepository(
         return id
     }
 
-    override suspend fun deleteJob(id: Long) {
-        stopSync(id)
+    override suspend fun deleteJob(id: Long) = toTheEnd {
+        stopSync(id) // aussi une synchro demandée mais pas encore commencée
         scheduler.cancel(id)
+        // Le moteur écrit son arrêt dans l'exécution : le job ne part qu'ensuite (l'exécution part avec lui).
+        stopAndWait(id)
         db.jobs().delete(id)
-        plans.remove(id)
-        _analyses.update { it - id }
+        dropAnalysis(id)
     }
 
     override suspend fun setJobEnabled(id: Long, enabled: Boolean) {
@@ -364,19 +420,36 @@ class RealRepository(
     }
 
     override fun analyze(jobId: Long) {
-        _analysisErrors.update { it - jobId }
-        scope.launch {
-            try {
-                val plan = engine.analyze(jobId)
-                plans[jobId] = plan
-                _analyses.update { it + (jobId to plan.toAnalysis()) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: StorageException) {
-                _analysisErrors.update { it + (jobId to StorageTestResult.Failed(e.error)) }
-            } catch (e: Exception) {
-                _analysisErrors.update { it + (jobId to StorageTestResult.Failed(StorageError.Io(e.message))) }
+        synchronized(analysing) {
+            // Déjà en cours pour ce job : son résultat vaut pour cette demande aussi.
+            if (analysing[jobId]?.isActive == true) return
+            _analysisErrors.update { it - jobId }
+            val work = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val plan = engine.analyze(jobId)
+                    publishAnalysis(jobId, coroutineContext[CoroutineJob]) {
+                        plans[jobId] = plan
+                        _analyses.update { it + (jobId to plan.toAnalysis()) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val error = (e as? StorageException)?.error ?: StorageError.Io(e.message)
+                    publishAnalysis(jobId, coroutineContext[CoroutineJob]) {
+                        _analysisErrors.update { it + (jobId to StorageTestResult.Failed(error)) }
+                    }
+                }
             }
+            analysing[jobId] = work
+            work.start()
+        }
+    }
+
+    /** Publie le résultat de l'analyse [work], sauf si elle a été oubliée entre-temps ([dropAnalysis]). */
+    private fun publishAnalysis(jobId: Long, work: CoroutineJob?, publish: () -> Unit) = synchronized(analysing) {
+        if (work != null && analysing[jobId] === work) {
+            analysing.remove(jobId)
+            publish()
         }
     }
 
@@ -416,7 +489,7 @@ class RealRepository(
         runs.value[jobId]?.let { return it.runId }
         val plan = plans.remove(jobId)?.takeIf { nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
             ?.let { if (fromAnalysis) it.copy(deletionsConfirmed = true) else it }
-        _analyses.update { it - jobId }
+        dropAnalysis(jobId)
         launcher.start(jobId, RunTrigger.Manual, plan)
         return 0
     }

@@ -157,7 +157,11 @@ object AlertRules {
     fun bySeverity(alerts: List<Alert>): List<Alert> =
         alerts.sortedWith(compareByDescending<Alert> { severity(it) }.thenBy { it.priority }.thenBy { it.key })
 
-    /** Le tableau de bord complet. */
+    /**
+     * Le tableau de bord complet.
+     *
+     * @param lastRunByJob dernière exécution de chaque job ; par défaut, lue dans [history] (qui peut être plafonné).
+     */
     fun summary(
         now: LocalDateTime,
         jobs: List<Job>,
@@ -165,9 +169,9 @@ object AlertRules {
         history: List<HistoryEntry>,
         permissions: PermissionState,
         running: Set<Long> = emptySet(),
+        lastRunByJob: Map<Long, HistoryEntry>? = null,
     ): DashboardSummary {
-        val lastRuns = HashMap<Long, HistoryEntry>()
-        for (e in history) lastRuns.putIfAbsent(e.jobId, e)
+        val lastRuns = lastRunByJob ?: HashMap<Long, HistoryEntry>().also { m -> for (e in history) m.putIfAbsent(e.jobId, e) }
         val alerts = compute(now, jobs, storages, lastRuns, permissions, running)
         val jobsWithAlert = alerts.mapNotNull {
             when (it) {

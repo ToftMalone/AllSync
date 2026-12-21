@@ -25,10 +25,24 @@ import com.allsync.exec.SyncScheduler
 import com.allsync.secrets.InMemorySecretStore
 import com.allsync.storage.StorageSecret
 import com.allsync.sync.DefaultSyncEngine
+import com.allsync.sync.RunControl
+import com.allsync.sync.RunState
+import com.allsync.sync.SyncEngine
+import com.allsync.sync.SyncListener
+import com.allsync.sync.SyncOutcome
+import com.allsync.sync.SyncPlan
+import com.allsync.sync.SyncRequest
 import com.allsync.system.SystemStatus
 import com.allsync.testing.MemoryStorage
 import com.allsync.testing.MemoryStorageClientFactory
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,13 +71,62 @@ class RealRepositoryTest {
     private val secrets = InMemorySecretStore()
     private val nasFiles = MemoryStorage()
 
+    /** Retient l'analyse (même annulée, comme une lecture réseau bloquée) ou la synchro tant que la porte est fermée. */
+    private var analysisGate: CompletableDeferred<Unit>? = null
+    private var runGate: CompletableDeferred<Unit>? = null
+    private val analyses = AtomicInteger()
+    @Volatile private var runStarted = false
+    @Volatile private var endError: Throwable? = null
+
+    private inner class GatedEngine(private val real: SyncEngine) : SyncEngine {
+        override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan {
+            analyses.incrementAndGet()
+            val gate = analysisGate ?: return real.analyze(jobId, listener)
+            withContext(NonCancellable) { gate.await() }
+            return SyncPlan(jobId, 0, 0, emptyList(), emptyList(), 0, 0, 0, 0, 0, 0, "sig")
+        }
+
+        override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
+            val gate = runGate ?: return real.run(request, control, listener)
+            val run = RunEntity(jobId = request.jobId, trigger = "Manual", state = "Running", startedAt = 1)
+                .let { it.copy(id = db.runs().insert(it)) }
+            runStarted = true
+            try {
+                gate.await()
+            } catch (e: CancellationException) {
+                // Fermer la connexion prend du temps, puis le moteur écrit l'arrêt.
+                withContext(NonCancellable) {
+                    delay(300)
+                    try {
+                        db.runs().upsert(run.copy(state = "Cancelled"))
+                    } catch (e: Exception) {
+                        endError = e
+                    }
+                }
+                throw e
+            }
+            return SyncOutcome(run.id, request.jobId, RunState.Success)
+        }
+    }
+
+    private lateinit var registry: RunRegistry
+
+    private suspend fun waitUntil(check: suspend () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
+
+    private suspend fun nasJob(name: String = "Photos", method: SyncMethod = SyncMethod.SendOnly): Pair<Long, Long> {
+        val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
+        val nasId = db.storages().all().firstOrNull { it.type == "SMB" }?.id
+            ?: repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
+        return nasId to repo.saveJob(Job(0, name, remote = Endpoint(nasId, "/$name"), local = Endpoint(phone.id, "/DCIM"), method = method))
+    }
+
     @Before
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         db = AllSyncDatabase.inMemory(RuntimeEnvironment.getApplication())
         val clients = MemoryStorageClientFactory(mapOf(2L to nasFiles))
-        val registry = RunRegistry()
-        val engine = DefaultSyncEngine(db, clients)
+        registry = RunRegistry()
+        val engine = GatedEngine(DefaultSyncEngine(db, clients))
         val runner = SyncRunner(engine, registry, SyncNotifier.None)
         repo = RealRepository(
             scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
@@ -162,6 +225,98 @@ class RealRepositoryTest {
         assertEquals(listOf("Documents", "Photos", "z.txt"), repo.listFolder(nasId, "/").map { it.name })
         assertEquals("/Photos/2026", repo.createFolder(nasId, "/Photos", "2026"))
         assertEquals(listOf("2026", "a.jpg"), repo.listFolder(nasId, "/Photos").map { it.name })
+    }
+
+    @Test
+    fun `supprimer un job attend que sa synchro ait fini d'ecrire, meme si l'ecran se ferme`() = runBlocking {
+        val (_, jobId) = nasJob()
+        runGate = CompletableDeferred()
+        repo.startSync(jobId, fromAnalysis = false)
+        waitUntil { runStarted }
+        val screen = scope.launch { repo.deleteJob(jobId) }
+        delay(50)
+        screen.cancel()
+        waitUntil { db.jobs().get(jobId) == null }
+        delay(400)
+        assertEquals(null, endError)
+        assertTrue(db.runs().unfinished().isEmpty())
+    }
+
+    @Test
+    fun `l'echec d'un job rare reste visible apres 2000 synchros d'un autre`() = runBlocking {
+        val (_, rare) = nasJob("Rare")
+        val (_, busy) = nasJob("Souvent")
+        val end = now.minusDays(10).toEpochMs()
+        val failed = db.runs().insert(
+            RunEntity(jobId = rare, trigger = "Scheduled", state = "Failed", startedAt = end, endedAt = end, failureKind = "Unexpected", failureDetail = "x"),
+        )
+        db.jobs().setLastRun(rare, failed, end, null)
+        repeat(2_001) { db.runs().insert(RunEntity(jobId = busy, trigger = "Scheduled", state = "Success", startedAt = end + it, endedAt = end + 1 + it)) }
+        await { repo.history.first { it.size == 2_000 && it.none { e -> e.runId == failed } } }
+        assertEquals(JobStatus.Failed, await { repo.jobs.first { l -> l.any { it.lastRunId == failed && it.status != JobStatus.Idle } } }.first { it.id == rare }.status)
+        await { repo.dashboard.first { d -> d.alerts.any { it.key.endsWith(":$rare") } } }
+        assertEquals(failed, repo.historyEntry(failed)?.runId)
+        // Sortie de l'historique (90 jours) : ni échec ni « OK ».
+        db.runs().deleteEndedBefore(end + 1)
+        await { repo.jobs.first { l -> l.first { it.id == rare }.status == JobStatus.Idle } }
+        Unit
+    }
+
+    @Test
+    fun `une analyse en cours n'est pas doublee, et n'est pas publiee si le stockage a change`() = runBlocking {
+        val (nasId, jobId) = nasJob()
+        val gate = CompletableDeferred<Unit>()
+        analysisGate = gate
+        repo.analyze(jobId)
+        repo.analyze(jobId)
+        waitUntil { analyses.get() > 0 }
+        delay(50)
+        assertEquals(1, analyses.get())
+        val saved = db.storages().get(nasId)!!.toModel()
+        repo.saveStorage(saved.copy(host = "autre"))
+        gate.complete(Unit)
+        delay(200)
+        assertTrue(repo.analyses.value.isEmpty())
+        // La suivante, sur le nouveau serveur, est bien publiée.
+        repo.analyze(jobId)
+        await { repo.analyses.first { jobId in it } }
+        assertEquals(2, analyses.get())
+    }
+
+    @Test
+    fun `une synchro finie oublie l'analyse d'avant, et refait celle qui etait en cours`() = runBlocking {
+        val (_, jobId) = nasJob()
+        analysisGate = CompletableDeferred(Unit)
+        repo.analyze(jobId)
+        await { repo.analyses.first { jobId in it } }
+        fun syncFinished() {
+            registry.tryStart(jobId)!!
+            registry.finish(jobId, SyncOutcome(1, jobId, RunState.Success))
+        }
+        syncFinished()
+        await { repo.analyses.first { jobId !in it } }
+        delay(50)
+        assertEquals(1, analyses.get()) // personne ne la demandait
+        val gate = CompletableDeferred<Unit>()
+        analysisGate = gate
+        repo.analyze(jobId)
+        waitUntil { analyses.get() == 2 }
+        syncFinished()
+        waitUntil { analyses.get() == 3 }
+        gate.complete(Unit)
+        await { repo.analyses.first { jobId in it } }
+        Unit
+    }
+
+    @Test
+    fun `les synchros du mois sont comptees, pas celles d'avant`() = runBlocking {
+        val (_, jobId) = nasJob()
+        val december = now.minusDays(1).toEpochMs()
+        db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Success", startedAt = december, endedAt = december))
+        val november = now.minusMonths(1).toEpochMs()
+        db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Success", startedAt = november, endedAt = november))
+        await { repo.runsThisMonth.first { it == 1 } }
+        Unit
     }
 
     private object NoConfig : ConfigTransfer {

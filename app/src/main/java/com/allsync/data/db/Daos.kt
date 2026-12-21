@@ -151,6 +151,10 @@ interface RunDao {
     )
     fun observeHistory(limit: Int = 2_000): Flow<List<RunEntity>>
 
+    /** La dernière exécution terminée de chaque job, même sortie de [observeHistory] (plafonné) ; absente si purgée. */
+    @Query("SELECT runs.* FROM runs INNER JOIN jobs ON jobs.last_run_id = runs.id")
+    fun observeLastRuns(): Flow<List<RunEntity>>
+
     @Query(
         """SELECT COUNT(*) FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')
            AND ended_at >= :since""",
