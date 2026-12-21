@@ -1,13 +1,16 @@
 package com.allsync.storage.smb
 
 import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
 import com.allsync.storage.smb.SmbErrors.Stage
 import com.hierynomus.msdtyp.FileTime
 import com.hierynomus.mserref.NtStatus
+import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.protocol.transport.TransportException
 import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,11 +74,32 @@ class SmbErrorsTest {
     }
 
     @Test
-    fun `un compte exige la signature et demande le chiffrement`() {
+    fun `un nom avec barre inverse est refuse, pas lu comme deux dossiers`() {
+        for (p in listOf("/a\\b", "/a\\b/f.txt")) {
+            val e = runCatching { SmbStorageClient.smbPathOf("Sauvegardes", p) }.exceptionOrNull() as StorageException
+            assertEquals(StorageError.NameNotAllowed(p), e.error)
+        }
+    }
+
+    @Test
+    fun `un compte exige la signature et demande le chiffrement, sans baux de dossier`() {
         val account = SmbStorageClient.config(account = true, SmbWire())
         assertTrue(account.isEncryptData && account.isSigningRequired)
+        assertFalse(account.isDirectoryLeasingEnabled)
         val guest = SmbStorageClient.config(account = false, SmbWire())
         assertTrue(!guest.isEncryptData && !guest.isSigningRequired)
+    }
+
+    @Test
+    fun `liens d'une liste, signales et non suivis`() {
+        val file = FileAttributes.FILE_ATTRIBUTE_ARCHIVE.value
+        val dir = FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value
+        val reparse = FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value
+        assertTrue(SmbStorageClient.isUnfollowed(dir or reparse, 0xA0000003L)) // jonction
+        assertTrue(SmbStorageClient.isUnfollowed(file or reparse, 0xA000000CL)) // lien vers un fichier
+        assertFalse(SmbStorageClient.isUnfollowed(file or reparse, 0x80000013L)) // fichier dédupliqué
+        assertFalse(SmbStorageClient.isUnfollowed(file, 0xA000000CL)) // simple taille d'attributs étendus
+        assertFalse(SmbStorageClient.isUnfollowed(dir, 0))
     }
 
     @Test

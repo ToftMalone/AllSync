@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
@@ -294,8 +295,11 @@ class SmbStorageClient(
             if (name == "." || name == ".." || name.isEmpty()) return@mapNotNull null
             val attrs = i.fileAttributes
             val isDir = attrs and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
-            // Jonctions et liens de dossier (points d'analyse) : ignorés, pour ne jamais boucler.
-            if (isDir && attrs and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value != 0L) return@mapNotNull null
+            // Jonctions et liens de dossier : non suivis, pour ne jamais boucler. Lien vers un fichier : sa taille et sa
+            // date dans la liste sont celles du lien, alors que toute autre opération viserait la cible.
+            if (isUnfollowed(attrs, i.eaSize)) {
+                return@mapNotNull RemoteEntry(StoragePaths.join(dir, name), isDir, skipped = SkippedEntry.NotFollowed)
+            }
             RemoteEntry(
                 path = StoragePaths.join(dir, name),
                 isDirectory = isDir,
@@ -396,7 +400,18 @@ class SmbStorageClient(
         if (p == StoragePaths.ROOT) throw StorageException(StorageError.AccessDenied(p))
         val e = statOrNull(sh, p) ?: return@op
         try {
-            if (e.isDirectory) sh.rmdir(smbPath(p), false) else sh.rm(smbPath(p))
+            // Jamais à travers un lien : s'il y en a un à cet endroit, c'est lui qui serait supprimé, pas sa cible.
+            sh.open(
+                smbPath(p),
+                EnumSet.of(AccessMask.DELETE),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                EnumSet.of(
+                    if (e.isDirectory) SMB2CreateOptions.FILE_DIRECTORY_FILE else SMB2CreateOptions.FILE_NON_DIRECTORY_FILE,
+                    SMB2CreateOptions.FILE_OPEN_REPARSE_POINT,
+                ),
+            ).use { it.deleteOnClose() }
         } catch (ex: SMBApiException) {
             if (ex.status in GONE) return@op
             throw StorageException(translate(ex, p), ex)
@@ -564,6 +579,8 @@ class SmbStorageClient(
             .withEncryptData(account)
             .withSigningRequired(account)
             .withDfsEnabled(false)
+            // Sinon smbj garde ouvert, et en mémoire, chaque dossier listé jusqu'à la fin de la connexion.
+            .withDirectoryLeasingEnabled(false)
             .withMultiProtocolNegotiate(false)
             .withTimeout(REQUEST_TIMEOUT_S, TimeUnit.SECONDS)
             // Pas de délai de lecture sur la socket : smbj couperait une connexion simplement inactive. Les requêtes ont
@@ -609,8 +626,12 @@ class SmbStorageClient(
             NtStatus.STATUS_FILE_DELETED,
         )
 
-        /** Chemin smbj sous [base] (déjà en `\`) pour le chemin de stockage [path]. */
+        /**
+         * Chemin smbj sous [base] (déjà en `\`) pour le chemin de stockage [path]. Un nom qui contient `\` (permis
+         * ailleurs) est refusé : il désignerait un autre dossier.
+         */
         fun smbPathOf(base: String, path: String): String {
+            if ('\\' in path) throw StorageException(StorageError.NameNotAllowed(path))
             val rel = StoragePaths.normalize(path).removePrefix("/").replace('/', '\\')
             return when {
                 base.isEmpty() -> rel
@@ -618,6 +639,19 @@ class SmbStorageClient(
                 else -> "$base\\$rel"
             }
         }
+
+        /**
+         * Élément d'une liste à ne pas suivre : tout dossier à point d'analyse, et les fichiers qui sont des liens
+         * symboliques ([eaSize] porte alors le type du point d'analyse, MS-FSCC 2.4.17). Les autres fichiers à point
+         * d'analyse (déduplication, fichiers en ligne) sont de vrais fichiers.
+         */
+        internal fun isUnfollowed(attributes: Long, eaSize: Long): Boolean = when {
+            attributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value == 0L -> false
+            attributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L -> true
+            else -> eaSize and 0xFFFFFFFFL == IO_REPARSE_TAG_SYMLINK
+        }
+
+        private const val IO_REPARSE_TAG_SYMLINK = 0xA000000CL
 
         /** Date Windows → ms epoch ; null pour 0 (date absente). */
         fun timeOf(t: FileTime?): Long? = t?.takeIf { it.windowsTimeStamp > 0 }?.toEpochMillis()
