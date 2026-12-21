@@ -9,6 +9,7 @@ import org.apache.ftpserver.ftplet.DefaultFtplet
 import org.apache.ftpserver.ftplet.FtpRequest
 import org.apache.ftpserver.ftplet.FtpSession
 import org.apache.ftpserver.ftplet.FtpletResult
+import org.apache.ftpserver.DataConnectionConfigurationFactory
 import org.apache.ftpserver.listener.ListenerFactory
 import org.apache.ftpserver.ssl.SslConfigurationFactory
 import org.apache.ftpserver.usermanager.ClearTextPasswordEncryptor
@@ -20,7 +21,12 @@ import java.net.ServerSocket
 import java.nio.file.Files
 
 /** Apache FtpServer embarqué sur un dossier temporaire : FTP, FTPS explicite ou implicite. */
-class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.keystore) : AutoCloseable {
+class TestFtpServer(
+    val tls: Tls = Tls.None,
+    keystore: File = TestCertificates.keystore,
+    /** Certificat des connexions de données, s'il diffère de celui du canal de commande. */
+    dataKeystore: File? = null,
+) : AutoCloseable {
     enum class Tls { None, Explicit, Implicit }
 
     val root: File = Files.createTempDirectory("allsync-ftp").toFile()
@@ -29,6 +35,9 @@ class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.k
 
     /** Commandes reçues (verbe seul : `STOR`, `MLST`…), pour compter les allers-retours. */
     val commands: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+
+    /** Couper la connexion après avoir reçu un fichier en entier, sans envoyer la réponse finale. */
+    @Volatile var dropAfterUpload = false
 
     init {
         val factory = FtpServerFactory()
@@ -42,6 +51,16 @@ class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.k
                     keyPassword = TestCertificates.PASSWORD
                     keystoreType = "PKCS12"
                 }.createSslConfiguration()
+                if (dataKeystore != null) {
+                    dataConnectionConfiguration = DataConnectionConfigurationFactory().apply {
+                        sslConfiguration = SslConfigurationFactory().apply {
+                            keystoreFile = dataKeystore
+                            keystorePassword = TestCertificates.PASSWORD
+                            keyPassword = TestCertificates.PASSWORD
+                            keystoreType = "PKCS12"
+                        }.createSslConfiguration()
+                    }.createDataConnectionConfiguration()
+                }
                 isImplicitSsl = tls == Tls.Implicit
             }
         }
@@ -65,6 +84,8 @@ class TestFtpServer(val tls: Tls = Tls.None, keystore: File = TestCertificates.k
                     commands += request.command.uppercase()
                     return super.beforeCommand(session, request)
                 }
+                override fun onUploadEnd(session: FtpSession?, request: FtpRequest?): FtpletResult =
+                    if (dropAfterUpload) FtpletResult.DISCONNECT else FtpletResult.DEFAULT
             },
         )
         factory.fileSystem = NativeFileSystemFactory().apply { isCreateHome = true }
