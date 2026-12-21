@@ -253,14 +253,14 @@ class SftpStorageClientTest {
     }
 
     @Test
-    fun `liens symboliques - fichier suivi, dossier ignore`() = runBlocking {
+    fun `liens symboliques - fichier suivi, dossier non suivi`() = runBlocking {
         File(root, "vrai").mkdirs()
         File(root, "vrai/f.txt").writeText("abc")
         File(root, "liens").mkdirs()
         java.nio.file.Files.createSymbolicLink(File(root, "liens/f-lien.txt").toPath(), File(root, "vrai/f.txt").toPath())
         java.nio.file.Files.createSymbolicLink(File(root, "liens/boucle").toPath(), File(root, "liens").toPath())
         java.nio.file.Files.createSymbolicLink(File(root, "liens/casse").toPath(), File(root, "rien").toPath())
-        val list = client().list("/liens")
+        val list = client().list("/liens").filter { it.skipped == null }
         assertEquals(listOf("/liens/f-lien.txt"), list.map { it.path })
         assertEquals(3L, list.single().size)
     }

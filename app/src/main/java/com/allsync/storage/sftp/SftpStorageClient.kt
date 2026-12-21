@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
@@ -17,15 +18,21 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpATTRS
 import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.SftpProgressMonitor
+import com.jcraft.jsch.SocketFactory
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -73,6 +80,19 @@ class SftpStorageClient(
     @Volatile private var channel: ChannelSftp? = null
     @Volatile private var base: String = "/"
     @Volatile private var closed = false
+
+    /** Session en cours d'ouverture ou ouverte : celle que coupe [ServerWatch] pour une opération du canal principal. */
+    @Volatile private var live: Session? = null
+
+    /** La prise de chaque session, pour [cut] ; protégé par lui-même. */
+    private val sockets = java.util.WeakHashMap<Session, TrackedSocket>()
+
+    /** Délais de [ServerWatch], réduits par les tests. */
+    internal var serverTimeoutMs = SERVER_TIMEOUT_MS
+    internal var stopGraceMs = STOP_GRACE_MS
+
+    /** Nombre d'entrées au-delà duquel un dossier est refusé (tests : réduit). */
+    internal var maxEntries = MAX_ENTRIES
 
     /** Canaux de lecture libres, avec la session qui les porte ; protégé par lui-même. */
     private val idleReaders = ArrayDeque<Pair<Session, ChannelSftp>>()
@@ -127,6 +147,8 @@ class SftpStorageClient(
             jsch.hostKeyRepository = hostKeys
             val s = jsch.getSession(storage.username?.trim().orEmpty(), host, storage.port ?: DEFAULT_PORT)
             s.hostKeyRepository = hostKeys
+            s.setSocketFactory(TrackedSocket().also { synchronized(sockets) { sockets[s] = it } })
+            live = s
             s.setConfig("StrictHostKeyChecking", "yes")
             s.setConfig("HashKnownHosts", "no")
             when (secret) {
@@ -141,6 +163,9 @@ class SftpStorageClient(
                     s.setPassword(pwd.toByteArray(Charsets.UTF_8))
                     s.userInfo = PasswordUserInfo(pwd)
                     s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+                    // Un seul essai par connexion : jsch renverrait sinon six fois le même mot de passe refusé, de quoi
+                    // faire bloquer l'adresse du téléphone par le NAS (blocage automatique, fail2ban).
+                    s.setConfig("MaxAuthTries", "1")
                 }
                 null -> s.setConfig("PreferredAuthentications", "none,password,keyboard-interactive")
             }
@@ -164,6 +189,26 @@ class SftpStorageClient(
             else -> "${home.trimEnd('/')}/$share"
         }
         return StoragePaths.normalize(raw)
+    }
+
+    /**
+     * Coupe [s] depuis un autre fil, sans le verrou du client (tenu par l'opération bloquée). La prise d'abord : fermer
+     * la session écrit encore au serveur, ce qui peut bloquer à son tour.
+     */
+    private fun cut(s: Session?) {
+        s ?: return
+        synchronized(sockets) { sockets[s] }?.closeSocket()
+        runCatching { s.disconnect() }
+    }
+
+    private suspend fun watch(owner: () -> Session? = { live }): ServerWatch =
+        ServerWatch(currentCoroutineContext()[Job], serverTimeoutMs, stopGraceMs) { cut(owner()) }
+
+    /** L'exception à lancer si [w] a coupé la connexion, sinon null. */
+    private fun cutFailure(w: ServerWatch, cause: Exception): Exception? = when (w.cut) {
+        ServerWatch.Cut.Stopped -> CancellationException("arrêt")
+        ServerWatch.Cut.Timeout -> StorageException(StorageError.Unreachable("le serveur SFTP ne répond plus"), cause)
+        null -> null
     }
 
     private fun disconnectQuietly() {
@@ -190,32 +235,48 @@ class SftpStorageClient(
      * Exécute [block] sous le verrou sur le canal principal. Si la connexion était déjà établie et qu'elle tombe en
      * route, elle est rétablie une fois et [block] rejoué seulement si [idempotent].
      */
-    private suspend fun <T> op(path: String, idempotent: Boolean = true, block: (ChannelSftp) -> T): T =
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                val wasConnected = connected()
-                val c = ensureConnected()
-                try {
-                    block(c)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val err = translate(e, path)
-                    if (wasConnected && idempotent && err is StorageError.Unreachable && !connected()) {
-                        val c2 = ensureConnected()
+    private suspend fun <T> op(path: String, idempotent: Boolean = true, block: ServerWatch.(ChannelSftp) -> T): T {
+        val w = watch() // avant withContext : c'est l'arrêt de l'appelant qui compte
+        return w.use {
+            withContext(Dispatchers.IO) {
+                lock.withLock {
+                    w.waiting(DRAIN_FACTOR) // connexion comprise, qui a ses propres délais
+                    val wasConnected = connected()
+                    try {
+                        val c = ensureConnected()
                         try {
-                            block(c2)
-                        } catch (e2: CancellationException) {
-                            throw e2
-                        } catch (e2: Exception) {
-                            throw StorageException(translate(e2, path), e2)
+                            w.waiting()
+                            w.block(c)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            val err = translate(e, path)
+                            if (wasConnected && idempotent && err is StorageError.Unreachable && !connected() &&
+                                w.cut == null && !w.stopped
+                            ) {
+                                w.waiting(DRAIN_FACTOR)
+                                val c2 = ensureConnected()
+                                try {
+                                    w.waiting()
+                                    w.block(c2)
+                                } catch (e2: CancellationException) {
+                                    throw e2
+                                } catch (e2: Exception) {
+                                    throw if (e2 is StorageException) e2 else StorageException(translate(e2, path), e2)
+                                }
+                            } else {
+                                throw if (e is StorageException) e else StorageException(err, e)
+                            }
                         }
-                    } else {
-                        throw if (e is StorageException) e else StorageException(err, e)
+                    } catch (e: Exception) {
+                        throw cutFailure(w, e) ?: e
+                    } finally {
+                        w.idle()
                     }
                 }
             }
         }
+    }
 
     private fun translate(e: Exception, path: String): StorageError = when (e) {
         is StorageException -> e.error
@@ -256,47 +317,79 @@ class SftpStorageClient(
         if (!attrs.isDir) throw StorageException(StorageError.NotADirectory(dir))
         // Lire d'abord tout le dossier : jsch ne supporte pas d'autre requête pendant ls.
         val raw = ArrayList<Pair<String, SftpATTRS>>()
+        var count = 0
         c.ls(r) { e ->
+            waiting()
             val name = e.filename
             if (name != "." && name != ".." && name.isNotEmpty() && !name.contains('/')) raw += name to e.attrs
-            ChannelSftp.LsEntrySelector.CONTINUE
+            if (++count > maxEntries) ChannelSftp.LsEntrySelector.BREAK else ChannelSftp.LsEntrySelector.CONTINUE
         }
-        raw.mapNotNull { (name, attrs) ->
+        if (count > maxEntries) throw StorageException(StorageError.Protocol("SFTP : plus de $maxEntries éléments dans $dir"))
+        raw.map { (name, attrs) ->
             val child = StoragePaths.join(dir, name)
-            var a: SftpATTRS? = attrs
-            if (attrs.isLink) {
-                // Liens : suivis pour les fichiers, ignorés pour les dossiers (pas de boucle) et cassés.
-                a = statOrNull(c, remote(child))
-                if (a != null && a.isDir) a = null
+            // jsch remplace les octets qui ne sont pas de l'UTF-8 par U+FFFD : ce chemin ne désigne plus rien sur le serveur.
+            if ('\uFFFD' in name) return@map RemoteEntry(child, isDirectory = false, skipped = SkippedEntry.UndecodableName)
+            // Liens : suivis pour les fichiers seulement ; vers un dossier (boucle possible), cassés ou refusés, ils sont
+            // signalés comme non suivis.
+            val a = if (attrs.isLink) {
+                waiting()
+                linkTarget(c, child)?.takeIf { it.isReg }
+            } else {
+                attrs
             }
-            a?.takeIf { it.isDir || it.isReg }?.let { entryOf(child, it) }
+            if (a != null && (a.isDir || a.isReg)) entryOf(child, a)
+            else RemoteEntry(child, isDirectory = false, skipped = SkippedEntry.NotFollowed)
         }
     }
 
-    override suspend fun openRead(path: String, offset: Long): InputStream = withContext(Dispatchers.IO) {
+    /**
+     * La cible d'un lien, ou null si elle est absente, refusée ou en boucle : un seul lien illisible ne doit pas faire
+     * échouer tout le dossier. Une réponse qui n'est pas un refus net du serveur (coupure, réponse illisible) sort.
+     */
+    private fun linkTarget(c: ChannelSftp, child: String): SftpATTRS? = try {
+        c.stat(remote(child))
+    } catch (e: SftpException) {
+        val refused = e.cause == null && connected() &&
+            e.id != ChannelSftp.SSH_FX_NO_CONNECTION && e.id != ChannelSftp.SSH_FX_CONNECTION_LOST
+        if (refused) null else throw e
+    }
+
+    override suspend fun openRead(path: String, offset: Long): InputStream {
         require(offset >= 0)
-        val p = StoragePaths.normalize(path)
-        lastAtime = null
-        val first = takeReader(p)
+        var owner: Session? = null
+        val w = watch { owner ?: live } // vit aussi longtemps que le flux
         try {
-            open(first, p, offset)
+            return withContext(Dispatchers.IO) {
+                val p = StoragePaths.normalize(path)
+                lastAtime = null
+                val first = takeReader(p, w)
+                owner = first.session
+                try {
+                    open(first, p, offset, w)
+                } catch (e: Exception) {
+                    val dead = first.channel.isClosed || !first.channel.isConnected
+                    // Un canal gardé a pu être fermé par le serveur entre deux fichiers : un neuf, une seule fois.
+                    if (!first.reused || !dead || e is StorageException || w.cut != null || w.stopped) {
+                        val err = asReadError(e, first.channel, p)
+                        runCatching { first.channel.disconnect() }
+                        throw err
+                    }
+                    runCatching { first.channel.disconnect() }
+                    owner = null
+                    val fresh = takeReader(p, w, allowIdle = false)
+                    owner = fresh.session
+                    try {
+                        open(fresh, p, offset, w)
+                    } catch (e2: Exception) {
+                        val err = asReadError(e2, fresh.channel, p)
+                        runCatching { fresh.channel.disconnect() }
+                        throw err
+                    }
+                }
+            }
         } catch (e: Exception) {
-            val dead = first.channel.isClosed || !first.channel.isConnected
-            // Un canal gardé a pu être fermé par le serveur entre deux fichiers : un neuf, une seule fois.
-            if (!first.reused || !dead || e is StorageException) {
-                val err = asReadError(e, first.channel, p)
-                runCatching { first.channel.disconnect() }
-                throw err
-            }
-            runCatching { first.channel.disconnect() }
-            val fresh = takeReader(p, allowIdle = false)
-            try {
-                open(fresh, p, offset)
-            } catch (e2: Exception) {
-                val err = asReadError(e2, fresh.channel, p)
-                runCatching { fresh.channel.disconnect() }
-                throw err
-            }
+            w.close()
+            throw cutFailure(w, e) ?: e
         }
     }
 
@@ -305,7 +398,8 @@ class SftpStorageClient(
      * serveurs, c'est la première lecture qui échoue : elle est donc faite tout de suite (c'est la première requête de
      * données, elle ne coûte rien de plus) pour que [StorageError.IsADirectory] sorte de [openRead], comme avant.
      */
-    private fun open(reader: Reader, p: String, offset: Long): InputStream {
+    private fun open(reader: Reader, p: String, offset: Long, w: ServerWatch): InputStream {
+        w.waiting()
         val raw = reader.channel.get(remote(p), null, offset)
         val head = ByteArray(HEAD_BYTES)
         val n = try {
@@ -314,7 +408,8 @@ class SftpStorageClient(
             runCatching { raw.close() }
             throw e
         }
-        return ChannelInputStream(raw, reader.channel, reader.session, p, head, n.coerceAtLeast(0), eof = n < 0)
+        w.idle()
+        return ChannelInputStream(raw, reader.channel, reader.session, head, n.coerceAtLeast(0), eof = n < 0, w)
     }
 
     private fun asReadError(e: Exception, ch: ChannelSftp, p: String): StorageException =
@@ -323,14 +418,15 @@ class SftpStorageClient(
     private class Reader(val channel: ChannelSftp, val session: Session, val reused: Boolean)
 
     /** Un canal de lecture : un libre de la session en cours si possible, sinon un neuf. */
-    private suspend fun takeReader(p: String, allowIdle: Boolean = true): Reader = lock.withLock {
+    private suspend fun takeReader(p: String, w: ServerWatch, allowIdle: Boolean = true): Reader = lock.withLock {
+        w.waiting(DRAIN_FACTOR) // connexion comprise, qui a ses propres délais
         val wasConnected = connected()
         try {
             ensureConnected()
             if (allowIdle) idleReader()?.let { return@withLock it }
             Reader(openChannel(), session!!, reused = false)
         } catch (e: Exception) {
-            if (wasConnected && !connected()) {
+            if (wasConnected && !connected() && w.cut == null && !w.stopped) {
                 try {
                     ensureConnected()
                     Reader(openChannel(), session!!, reused = false)
@@ -404,7 +500,7 @@ class SftpStorageClient(
         val parentPath = StoragePaths.parent(p)
         lastAtime = null
         val monitor = Progress(onProgress)
-        val input = SourceGuard(source)
+        val input = SourceGuard(source, watch = this)
         var retried = false
         while (true) {
             try {
@@ -429,11 +525,36 @@ class SftpStorageClient(
                         continue
                     }
                     if (why != null) throw StorageException(why, e)
+                    throw StorageException(SftpErrors.ofSftp(e, p), e)
                 }
-                throw StorageException(SftpErrors.ofSftp(e, p), e)
+                // Erreur du serveur en plein envoi : jsch a laissé en route les réponses aux écritures suivantes (jusqu'à
+                // 64) sans les lire, et ne vérifie jamais à quelle demande une réponse appartient. Garder ce canal ferait
+                // lire à chaque appel la réponse d'un autre : on le ferme, l'erreur étant traduite avant.
+                val err = translate(e, p)
+                disconnectQuietly()
+                if (cut == null && !stopped && err is StorageError.Protocol && isFull(parentPath, length, input.consumed)) {
+                    throw StorageException(StorageError.NoSpace, e)
+                }
+                throw StorageException(err, e)
             }
         }
         monitor.flush()
+    }
+
+    /**
+     * Après un échec sans explication en plein envoi : le disque est-il plein ? SFTP v3 (OpenSSH) n'a pas de code pour
+     * cela et répond « Failure ». Vrai seulement si l'espace libre est connu et ne suffit pas pour la suite ; un quota
+     * par utilisateur ne se voit pas toujours ainsi, l'erreur d'origine reste alors.
+     */
+    private fun ServerWatch.isFull(parentPath: String, length: Long, consumed: Long): Boolean {
+        val free = runCatching {
+            waiting(DRAIN_FACTOR)
+            val c = ensureConnected()
+            waiting()
+            statvfs(c, remote(parentPath))?.freeBytes
+        }.getOrNull() ?: return false
+        // Ce qui a été lu de la source mais n'est peut-être pas écrit : au plus les requêtes en vol.
+        return free < (length - consumed).coerceAtLeast(0) + BULK_REQUESTS * 32L * 1024
     }
 
     /**
@@ -675,17 +796,22 @@ class SftpStorageClient(
     }
 
     /** Source d'un envoi : jamais fermée (contrat de [upload]) ; garde l'exception qu'elle a levée. */
-    private class SourceGuard(input: InputStream) : FilterInputStream(input) {
+    private class SourceGuard(input: InputStream, private val watch: ServerWatch) : FilterInputStream(input) {
         var failure: Exception? = null
             private set
         /** Octets déjà lus (0 : jsch n'a pas encore commencé à écrire). */
         var consumed = 0L
             private set
-        override fun read(): Int = guard { super.read().also { if (it >= 0) consumed++ } }
+        override fun read(): Int = guard { super.read().also { if (it >= 0) consumed++; served(it) } }
         override fun read(b: ByteArray, off: Int, len: Int): Int =
-            guard { super.read(b, off, len).also { if (it > 0) consumed += it } }
+            guard { super.read(b, off, len).also { if (it > 0) consumed += it; served(it) } }
         override fun close() {}
+
+        /** La source a répondu : on attend de nouveau le serveur, plus longtemps à la fin (réponses encore en vol). */
+        private fun served(n: Int) = watch.waiting(if (n < 0) DRAIN_FACTOR else 1)
+
         private inline fun <T> guard(block: () -> T): T = try {
+            watch.idle()
             block()
         } catch (e: Exception) {
             failure = e
@@ -714,10 +840,10 @@ class SftpStorageClient(
         input: InputStream,
         private val ch: ChannelSftp,
         private val owner: Session,
-        private val path: String,
         private val head: ByteArray,
         private val headLen: Int,
         private var eof: Boolean,
+        private val watch: ServerWatch,
     ) : FilterInputStream(input) {
         private var done = false
         private var healthy = true
@@ -762,18 +888,42 @@ class SftpStorageClient(
         override fun close() {
             if (done) return
             done = true
+            watch.waiting(DRAIN_FACTOR)
             val clean = runCatching { super.close() }.isSuccess
+            watch.close()
             if (clean && healthy) giveBack(ch, owner) else runCatching { ch.disconnect() }
         }
 
         private inline fun <T> guard(block: () -> T): T = try {
+            watch.waiting()
             block()
         } catch (e: StorageException) {
             healthy = false
             throw e
         } catch (e: IOException) {
             healthy = false
-            throw StorageException(readError(e, ch), e)
+            throw cutFailure(watch, e) ?: StorageException(readError(e, ch), e)
+        } finally {
+            watch.idle()
+        }
+    }
+
+    /** La prise de la session, comme celle que jsch ouvrirait lui-même, gardée pour pouvoir la fermer d'un autre fil. */
+    private class TrackedSocket : SocketFactory {
+        @Volatile private var socket: Socket? = null
+        override fun createSocket(host: String, port: Int): Socket =
+            Socket().also { socket = it }.apply {
+                try {
+                    connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                } catch (e: IOException) {
+                    close()
+                    throw e
+                }
+            }
+        override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
+        override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
+        fun closeSocket() {
+            runCatching { socket?.close() }
         }
     }
 
@@ -790,6 +940,9 @@ class SftpStorageClient(
         ): Array<String>? {
             val p = prompt ?: return null
             if (p.size != 1) return null
+            // Un mot de passe ne s'affiche jamais : une question en clair demande autre chose (code, choix). jsch passe
+            // aussi par ici quand le serveur impose de changer de mot de passe.
+            if (echo?.firstOrNull() == true || name == "Password Change Required") return null
             return arrayOf(pwd)
         }
     }
@@ -806,6 +959,18 @@ class SftpStorageClient(
         const val DEFAULT_PORT = 22
         const val CONNECT_TIMEOUT_MS = 30_000
         const val KEEPALIVE_MS = 30_000
+
+        /** Attente d'une réponse du serveur sans rien recevoir, au-delà de laquelle il est jugé injoignable. */
+        const val SERVER_TIMEOUT_MS = 90_000L
+
+        /** Multiplie [SERVER_TIMEOUT_MS] là où l'appel attend jusqu'à 2 Mio d'un coup (fin d'envoi, fermeture). */
+        const val DRAIN_FACTOR = 4
+
+        /** Après un arrêt demandé, temps laissé à l'opération en cours pour se terminer proprement. */
+        const val STOP_GRACE_MS = 10_000L
+
+        /** Garde-fou contre un serveur qui envoie une liste sans fin. */
+        const val MAX_ENTRIES = 500_000
         const val PROGRESS_STEP = 256L * 1024
 
         /**
