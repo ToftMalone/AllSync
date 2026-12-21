@@ -7,7 +7,7 @@
     <string name="exec_channel_issues">Conflits et erreurs</string>
     <string name="exec_channel_issues_desc">Une synchro a des conflits, des fichiers non copiés ou a échoué</string>
     <string name="exec_channel_results">Fin des synchros</string>
-    <string name="exec_channel_results_desc">Une synchro s’est bien terminée (si « Notifier à la fin » vaut « À chaque synchro »)</string>
+    <string name="exec_channel_results_desc">Une synchro s’est bien terminée (si «\u00A0Notifier à la fin\u00A0» vaut «\u00A0À chaque synchro\u00A0»)</string>
 
     <!-- Notification de progression (comme Synchro en cours). -->
     <string name="exec_progress_connecting">Connexion…</string>
@@ -22,14 +22,14 @@
     <string name="exec_progress_sep">\u00A0·\u00A0</string>
     <string name="exec_progress_less_than_minute">moins d’une minute</string>
     <plurals name="exec_progress_minutes_left">
-        <item quantity="one">%d min restante</item>
-        <item quantity="many">%d min restantes</item>
-        <item quantity="other">%d min restantes</item>
+        <item quantity="one">%d\u00A0min restante</item>
+        <item quantity="many">%d\u00A0min restantes</item>
+        <item quantity="other">%d\u00A0min restantes</item>
     </plurals>
     <plurals name="exec_progress_hours_left">
-        <item quantity="one">%d h restante</item>
-        <item quantity="many">%d h restantes</item>
-        <item quantity="other">%d h restantes</item>
+        <item quantity="one">%d\u00A0h restante</item>
+        <item quantity="many">%d\u00A0h restantes</item>
+        <item quantity="other">%d\u00A0h restantes</item>
     </plurals>
     <string name="exec_progress_queue">Synchros en file</string>
     <string name="exec_action_pause">Pause</string>
@@ -76,27 +76,28 @@
     </plurals>
     <string name="exec_fail_unreachable">Stockage injoignable, nouvel essai plus tard</string>
     <string name="exec_fail_auth">Identifiants refusés par le stockage</string>
-    <string name="exec_fail_identity">L’identité du serveur a changé : rien n’a été transféré</string>
-    <string name="exec_fail_folder">Dossier introuvable : %1$s</string>
+    <string name="exec_fail_identity">L’identité du serveur a changé\u202F: rien n’a été transféré</string>
+    <string name="exec_fail_folder">Dossier introuvable\u202F: %1$s</string>
     <string name="exec_fail_space">Plus de place sur le stockage</string>
     <string name="exec_fail_all_files">L’accès à tous les fichiers a été retiré</string>
     <string name="exec_fail_local_network">L’accès au réseau local a été refusé</string>
     <string name="exec_fail_interrupted">Synchro interrompue par le système</string>
+    <string name="exec_fail_deletions">Beaucoup de fichiers à supprimer\u202F: lance une analyse pour les vérifier</string>
     <string name="exec_fail_other">Erreur inattendue</string>
     <string name="exec_fail_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
 
     <!-- Mise à jour dans l'app (portage d'All Radio Tools). -->
     <string name="update_github_answered">GitHub a répondu %1$d</string>
-    <string name="update_check_failed">Vérification impossible : %1$s</string>
+    <string name="update_check_failed">Vérification impossible\u202F: %1$s</string>
     <string name="update_network_unavailable">réseau indisponible</string>
     <string name="update_download_refused">téléchargement refusé (%1$d)</string>
     <string name="update_bad_checksum">empreinte SHA-256 incorrecte, fichier corrompu</string>
-    <string name="update_download_failed">Téléchargement impossible : %1$s</string>
+    <string name="update_download_failed">Téléchargement impossible\u202F: %1$s</string>
     <string name="update_network_error">erreur réseau</string>
-    <string name="update_install_failed">Installation impossible : %1$s</string>
+    <string name="update_install_failed">Installation impossible\u202F: %1$s</string>
     <string name="update_install_cancelled">Installation annulée</string>
     <string name="update_signature_differs">La signature diffère de la version installée</string>
     <string name="update_no_space">Pas assez de place sur le téléphone</string>
     <string name="update_install_failed_code">Installation impossible (code %1$d)</string>
-    <string name="update_not_downloaded">Le fichier de mise à jour n’est plus là : télécharge-le à nouveau</string>
+    <string name="update_not_downloaded">Le fichier de mise à jour n’est plus là\u202F: télécharge-le à nouveau</string>
 </resources>

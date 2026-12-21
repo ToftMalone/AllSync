@@ -116,7 +116,7 @@ class AndroidSyncNotifierTest {
         val n = SyncNotifications.progress(app, "Photos", p, paused = false)
         assertEquals("Photos", n.extras.getString(Notification.EXTRA_TITLE))
         val text = n.extras.getString(Notification.EXTRA_TEXT)!!
-        assertEquals("62\u00A0%\u00A0·\u00A012,4\u00A0Mo/s\u00A0·\u00A06 min restantes", text)
+        assertEquals("62\u00A0%\u00A0·\u00A012,4\u00A0Mo/s\u00A0·\u00A06\u00A0min restantes", text)
         assertEquals(listOf("Pause", "Arrêter"), n.actions.map { it.title.toString() })
         val paused = SyncNotifications.progress(app, "Photos", p, paused = true)
         assertEquals("En pause · 62\u00A0%", paused.extras.getString(Notification.EXTRA_TEXT))
@@ -126,7 +126,7 @@ class AndroidSyncNotifierTest {
     @Test
     fun remaining_time_texts() {
         assertEquals("moins d’une minute", ProgressText.remaining(app, 30))
-        assertEquals("3 min restantes", ProgressText.remaining(app, 170))
-        assertEquals("2 h restantes", ProgressText.remaining(app, 2 * 3600))
+        assertEquals("3\u00A0min restantes", ProgressText.remaining(app, 170))
+        assertEquals("2\u00A0h restantes", ProgressText.remaining(app, 2 * 3600))
     }
 }

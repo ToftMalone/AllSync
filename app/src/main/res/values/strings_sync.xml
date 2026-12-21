@@ -102,14 +102,16 @@
     <string name="sync_outcome_success">%1$s · réussie</string>
     <string name="sync_outcome_conflicts">%1$s · avec conflits</string>
     <string name="sync_outcome_failed">%1$s · en échec</string>
+    <!-- Sous un échec du garde-fou de suppression massive -->
+    <string name="sync_deletions_hint">Rien n’a été supprimé. AllSync s’arrête quand une synchro supprimerait une grande partie d’un dossier. Touche «\u00A0Analyser\u00A0» pour voir ces suppressions, puis «\u00A0Synchroniser\u00A0» si elles sont voulues.</string>
     <string name="sync_analyze">Analyser</string>
     <string name="sync_menu_duplicate">Dupliquer</string>
     <string name="sync_menu_disable">Désactiver</string>
     <string name="sync_menu_enable">Réactiver</string>
     <string name="sync_job_enabled_toast">Job réactivé</string>
     <string name="sync_job_disabled_toast">Job désactivé\u202F: il ne se lance plus tout seul</string>
-    <string name="sync_job_disabled_mirror_hint">En pause\u202F: la première synchro d’un miroir supprime du dossier de destination ce qui n’est pas dans la source. Vérifie les deux dossiers, puis lance « Analyser » ou « Synchroniser » quand tu es prêt.</string>
-    <string name="sync_job_disabled_hint">Désactivé\u202F: ni planification ni déclencheur. « Synchroniser » le lance quand même.</string>
+    <string name="sync_job_disabled_mirror_hint">En pause\u202F: la première synchro d’un miroir supprime du dossier de destination ce qui n’est pas dans la source. Vérifie les deux dossiers, puis lance «\u00A0Analyser\u00A0» ou «\u00A0Synchroniser\u00A0» quand tu es prêt.</string>
+    <string name="sync_job_disabled_hint">Désactivé\u202F: ni planification ni déclencheur. «\u00A0Synchroniser\u00A0» le lance quand même.</string>
     <plurals name="sync_file_errors_more">
         <item quantity="one">et %1$s autre</item>
         <item quantity="many">et %1$s autres</item>

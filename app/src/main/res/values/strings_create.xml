@@ -43,6 +43,7 @@
     <string name="create_interval_custom">Personnalisé…</string>
     <string name="create_interval_custom_title">Intervalle personnalisé</string>
     <string name="create_interval_every">Toutes les</string>
+    <string name="create_interval_every_days">Tous les</string>
     <string name="create_interval_unit_minutes">Minutes</string>
     <string name="create_interval_unit_hours">Heures</string>
     <string name="create_interval_unit_days">Jours</string>

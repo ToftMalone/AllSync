@@ -55,6 +55,9 @@
     <string name="cfg_history_auth_retry">%1$s a refusé l’identification, nouvel essai à %2$s</string>
     <string name="cfg_history_failed">Échec</string>
     <string name="cfg_history_unknown_storage">Le stockage</string>
+    <!-- Stockage supprimé depuis, dans une phrase : « Plus de place sur le stockage », « L’identité du stockage… » -->
+    <string name="dash_unknown_storage_plain">le stockage</string>
+    <string name="dash_unknown_storage_de">du stockage</string>
     <string name="cfg_history_success">Réussie</string>
     <string name="cfg_history_to_decide">À trancher</string>
     <string name="cfg_history_empty">Aucune synchro pour l’instant</string>
@@ -157,6 +160,12 @@
     <string name="cfg_add_test_failed_detail">Impossible de joindre %1$s. Vérifie l’adresse et que l’appareil est allumé.</string>
     <string name="cfg_add_test_incomplete">Renseigne l’adresse pour tester la connexion.</string>
     <string name="cfg_add_save">Enregistrer</string>
+    <string name="cfg_add_saving">Enregistrement…</string>
+    <string name="cfg_add_secret_missing_title">Il manque de quoi se connecter</string>
+    <string name="cfg_add_secret_missing_password">Saisis le mot de passe de ce compte avant d’enregistrer.</string>
+    <string name="cfg_add_secret_missing_key">Choisis la clé SSH de ce compte avant d’enregistrer.</string>
+    <string name="cfg_add_save_failed_title">Enregistrement impossible</string>
+    <string name="cfg_add_save_failed_text">Le stockage n’a pas été enregistré. Réessaie.</string>
     <string name="cfg_add_delete">Supprimer ce stockage</string>
     <string name="cfg_add_delete_title">Supprimer ce stockage\u202F?</string>
     <string name="cfg_add_delete_text">%1$s sera retiré d’AllSync. Les fichiers qu’il contient ne sont pas touchés.</string>
@@ -204,6 +213,9 @@
     <string name="cfg_settings_about">À propos</string>
     <string name="cfg_settings_version">AllSync %1$s</string>
     <string name="cfg_settings_up_to_date">À jour · mises à jour via GitHub</string>
+    <!-- Rien vérifié depuis l’ouverture ; puis « … · vérifié il y a 3 heures » -->
+    <string name="cfg_settings_updates">Mises à jour via GitHub</string>
+    <string name="cfg_settings_updates_checked">Mises à jour via GitHub · vérifié %1$s</string>
     <string name="cfg_settings_check">Vérifier</string>
     <string name="cfg_settings_about_title">AllSync %1$s</string>
     <string name="cfg_settings_about_text" tools:ignore="TypographyDashes">AllSync est un logiciel libre, publié sous la licence GNU GPL version 3 (GPL-3.0). Tu peux le redistribuer et le modifier selon ses termes\u202F; il est fourni sans aucune garantie.\n\nSon interface est adaptée de All Radio Tools (GPL-3.0).\n\nLicences des composants\u202F:\nRoboto Flex, Google Sans Flex · SIL Open Font License 1.1\nMaterial Symbols · Apache 2.0\nAndroidX, Jetpack Compose, Material 3 · Apache 2.0\nMaterial Components for Android · Apache 2.0\nKotlin, kotlinx.coroutines · Apache 2.0\nRoom, WorkManager, DataStore · Apache 2.0\nJSch (fork mwiede) · BSD 3-Clause\nSMBJ, ASN-One · Apache 2.0\nMBassador · MIT\nBouncy Castle · MIT (Bouncy Castle Licence)\nApache Commons Net · Apache 2.0\nOkHttp, Okio · Apache 2.0\nTink · Apache 2.0\nProtocol Buffers · BSD 3-Clause\nSLF4J · MIT</string>
@@ -247,9 +259,9 @@
         <item quantity="other">%1$d jobs</item>
     </plurals>
     <plurals name="cfg_import_needs_secret">
-        <item quantity="one">%1$d stockage demande son mot de passe</item>
-        <item quantity="many">%1$d stockages demandent leur mot de passe</item>
-        <item quantity="other">%1$d stockages demandent leur mot de passe</item>
+        <item quantity="one">%1$d stockage à compléter\u202F: mot de passe ou clé</item>
+        <item quantity="many">%1$d stockages à compléter\u202F: mot de passe ou clé</item>
+        <item quantity="other">%1$d stockages à compléter\u202F: mot de passe ou clé</item>
     </plurals>
     <string name="cfg_update_checking">Recherche d’une mise à jour…</string>
     <string name="cfg_update_up_to_date">À jour</string>
@@ -259,5 +271,6 @@
     <string name="cfg_update_permission">Autorise AllSync à installer des applications</string>
     <string name="cfg_update_allow">Autoriser</string>
     <string name="cfg_update_installing">Installation…</string>
+    <string name="cfg_update_check_failed">Vérification impossible, touche pour réessayer</string>
     <string name="cfg_update_failed">La mise à jour a échoué</string>
 </resources>

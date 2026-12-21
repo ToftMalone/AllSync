@@ -78,7 +78,7 @@
         <item quantity="other">%1$s jobs ne peuvent plus se synchroniser</item>
     </plurals>
     <string name="dash_alert_low_space">%1$s presque plein</string>
-    <string name="dash_alert_low_space_sub">%1$d %% libre · %2$s</string>
+    <string name="dash_alert_low_space_sub">%1$d\u00A0%% libre · %2$s</string>
     <plurals name="dash_alert_missed">
         <item quantity="one">%1$s synchro planifiée manquée</item>
         <item quantity="many">%1$s synchros planifiées manquées</item>
@@ -92,7 +92,7 @@
         <item quantity="many">Ces jobs l’attendent\u202F: %1$s.</item>
         <item quantity="other">Ces jobs l’attendent\u202F: %1$s.</item>
     </plurals>
-    <string name="dash_offline_ignore_hint">« Ignorer » masque cette alerte jusqu’à ce que le stockage réponde de nouveau.</string>
+    <string name="dash_offline_ignore_hint">«\u00A0Ignorer\u00A0» masque cette alerte jusqu’à ce que le stockage réponde de nouveau.</string>
     <string name="dash_retry">Réessayer</string>
     <string name="dash_edit_storage">Modifier</string>
     <string name="dash_ignore">Ignorer</string>
@@ -113,12 +113,25 @@
     <string name="dash_alert_invalid">Ancien job à recréer</string>
 
     <!-- Causes d'échec d'une synchro (les deux premières sont dans strings_config.xml) -->
-    <string name="dash_failure_identity">L’identité de %1$s a changé\u202F: rien n’a été transféré</string>
+    <string name="dash_failure_identity">L’identité %1$s a changé\u202F: rien n’a été transféré</string>
     <string name="dash_failure_folder">Dossier %1$s introuvable sur %2$s</string>
     <string name="dash_failure_no_space">Plus de place sur %1$s</string>
     <string name="dash_failure_all_files">Accès à tous les fichiers retiré</string>
     <string name="dash_failure_local_network">Accès au réseau local refusé</string>
     <string name="dash_failure_interrupted">Interrompue par le système</string>
+    <!-- Garde-fous : la synchro s’est arrêtée avant de toucher à quoi que ce soit -->
+    <plurals name="dash_failure_deletions_remote">
+        <item quantity="one">Suppression de %1$s\u00A0fichier sur le stockage distant à confirmer</item>
+        <item quantity="many">Suppression de %1$s\u00A0fichiers sur le stockage distant à confirmer</item>
+        <item quantity="other">Suppression de %1$s\u00A0fichiers sur le stockage distant à confirmer</item>
+    </plurals>
+    <plurals name="dash_failure_deletions_phone">
+        <item quantity="one">Suppression de %1$s\u00A0fichier sur le téléphone à confirmer</item>
+        <item quantity="many">Suppression de %1$s\u00A0fichiers sur le téléphone à confirmer</item>
+        <item quantity="other">Suppression de %1$s\u00A0fichiers sur le téléphone à confirmer</item>
+    </plurals>
+    <string name="dash_failure_deletions">Beaucoup de fichiers à supprimer, à confirmer</string>
+    <string name="dash_failure_nested">Un des deux dossiers est dans l’autre\u202F: change l’un des deux</string>
     <string name="dash_failure_unexpected">Erreur inattendue</string>
     <string name="dash_failure_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
     <string name="dash_failure_tls_reuse">Le serveur FTPS exige la réutilisation de la session TLS, pas encore prise en charge : désactive-la sur le serveur ou utilise SFTP</string>
@@ -135,8 +148,8 @@
 
     <!-- Erreurs d'un stockage (test, analyse, choix de dossier) ; %1$s = nom du stockage -->
     <string name="dash_error_unreachable">%1$s ne répond pas. Vérifie l’adresse et que l’appareil est allumé sur le même réseau.</string>
-    <string name="dash_error_auth">%1$s a refusé l’identifiant ou le mot de passe.</string>
-    <string name="dash_error_secret_missing">Le mot de passe de %1$s n’est plus enregistré. Saisis-le de nouveau.</string>
+    <string name="dash_error_auth">%1$s a refusé l’identification. Vérifie l’utilisateur et le mot de passe ou la clé.</string>
+    <string name="dash_error_secret_missing">Le mot de passe ou la clé %1$s n’est plus enregistré. Renseigne-le de nouveau.</string>
     <string name="dash_error_fingerprint_unknown">%1$s présente une identité inconnue. Teste-le pour la vérifier.</string>
     <string name="dash_error_tls">La connexion chiffrée avec %1$s a échoué.</string>
     <string name="dash_error_tls_reuse">%1$s exige que chaque transfert FTPS réutilise la session TLS, ce qu’AllSync ne sait pas encore faire. Désactive cette exigence sur le serveur (vsftpd : require_ssl_reuse=NO) ou utilise SFTP.</string>

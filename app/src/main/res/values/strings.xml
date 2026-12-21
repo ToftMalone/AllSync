@@ -2,7 +2,8 @@
 <!--
     Textes partagés par toute l'app. Chaque parcours a son propre fichier (strings_onboarding.xml, strings_sync.xml,
     strings_create.xml, strings_config.xml, strings_components.xml) : n'ajouter ici que ce qui sert à plusieurs parcours.
-    Typographie : apostrophe ’, espace insécable avant « ! ? : » (\u00A0), espace fine insécable pour les milliers (\u202F).
+    Typographie : apostrophe ’, \u202F (espace fine insécable) avant « ! ? : ; » et dans les milliers,
+    \u00A0 entre un nombre et son unité et dans « » (vérifié par StringsTypographyTest).
 -->
 <resources>
     <string name="app_name">AllSync</string>
