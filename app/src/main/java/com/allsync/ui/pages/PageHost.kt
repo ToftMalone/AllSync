@@ -18,6 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -96,23 +101,43 @@ fun PageColumn(
     modifier: Modifier = Modifier,
     bottomSpace: Dp = LocalDockSpace.current,
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val nav = WindowInsets.navigationBars.asPaddingValues()
-    val status = WindowInsets.statusBars.asPaddingValues()
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(
-                PaddingValues(
-                    start = 16.dp, end = 16.dp,
-                    top = status.calculateTopPadding(),
-                    bottom = bottomSpace + nav.calculateBottomPadding(),
-                ),
-            ),
+        modifier.fillMaxSize().verticalScroll(scroll).padding(pagePadding(bottomSpace)),
         verticalArrangement = verticalArrangement,
     ) {
         CompositionLocalProvider(LocalCardEntrance provides true) { content() }
     }
+}
+
+/**
+ * [PageColumn] pour les longues listes (contenu d'un dossier, Historique) : mêmes marges, mais seules les lignes à
+ * l'écran sont composées.
+ */
+@Composable
+fun PageLazyColumn(
+    modifier: Modifier = Modifier,
+    bottomSpace: Dp = LocalDockSpace.current,
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
+    CompositionLocalProvider(LocalCardEntrance provides true) {
+        LazyColumn(modifier.fillMaxSize(), state = state, contentPadding = pagePadding(bottomSpace), content = content)
+    }
+}
+
+/** Marges d'un corps d'écran : 16 dp des bords, sous la barre d'état, [bottomSpace] au-dessus de la barre de navigation. */
+@Composable
+private fun pagePadding(bottomSpace: Dp): PaddingValues {
+    val nav = WindowInsets.navigationBars.asPaddingValues()
+    val status = WindowInsets.statusBars.asPaddingValues()
+    return PaddingValues(
+        start = 16.dp, end = 16.dp,
+        top = status.calculateTopPadding(),
+        bottom = bottomSpace + nav.calculateBottomPadding(),
+    )
 }
 
 /** Fondu enchaîné d'ART (fade-through) : entrée 400 ms après 90 ms, légère montée ; sortie en 90 ms. */

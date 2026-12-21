@@ -436,7 +436,8 @@ class RealRepository(
     override suspend fun listFolder(storageId: Long, path: String): List<FolderEntry> = withContext(Dispatchers.IO) {
         val s = db.storages().get(storageId)?.toModel() ?: throw StorageException(StorageError.NotFound(path))
         clients.create(s).use { c ->
-            c.list(StoragePaths.normalize(path)).map { e ->
+            // Un élément signalé mais inutilisable (lien cassé, nom illisible) ne s'ouvre pas : il n'est pas montré.
+            c.list(StoragePaths.normalize(path)).filter { it.skipped == null }.map { e ->
                 FolderEntry(
                     name = e.name,
                     isDirectory = e.isDirectory,

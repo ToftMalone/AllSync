@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,9 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,11 +68,12 @@ import com.allsync.ui.components.StorageChip
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.groupShape
-import com.allsync.ui.components.rise
+import com.allsync.ui.components.rememberListEntrance
+import com.allsync.ui.components.riseWith
 import com.allsync.ui.components.shapeSpec
 import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.LocalToolBack
-import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.PageLazyColumn
 import com.allsync.ui.pages.ToolBack
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
@@ -163,11 +164,16 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     // Le dossier demandé tant qu'il n'a pas répondu : on garde l'ancien contenu (puis l'indicateur s'il tarde).
     val ready = listing?.takeIf { it.storageId == storageId && it.path == path }
     val shown = listing
-    val entries = shown?.let { l ->
-        // Les fichiers cachés (`.nomedia`…) sont masqués, décision de Thomas (SPEC Q34).
-        l.entries.filterNot { it.isHidden }
-            .sortedWith(compareByDescending<FolderEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    }.orEmpty()
+    // Les fichiers cachés (`.nomedia`…) sont masqués, décision de Thomas (SPEC Q34) ; le dépôt trie déjà.
+    val entries = remember(shown) { shown?.entries.orEmpty().filterNot { it.isHidden } }
+    val entrance = rememberListEntrance(shown?.storageId to shown?.path)
+    // Un autre dossier s'affiche depuis le haut, pas au milieu de sa liste.
+    val list = rememberLazyListState()
+    var listed by remember { mutableStateOf(shown?.path) }
+    LaunchedEffect(shown?.storageId, shown?.path) {
+        if (listed != null) list.scrollToItem(0)
+        listed = shown?.path
+    }
 
     fun open(child: String) {
         path = if (path == "/") "/$child" else "$path/$child"
@@ -182,89 +188,102 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val failed = ready?.error
 
     Box(Modifier.fillMaxSize()) {
-        PageColumn(bottomSpace = DossierBottomSpace) {
-            val name = draft.name.trim()
-            PageHeader.DetailSub(
-                title = stringResource(R.string.screen_dossier),
-                onBack = { if (!toolBack.pop()) nav.back() },
-                subtitle = when {
-                    side == Side.Local && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_local, name)
-                    side == Side.Local -> stringResource(R.string.create_folder_subtitle_local_new)
-                    name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_remote, name)
-                    else -> stringResource(R.string.create_folder_subtitle_remote_new)
-                },
-            )
+        PageLazyColumn(bottomSpace = DossierBottomSpace, state = list) {
+            item(key = "header") {
+                val name = draft.name.trim()
+                PageHeader.DetailSub(
+                    title = stringResource(R.string.screen_dossier),
+                    onBack = { if (!toolBack.pop()) nav.back() },
+                    subtitle = when {
+                        side == Side.Local && name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_local, name)
+                        side == Side.Local -> stringResource(R.string.create_folder_subtitle_local_new)
+                        name.isNotEmpty() -> stringResource(R.string.create_folder_subtitle_remote, name)
+                        else -> stringResource(R.string.create_folder_subtitle_remote_new)
+                    },
+                )
+            }
 
             if (storages.isEmpty()) {
                 // Aucun stockage réseau encore : le dossier distant ne peut pas se choisir sans en ajouter un.
-                NoRemoteStorage(
-                    onAdd = { nav.open(Screen.AjoutStockage()) },
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-                return@PageColumn
+                item(key = "none") {
+                    NoRemoteStorage(
+                        onAdd = { nav.open(Screen.AjoutStockage()) },
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+                return@PageLazyColumn
             }
 
-            StorageChips(
-                storages = storages,
-                selectedId = storageId,
-                onSelect = { s ->
-                    if (s.id != storageId) {
-                        storageId = s.id
-                        path = "/"
-                    }
-                },
-                modifier = Modifier.padding(top = 12.dp),
-            )
-
-            if (storage != null) {
-                Breadcrumb(
-                    rootIcon = storage.type.shapeSpec().icon,
-                    rootLabel = stringResource(R.string.create_folder_root, storageRef(storage.name, NameForm.De)),
-                    rootTint = AllSyncTheme.storage[storage.type].accent,
-                    path = segments,
-                    onNavigate = { depth -> path = "/" + segments.take(depth).joinToString("/") },
+            item(key = "chips") {
+                StorageChips(
+                    storages = storages,
+                    selectedId = storageId,
+                    onSelect = { s ->
+                        if (s.id != storageId) {
+                            storageId = s.id
+                            path = "/"
+                        }
+                    },
                     modifier = Modifier.padding(top = 12.dp),
                 )
             }
 
-            Box(Modifier.padding(top = 12.dp)) {
-                when {
-                    ready == null && slow -> Loading()
-                    failed != null && storage != null -> FolderError(
-                        failed, storage,
-                        onRetry = { attempt++ },
-                        onSettings = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)),
-                                )
-                            }
-                            attempt++
-                        },
+            if (storage != null) {
+                item(key = "breadcrumb") {
+                    Breadcrumb(
+                        rootIcon = storage.type.shapeSpec().icon,
+                        rootLabel = stringResource(R.string.create_folder_root, storageRef(storage.name, NameForm.De)),
+                        rootTint = AllSyncTheme.storage[storage.type].accent,
+                        path = segments,
+                        onNavigate = { depth -> path = "/" + segments.take(depth).joinToString("/") },
+                        modifier = Modifier.padding(top = 12.dp),
                     )
-                    ready != null && entries.isEmpty() -> Empty()
-                    else -> key(listing?.storageId, listing?.path) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            entries.forEachIndexed { i, entry ->
-                                FolderRow(
-                                    entry = entry,
-                                    shape = groupShape(i, entries.size, outer = 20.dp, inner = 6.dp),
-                                    onOpen = if (entry.isDirectory && ready != null) ({ open(entry.name) }) else null,
-                                    modifier = Modifier.rise(i),
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
-            TextPillButton(
-                stringResource(R.string.create_folder_new),
-                onClick = { naming = true },
-                modifier = Modifier.padding(top = 8.dp),
-                icon = Sym.CreateNewFolder,
-                enabled = storage != null && ready != null && failed == null,
-            )
+            when {
+                ready == null && slow -> item(key = "state") { Box(Modifier.padding(top = 12.dp)) { Loading() } }
+                failed != null && storage != null -> item(key = "state") {
+                    Box(Modifier.padding(top = 12.dp)) {
+                        FolderError(
+                            failed, storage,
+                            onRetry = { attempt++ },
+                            onSettings = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)),
+                                    )
+                                }
+                                attempt++
+                            },
+                        )
+                    }
+                }
+                ready != null && entries.isEmpty() -> item(key = "state") { Box(Modifier.padding(top = 12.dp)) { Empty() } }
+                // Le rang dans la clé : un serveur peut rendre deux fois le même nom, et une clé en double plante.
+                else -> itemsIndexed(
+                    entries,
+                    key = { i, entry -> "row:${shown?.storageId}:${shown?.path}:$i:${entry.name}" },
+                    contentType = { _, _ -> "row" },
+                ) { i, entry ->
+                    FolderRow(
+                        entry = entry,
+                        shape = groupShape(i, entries.size, outer = 20.dp, inner = 6.dp),
+                        onOpen = if (entry.isDirectory && ready != null) ({ open(entry.name) }) else null,
+                        modifier = Modifier.padding(top = if (i == 0) 12.dp else 2.dp).riseWith(entrance, i),
+                    )
+                }
+            }
+
+            item(key = "new") {
+                TextPillButton(
+                    stringResource(R.string.create_folder_new),
+                    onClick = { naming = true },
+                    modifier = Modifier.padding(top = 8.dp),
+                    icon = Sym.CreateNewFolder,
+                    enabled = storage != null && ready != null && failed == null,
+                )
+            }
         }
 
         if (storages.isNotEmpty()) FloatingActionBar(
@@ -314,7 +333,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
             title = { Text(stringResource(R.string.create_folder_new_failed)) },
             text = {
                 Text(
-                    storageErrorText(error, storageRef(storage?.name.orEmpty(), NameForm.Capital)),
+                    storageErrorText(error, storage?.name.orEmpty()),
                     style = rf(14, 20), color = cs.onSurfaceVariant,
                 )
             },
@@ -353,7 +372,7 @@ private fun FolderError(error: StorageError, storage: Storage, onRetry: () -> Un
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            storageErrorText(error, storageRef(storage.name, NameForm.Capital)),
+            storageErrorText(error, storage.name),
             style = rf(14, 20), color = cs.onErrorContainer, textAlign = TextAlign.Center,
         )
         if (error == StorageError.AllFilesAccessMissing) {

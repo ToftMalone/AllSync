@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -99,6 +100,33 @@ fun Modifier.rise(index: Int = 0, stepMs: Int = 45, distance: Dp = 18.dp): Modif
         translationY = y.value * distance.toPx()
         alpha = a.value
     }
+}
+
+/**
+ * L'entrée d'une longue liste (LazyColumn) : [rise] ne joue que pendant l'arrivée de la liste, pas pour les lignes
+ * composées plus tard en défilant.
+ */
+@Stable
+class ListEntrance internal constructor() {
+    internal var done = false
+}
+
+/** L'entrée en cours ; elle repart quand [key] change (autre dossier, autre filtre). */
+@Composable
+fun rememberListEntrance(key: Any? = Unit): ListEntrance {
+    val entrance = remember(key) { ListEntrance() }
+    LaunchedEffect(entrance) {
+        delay((MAX_STAGGER * 45L) + 300L)
+        entrance.done = true
+    }
+    return entrance
+}
+
+/** [rise] pour une ligne de liste paresseuse : seulement si elle apparaît pendant [entrance]. */
+@Composable
+fun Modifier.riseWith(entrance: ListEntrance, index: Int): Modifier {
+    val enters = remember { !entrance.done }
+    return if (enters) rise(index) else this
 }
 
 /** Les lignes au-delà de celle-ci montent en même temps qu'elle. */

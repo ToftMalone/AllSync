@@ -5,12 +5,16 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,10 +58,11 @@ import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.StatusBadge
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.groupShape
-import com.allsync.ui.components.rise
+import com.allsync.ui.components.rememberListEntrance
+import com.allsync.ui.components.riseWith
 import com.allsync.ui.components.shapeSpec
 import com.allsync.ui.navOrigin
-import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.PageLazyColumn
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
@@ -132,53 +136,58 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
     }
     val fileName = stringResource(R.string.cfg_history_export_file, today.toString())
 
-    PageColumn {
-        PageHeader.Tab(
-            title = stringResource(R.string.screen_historique),
-            subtitle = pluralStringResource(
-                R.plurals.cfg_history_month, runsThisMonth, formatCount(runsThisMonth),
-                today.month.getDisplayName(TextStyle.FULL, Fr),
-            ),
-        ) {
-            IconCircleButton(
-                Sym.Download,
-                onClick = { exporter.launch(fileName) },
-                enabled = history.isNotEmpty(),
-                label = stringResource(R.string.cfg_history_export),
-            )
+    val entrance = rememberListEntrance(filter)
+    PageLazyColumn {
+        item(key = "header") {
+            PageHeader.Tab(
+                title = stringResource(R.string.screen_historique),
+                subtitle = pluralStringResource(
+                    R.plurals.cfg_history_month, runsThisMonth, formatCount(runsThisMonth),
+                    today.month.getDisplayName(TextStyle.FULL, Fr),
+                ),
+            ) {
+                IconCircleButton(
+                    Sym.Download,
+                    onClick = { exporter.launch(fileName) },
+                    enabled = history.isNotEmpty(),
+                    label = stringResource(R.string.cfg_history_export),
+                )
+            }
         }
 
-        val filtersLabel = stringResource(R.string.cfg_history_filters)
-        Row(
-            Modifier.padding(top = 16.dp).semantics { contentDescription = filtersLabel },
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HistoryFilter.entries.forEach { f ->
-                AllSyncFilterChip(stringResource(f.label), selected = f == filter, onClick = { filter = f })
+        item(key = "filters") {
+            val filtersLabel = stringResource(R.string.cfg_history_filters)
+            Row(
+                // Les quatre puces ne tiennent pas sur un écran étroit ou avec un grand texte : elles défilent.
+                Modifier.padding(top = 16.dp).horizontalScroll(rememberScrollState()).selectableGroup().semantics { contentDescription = filtersLabel },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HistoryFilter.entries.forEach { f ->
+                    AllSyncFilterChip(stringResource(f.label), selected = f == filter, onClick = { filter = f })
+                }
             }
         }
 
         if (groups.isEmpty()) {
-            EmptyHistory(filtered = history.isNotEmpty())
+            item(key = "empty") { EmptyHistory(filtered = history.isNotEmpty()) }
         } else {
             var rowIndex = 0
             groups.forEachIndexed { g, (day, entries) ->
-                ConfigSectionTitle(dayTitle(day, today), cs.onSurfaceVariant, top = if (g == 0) 20.dp else 16.dp)
-                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    entries.forEachIndexed { i, entry ->
-                        key(entry.runId) {
-                            HistoryRow(
-                                entry = entry,
-                                index = i,
-                                count = entries.size,
-                                job = jobsById[entry.jobId],
-                                storages = storagesById,
-                                enterIndex = rowIndex,
-                                onOpen = { screen -> nav.open(screen, origin = historyOriginKey(entry.runId)) },
-                            )
-                        }
-                        rowIndex++
-                    }
+                val first = rowIndex
+                rowIndex += entries.size
+                item(key = "day-$day", contentType = "day") {
+                    ConfigSectionTitle(dayTitle(day, today), cs.onSurfaceVariant, top = if (g == 0) 20.dp else 16.dp)
+                }
+                itemsIndexed(entries, key = { _, e -> historyOriginKey(e.runId) }, contentType = { _, _ -> "run" }) { i, entry ->
+                    HistoryRow(
+                        entry = entry,
+                        index = i,
+                        count = entries.size,
+                        job = jobsById[entry.jobId],
+                        storages = storagesById,
+                        modifier = Modifier.padding(top = if (i == 0) 8.dp else 2.dp).riseWith(entrance, first + i),
+                        onOpen = { screen -> nav.open(screen, origin = historyOriginKey(entry.runId)) },
+                    )
                 }
             }
         }
@@ -207,7 +216,7 @@ private fun HistoryRow(
     count: Int,
     job: Job?,
     storages: Map<Long, Storage>,
-    enterIndex: Int,
+    modifier: Modifier,
     onOpen: (Screen) -> Unit,
 ) {
     val type = job?.let { storages[it.accentEndpoint(storages).storageId]?.type } ?: StorageType.PHONE
@@ -223,17 +232,16 @@ private fun HistoryRow(
     val failed = entry.outcome == RunOutcome.Failed
     CompositionLocalProvider(LocalContentColor provides cs.onSurface) {
         Row(
-            Modifier
-                .rise(enterIndex)
+            modifier
                 .navOrigin(historyOriginKey(entry.runId), bg, radius = 20.dp)
                 .fillMaxWidth()
-                .height(64.dp)
+                .heightIn(min = 64.dp)
                 .clip(groupShape(index, count, outer = 20.dp, inner = 6.dp))
                 .background(bg)
                 .then(
                     if (target != null) Modifier.clickableRow(true) { onOpen(target) } else Modifier,
                 )
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
