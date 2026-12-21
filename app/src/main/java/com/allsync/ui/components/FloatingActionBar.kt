@@ -28,9 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
@@ -46,6 +50,9 @@ import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
 
 private val BarShape = RoundedCornerShape(32.dp)
+
+/** Hauteur du dégradé au-dessus des boutons du bas : 150 dp moins les boutons (56) et leur marge (24). */
+private val BUTTONS_FADE = 70.dp
 
 /**
  * La barre d'actions flottante des pages (Détail du job, Analyse, Synchro en cours, Choisir un dossier) : la pilule du
@@ -94,7 +101,7 @@ fun BottomActions(
     spacing: Dp = 8.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
-    BottomLayer(visible, modifier) { offset ->
+    BottomLayer(visible, modifier, solidBehindContent = true) { offset ->
         Row(
             Modifier
                 .fillMaxWidth()
@@ -173,6 +180,8 @@ fun BarCaption(caption: String, value: String, modifier: Modifier = Modifier) {
  *
  * @param enterOnStart monte depuis le bas dès la première composition (barres des pages) ; sinon, déjà en place
  *   (le dock au lancement).
+ * @param solidBehindContent le dégradé finit en haut du contenu, sur un fond plein dessous : sans cela, le texte de la
+ *   page se lirait à travers des boutons sans fond ([BottomActions]).
  */
 @Composable
 internal fun BottomLayer(
@@ -180,6 +189,7 @@ internal fun BottomLayer(
     modifier: Modifier,
     insets: WindowInsets = WindowInsets.navigationBars.union(WindowInsets.ime),
     enterOnStart: Boolean = true,
+    solidBehindContent: Boolean = false,
     content: @Composable (offset: () -> Float) -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
@@ -196,13 +206,26 @@ internal fun BottomLayer(
     if (!visible && offset.value >= hidden) return
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         // La page se fond sous la barre au lieu de buter dessus ; le dégradé part avec elle et ne prend aucun toucher.
-        Box(
+        if (!solidBehindContent) Box(
             Modifier.fillMaxWidth().height(150.dp).graphicsLayer { translationY = offset.value * 0.8f }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, cs.background.copy(alpha = 0.92f), cs.background))),
         )
+        val solid = cs.background
         Box(
             Modifier
                 .fillMaxWidth()
+                .then(
+                    if (!solidBehindContent) Modifier else Modifier.drawBehind {
+                        val fade = BUTTONS_FADE.toPx()
+                        translate(top = offset.value * 0.8f) {
+                            drawRect(
+                                Brush.verticalGradient(listOf(solid.copy(alpha = 0f), solid), startY = -fade, endY = 0f),
+                                topLeft = Offset(0f, -fade), size = Size(size.width, fade),
+                            )
+                            drawRect(solid, size = Size(size.width, size.height + hidden))
+                        }
+                    },
+                )
                 .windowInsetsPadding(insets)
                 .padding(bottom = 24.dp),
             contentAlignment = Alignment.BottomCenter,
