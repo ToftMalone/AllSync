@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +22,8 @@ import com.allsync.ui.theme.rf
 
 /**
  * Les en-têtes de page des maquettes (pas la barre de 64 dp d'ART). Le bouton Retour est un chevron (`chevron_left`)
- * rond tonal de 48 dp ; les [actions] se placent à droite (boutons ronds de 48).
+ * rond tonal de 48 dp ; les [actions] se placent à droite (boutons ronds de 48). Les hauteurs sont des minimums : un grand
+ * texte système (réglage d'accessibilité) agrandit l'en-tête au lieu d'être rogné.
  */
 object PageHeader {
 
@@ -38,7 +39,7 @@ object PageHeader {
         actions: @Composable RowScope.() -> Unit = {},
     ) {
         Row(
-            modifier.fillMaxWidth().height(64.dp),
+            modifier.fillMaxWidth().heightIn(min = 64.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -67,7 +68,7 @@ object PageHeader {
         actions: @Composable RowScope.() -> Unit = {},
     ) {
         Row(
-            modifier.fillMaxWidth().height(48.dp),
+            modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -93,7 +94,7 @@ object PageHeader {
         actions: @Composable RowScope.() -> Unit = {},
     ) {
         Row(
-            modifier.fillMaxWidth().height(56.dp),
+            modifier.fillMaxWidth().heightIn(min = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -121,7 +122,7 @@ object PageHeader {
     @Composable
     fun Close(title: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
         Row(
-            modifier.fillMaxWidth().height(48.dp),
+            modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
