@@ -4,14 +4,23 @@ import android.app.Application
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
+import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
+import com.allsync.storage.StorageError
 import com.allsync.storage.StorageSecret
 import com.allsync.ui.screens.config.FtpSecurity
 import com.allsync.ui.screens.config.StorageForm
 import com.allsync.ui.screens.config.TestState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +99,46 @@ class StorageFormTest {
         val sftp = StorageForm.new(null, null, names)
         sftp.applyDevice(DiscoveredDevice("NAS", StorageType.SFTP, "10.0.0.2", 2222), names)
         assertEquals(2222, sftp.toStorage(null).port)
+    }
+
+    @Test
+    fun `le resultat d'un test ancien ou d'avant une modification est ignore`() = runBlocking {
+        val form = StorageForm.new(StorageType.SMB, "nas.local", names)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        // Un client bloqué dans sa connexion n'entend pas l'annulation.
+        val first = CompletableDeferred<StorageTestResult>()
+        form.startTest(scope) { withContext(NonCancellable) { first.await() } }
+        assertEquals(TestState.Testing, form.test)
+        form.updateHost("autre.local")
+        first.complete(StorageTestResult.Ok(null, null))
+        assertEquals(TestState.Idle, form.test)
+
+        val old = CompletableDeferred<StorageTestResult>()
+        form.startTest(scope) { withContext(NonCancellable) { old.await() } }
+        form.updatePassword("x")
+        form.startTest(scope) { StorageTestResult.Ok(null, null, encrypted = true) }
+        old.complete(StorageTestResult.Failed(StorageError.AuthFailed))
+        assertTrue(form.test is TestState.Ok)
+
+        // L'empreinte à confirmer disparaît avec l'adresse qui l'a présentée.
+        form.startTest(scope) { StorageTestResult.ConfirmFingerprint("SHA256:abc", changed = false) }
+        assertNotNull(form.fingerprint)
+        form.updateHost("encore.local")
+        assertNull(form.fingerprint)
+    }
+
+    @Test
+    fun `enregistrer sans secret n'est permis que si le coffre en a un du meme genre`() {
+        val form = StorageForm.new(StorageType.SFTP, "nas.local", names)
+        assertTrue(form.missingSecret(null))
+        form.updatePassword("x")
+        assertFalse(form.missingSecret(null))
+        val saved = Storage(id = 3, type = StorageType.SFTP, name = "NAS", host = "nas.local", auth = StorageAuth.Password)
+        val edit = StorageForm.from(saved)
+        assertFalse(edit.missingSecret(saved))
+        edit.updateAuth(StorageAuth.SshKey)
+        assertTrue(edit.missingSecret(saved))
+        assertFalse(StorageForm.new(StorageType.FTP, "box.local", names).missingSecret(null)) // anonyme
     }
 
     @Test

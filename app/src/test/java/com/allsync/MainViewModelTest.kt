@@ -7,14 +7,18 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.Endpoint
+import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import com.allsync.nav.isWizard
+import com.allsync.ui.screens.config.StorageForm
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -133,6 +137,41 @@ class MainViewModelTest {
             }
         }
         assertEquals(listOf(Screen.Job(jobId), Screen.Termine(7)), vm.nav.state.value.stack)
+
+        // Pendant une saisie, elle s'ouvre par-dessus : le retour ramène au brouillon.
+        vm.nav.home()
+        vm.newJob()
+        vm.openResult(jobId, runId = 8)
+        withTimeout(5_000) {
+            while (vm.nav.current != Screen.Termine(8)) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+        vm.nav.back()
+        assertEquals(listOf<Screen>(Screen.Nouveau1()), vm.nav.state.value.stack)
         db.close()
+    }
+
+    @Test
+    fun a_storage_form_lives_as_long_as_its_page() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val vm = MainViewModel(app)
+        val page = Screen.AjoutStockage(preset = StorageType.SMB)
+        fun form() = vm.storageForm(page) { StorageForm.new(StorageType.SMB, "nas.local") { it.name } }
+        suspend fun settle() = repeat(5) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        vm.nav.open(page)
+        val first = form()
+        first.updatePassword("secret")
+        settle()
+        assertSame("une rotation retrouve le mot de passe", first, form())
+        vm.nav.push(Screen.Job(1))
+        settle()
+        assertSame("une page par-dessus aussi", first, form())
+        vm.nav.home()
+        settle()
+        assertNotSame("page fermée : formulaire oublié", first, form())
+        app.container.database.close()
     }
 }

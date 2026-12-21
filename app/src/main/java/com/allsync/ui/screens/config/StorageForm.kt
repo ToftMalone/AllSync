@@ -3,17 +3,19 @@ package com.allsync.ui.screens.config
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageSecret
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Chiffrement d'un serveur FTP : aucun (port 21), FTPS explicite (21), FTPS implicite (990). */
 internal enum class FtpSecurity { None, Explicit, Implicit }
@@ -33,10 +35,10 @@ internal sealed interface TestState {
 internal val FormTypes = listOf(StorageType.SMB, StorageType.SFTP, StorageType.WEBDAV, StorageType.FTP)
 
 /**
- * Le formulaire d'Ajouter un stockage, survivant à une rotation. Le nom suit le type tant qu'on ne l'a pas touché
+ * Le formulaire d'Ajouter un stockage, gardé par `MainViewModel.storageForm` tant que sa page est ouverte. Le nom suit le type tant qu'on ne l'a pas touché
  * (« NAS », « Serveur »…) ; le port suit le type et le chiffrement FTP tant qu'il vaut le port par défaut précédent.
  * Toute modification efface le résultat du dernier test. Le mot de passe et la clé ne vont pas dans [Storage] : ils
- * passent par [secret] jusqu'au coffre chiffré, et ne survivent pas à une rotation (ni au Saver).
+ * passent par [secret] jusqu'au coffre chiffré, et ne sont jamais écrits dans l'état sauvegardé par Android.
  */
 internal class StorageForm(
     type: StorageType,
@@ -76,8 +78,53 @@ internal class StorageForm(
     var pinnedFingerprint by mutableStateOf(pinnedFingerprint)
     var test by mutableStateOf<TestState>(TestState.Idle)
 
+    /** Empreinte présentée par le serveur au premier contact (ou différente de celle acceptée) : à confirmer. */
+    var fingerprint by mutableStateOf<StorageTestResult.ConfirmFingerprint?>(null)
+
+    /** Enregistrement en cours, puis l'id du stockage enregistré, ou un échec à montrer. */
+    var saving by mutableStateOf(false)
+    var savedId by mutableStateOf<Long?>(null)
+    var saveFailed by mutableStateOf(false)
+
+    /** Rang du dernier test : le résultat d'un test plus ancien, ou d'avant une modification, ne compte plus. */
+    private var testId = 0
+    private var testJob: Job? = null
+
     private fun edited() {
+        testId++
+        testJob?.cancel()
+        testJob = null
+        fingerprint = null
         test = TestState.Idle
+    }
+
+    /** Lance [run] dans [scope] et montre son résultat, sauf si le formulaire a changé entre-temps. */
+    fun startTest(scope: CoroutineScope, run: suspend () -> StorageTestResult) {
+        edited()
+        val id = testId
+        test = TestState.Testing
+        testJob = scope.launch {
+            val result = run()
+            // Un client bloqué dans sa connexion n'entend pas l'annulation : seul le rang fait foi.
+            if (id != testId) return@launch
+            test = when (result) {
+                is StorageTestResult.Ok -> TestState.Ok(result.freeBytes, result.encrypted)
+                is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
+                is StorageTestResult.ConfirmFingerprint -> {
+                    fingerprint = result
+                    TestState.Idle
+                }
+            }
+        }
+    }
+
+    /**
+     * Il manque de quoi s'identifier, et le coffre ne peut pas l'avoir : nouveau stockage, ou passage du mot de passe à
+     * la clé SSH (ou l'inverse). Enregistré ainsi, il échouerait à chaque synchro.
+     */
+    fun missingSecret(existing: Storage?): Boolean {
+        val auth = toStorage(existing).auth
+        return auth != StorageAuth.None && secret() == null && existing?.auth != auth
     }
 
     fun selectType(t: StorageType, defaultName: (StorageType) -> String) {
@@ -256,24 +303,5 @@ internal class StorageForm(
             val tail = path?.takeIf { it.isNotBlank() }?.let { if (it.startsWith("/")) it else "/$it" }.orEmpty()
             return "$scheme://$host$p$tail"
         }
-
-        /** Sauvegarde pour rememberSaveable (sans le mot de passe, qui ne quitte pas la mémoire). */
-        val Saver: Saver<StorageForm, Any> = listSaver(
-            save = {
-                listOf(
-                    it.type.name, it.name, it.nameTouched, it.host, it.port, it.share, it.url, it.user,
-                    it.auth.name, it.ftp.name, null, it.domain, it.passive, it.pinnedFingerprint,
-                )
-            },
-            restore = {
-                StorageForm(
-                    type = StorageType.valueOf(it[0] as String), name = it[1] as String, nameEdited = it[2] as Boolean,
-                    host = it[3] as String, port = it[4] as String, share = it[5] as String, url = it[6] as String,
-                    user = it[7] as String, auth = StorageAuth.valueOf(it[8] as String),
-                    ftp = FtpSecurity.valueOf(it[9] as String), domain = it[11] as String, passive = it[12] as Boolean,
-                    pinnedFingerprint = it[13] as String?,
-                ) // La clé (nom et contenu) n'est pas gardée : il faut la rechoisir.
-            },
-        )
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +67,6 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.StorageAuth
-import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
 import com.allsync.ui.components.AllSyncFilterChip
@@ -91,6 +93,7 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.NameForm
 import com.allsync.util.formatBytes
 import com.allsync.ui.screens.sync.storageErrorText
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -108,23 +111,25 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     // Gardé tel qu'à l'ouverture : après « Supprimer », l'en-tête ne repasse pas à « Ajouter » pendant la sortie.
     val existing = remember(args) { args.editStorageId?.let(repo::storage) }
     val names = defaultNames()
-    val form = rememberSaveable(args, saver = StorageForm.Saver) {
-        when {
-            existing != null -> StorageForm.from(existing)
-            args.preset != null && args.host != null -> StorageForm.new(args.preset, null) { names.getValue(it) }.apply {
-                val device = DiscoveredDevice(
-                    args.deviceName ?: names.getValue(args.preset), args.preset, args.host, args.port, args.path, args.secure,
-                )
-                applyDevice(device) { names.getValue(it) }
+    // Gardé par le ViewModel : ni une rotation ni une page ouverte par-dessus ne vident le mot de passe tapé.
+    val form = remember(args) {
+        vm.storageForm(args) {
+            when {
+                existing != null -> StorageForm.from(existing)
+                args.preset != null && args.host != null -> StorageForm.new(args.preset, null) { names.getValue(it) }.apply {
+                    val device = DiscoveredDevice(
+                        args.deviceName ?: names.getValue(args.preset), args.preset, args.host, args.port, args.path, args.secure,
+                    )
+                    applyDevice(device) { names.getValue(it) }
+                }
+                else -> StorageForm.new(args.preset, args.host) { names.getValue(it) }
             }
-            else -> StorageForm.new(args.preset, args.host) { names.getValue(it) }
         }
     }
     val haptics = AllSyncTheme.haptics
     val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var keyError by rememberSaveable { mutableStateOf(false) }
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -133,8 +138,23 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
         keyError = bytes == null
         form.updateKey(if (bytes != null) displayName(context, uri) ?: uri.lastPathSegment else null, bytes)
     }
-    // Empreinte présentée par le serveur au premier contact (ou différente de celle acceptée) : à confirmer.
-    var fingerprint by remember { mutableStateOf<StorageTestResult.ConfirmFingerprint?>(null) }
+    // Fermer la page oublie le formulaire (et son mot de passe) ; un enregistrement lancé va au bout quand même.
+    fun close(savedId: Long?) {
+        if (vm.releaseStorageForm(form)) onClose(savedId)
+    }
+    // Une page ouverte par-dessus (notification touchée) : on se refermera en y revenant, pas elle.
+    val navState by vm.nav.state.collectAsStateWithLifecycle()
+    LaunchedEffect(form.savedId, navState) { form.savedId?.let { if (vm.isShowing(args)) close(it) } }
+    // Une synchro à arrêter d'abord peut prendre du temps : le bouton le dit s'il tarde.
+    var slowSave by remember { mutableStateOf(false) }
+    LaunchedEffect(form.saving) {
+        slowSave = false
+        if (form.saving) {
+            delay(SAVING_LABEL_DELAY_MS)
+            slowSave = true
+        }
+    }
+    var secretMissing by rememberSaveable { mutableStateOf(false) }
 
     fun runTest() {
         if (form.test == TestState.Testing) return
@@ -143,28 +163,14 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             form.test = TestState.Failed(incomplete = true)
             return
         }
-        form.test = TestState.Testing
-        val storage = form.toStorage(existing)
-        val secret = form.secret()
-        scope.launch {
-            val result = repo.testStorage(storage, secret)
-            if (form.test != TestState.Testing) return@launch
-            form.test = when (result) {
-                is StorageTestResult.Ok -> TestState.Ok(result.freeBytes, result.encrypted)
-                is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
-                is StorageTestResult.ConfirmFingerprint -> {
-                    fingerprint = result
-                    TestState.Idle
-                }
-            }
-        }
+        vm.testStorageForm(form, existing)
     }
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE) {
             PageHeader.DetailSub(
                 title = stringResource(if (existing != null) R.string.cfg_edit_title else R.string.cfg_add_title),
-                onBack = { onClose(null) },
+                onBack = { close(null) },
             ) {
                 if (existing != null) {
                     IconActionButton(Sym.Delete, onClick = { deleting = true }, label = stringResource(R.string.cfg_add_delete))
@@ -191,24 +197,28 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             // Maquette : 125 / 225 dp (et non 1/3 – 2/3 comme dans l'assistant).
             TestButton(form.test, onClick = ::runTest, modifier = Modifier.weight(TEST_WEIGHT))
             PillButton(
-                stringResource(R.string.cfg_add_save),
+                stringResource(if (slowSave) R.string.cfg_add_saving else R.string.cfg_add_save),
                 onClick = {
                     // Un seul enregistrement : un double appui (ou un appui pendant la fermeture) ne crée pas de doublon.
-                    if (saving) return@PillButton
-                    saving = true
+                    if (form.saving) return@PillButton
+                    if (form.missingSecret(existing)) {
+                        haptics.tick()
+                        secretMissing = true
+                        return@PillButton
+                    }
                     haptics.confirm()
-                    scope.launch { onClose(repo.saveStorage(form.toStorage(existing), form.secret())) }
+                    vm.saveStorageForm(form, existing)
                 },
                 modifier = Modifier.weight(2f),
-                enabled = form.canSave && !saving,
+                enabled = form.canSave && !form.saving,
             )
         }
     }
 
-    fingerprint?.let { fp ->
+    form.fingerprint?.let { fp ->
         val name = storageRef(form.name.ifBlank { form.target.orEmpty() }, NameForm.Capital)
         AlertDialog(
-            onDismissRequest = { fingerprint = null },
+            onDismissRequest = { form.fingerprint = null },
             title = { Text(stringResource(if (fp.changed) R.string.cfg_fp_changed_title else R.string.cfg_fp_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -221,12 +231,12 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             },
             confirmButton = {
                 TextButton({
-                    fingerprint = null
+                    form.fingerprint = null
                     form.pinnedFingerprint = fp.fingerprint
                     runTest()
                 }) { Text(stringResource(R.string.cfg_fp_accept), color = if (fp.changed) cs.error else cs.primary) }
             },
-            dismissButton = { TextButton({ fingerprint = null }) { Text(stringResource(R.string.cfg_cancel)) } },
+            dismissButton = { TextButton({ form.fingerprint = null }) { Text(stringResource(R.string.cfg_cancel)) } },
         )
     }
 
@@ -235,6 +245,23 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             title = stringResource(R.string.cfg_add_key),
             text = stringResource(R.string.cfg_add_key_unreadable),
             onDismiss = { keyError = false },
+        )
+    }
+
+    if (secretMissing) {
+        val key = form.type == StorageType.SFTP && form.auth == StorageAuth.SshKey
+        InfoDialog(
+            title = stringResource(R.string.cfg_add_secret_missing_title),
+            text = stringResource(if (key) R.string.cfg_add_secret_missing_key else R.string.cfg_add_secret_missing_password),
+            onDismiss = { secretMissing = false },
+        )
+    }
+
+    if (form.saveFailed) {
+        InfoDialog(
+            title = stringResource(R.string.cfg_add_save_failed_title),
+            text = stringResource(R.string.cfg_add_save_failed_text),
+            onDismiss = { form.saveFailed = false },
         )
     }
 
@@ -271,7 +298,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                         haptics.confirm()
                         scope.launch {
                             repo.deleteStorage(existing.id)
-                            onClose(null)
+                            close(null)
                         }
                     }) { Text(stringResource(R.string.cfg_add_delete_confirm), color = cs.error) }
                 },
@@ -283,6 +310,9 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 
 /** Place laissée sous le formulaire : les boutons du bas (56) et leurs 24 dp de marge, plus 24 dp d'air. */
 private val BOTTOM_SPACE = 104.dp
+
+/** Délai avant « Enregistrement… » (un enregistrement ordinaire est instantané). */
+private const val SAVING_LABEL_DELAY_MS = 300L
 
 /** Part de « Tester » face à « Enregistrer » (poids 2) : 125 dp sur 350 dans la maquette. */
 private const val TEST_WEIGHT = 1.11f
@@ -496,7 +526,7 @@ private fun ColumnScope.Appear(visible: Boolean, content: @Composable () -> Unit
 private fun <T> ChoiceChips(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Column {
         FieldLabel(label, Modifier.padding(bottom = 4.dp))
-        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { (value, text) ->
                 AllSyncFilterChip(text, selected = value == selected, onClick = { onSelect(value) })
             }
@@ -530,7 +560,7 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
         }
         is TestState.Failed -> when {
             state.incomplete -> stringResource(R.string.cfg_add_test_incomplete)
-            state.error != null -> storageErrorText(state.error, storageRef(form.name.ifBlank { target }, NameForm.Capital))
+            state.error != null -> storageErrorText(state.error, form.name.ifBlank { target })
             else -> stringResource(R.string.cfg_add_test_failed_detail, target)
         }
         else -> null

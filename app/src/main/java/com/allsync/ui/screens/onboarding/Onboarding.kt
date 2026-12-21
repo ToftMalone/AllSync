@@ -12,10 +12,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
@@ -56,8 +58,9 @@ interface OnboardingFlow {
 fun Onboarding(vm: MainViewModel) {
     val pager = rememberPagerState { PAGES }
     val scope = rememberCoroutineScope()
-    var adding by remember { mutableStateOf<Screen.AjoutStockage?>(null) }
-    var addedStorageId by remember { mutableStateOf<Long?>(null) }
+    // Dans le ViewModel avec le formulaire : une rotation ne referme pas l'ajout de stockage.
+    val adding by vm.onboardingStorage.collectAsStateWithLifecycle()
+    var addedStorageId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     fun go(page: Int) {
         scope.launch { pager.animateScrollToPage(page.coerceIn(0, PAGES - 1)) }
@@ -68,7 +71,7 @@ fun Onboarding(vm: MainViewModel) {
             override fun next() = go(pager.currentPage + 1)
             override fun back() = go(pager.currentPage - 1)
             override fun addStorage(preset: StorageType?, device: DiscoveredDevice?) {
-                adding = device?.let(Screen.AjoutStockage::forDevice) ?: Screen.AjoutStockage(preset = preset)
+                vm.onboardingStorage.value = device?.let(Screen.AjoutStockage::forDevice) ?: Screen.AjoutStockage(preset = preset)
             }
             override fun skipStorage() {
                 addedStorageId = null
@@ -80,7 +83,7 @@ fun Onboarding(vm: MainViewModel) {
 
     // Retour système : ferme l'ajout de stockage, sinon recule d'un écran ; sur Bienvenue, quitte l'app.
     BackHandler(enabled = adding != null || pager.currentPage > 0) {
-        if (adding != null) adding = null else flow.back()
+        if (adding != null) vm.onboardingStorage.value = null else flow.back()
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -92,7 +95,7 @@ fun Onboarding(vm: MainViewModel) {
                         // Le pager est caché sous l'ajout : il saute à Prêt sans défiler, le fondu enchaîné fait le reste.
                         pager.requestScrollToPage(PRET)
                     }
-                    adding = null
+                    vm.onboardingStorage.value = null
                 })
             } else {
                 HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = false, beyondViewportPageCount = 0) { page ->

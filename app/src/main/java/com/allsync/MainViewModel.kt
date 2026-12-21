@@ -11,6 +11,7 @@ import com.allsync.di.AppContainer
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.JobInvalidReason
+import com.allsync.data.model.Storage
 import com.allsync.nav.NavState
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -26,6 +28,7 @@ import com.allsync.notify.UpdateNotifier
 import com.allsync.update.AppUpdater
 import com.allsync.update.UpdateInfo
 import com.allsync.update.UpdateState
+import com.allsync.ui.screens.config.StorageForm
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -253,6 +256,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val found = withTimeoutOrNull(JOB_LOAD_TIMEOUT_MS) { repository.jobs.first { list -> list.any { it.id == jobId } } }
             if (found != null) open()
+        }
+    }
+
+    // ---- Formulaire de stockage --------------------------------------------------------------------------------------
+
+    private var storageForm: Pair<Screen.AjoutStockage, StorageForm>? = null
+
+    /** « Ajouter un stockage » ouvert par-dessus le premier lancement (hors de la pile de pages). */
+    val onboardingStorage = MutableStateFlow<Screen.AjoutStockage?>(null)
+
+    /**
+     * Le formulaire de la page [args], créé une fois par [create] puis gardé ici tant que la page est ouverte : il
+     * survit à une rotation et à une page ouverte par-dessus, mot de passe et clé compris, qui ne quittent ainsi jamais
+     * la mémoire (rien dans l'état sauvegardé par Android).
+     */
+    internal fun storageForm(args: Screen.AjoutStockage, create: () -> StorageForm): StorageForm {
+        storageForm?.let { (a, f) -> if (a == args) return f }
+        return create().also { storageForm = args to it }
+    }
+
+    /** Oublie [form] à la fermeture de sa page ; faux s'il était déjà fermé (rien à refermer alors). */
+    internal fun releaseStorageForm(form: StorageForm): Boolean {
+        if (storageForm?.second !== form) return false
+        storageForm = null
+        return true
+    }
+
+    /** La page [args] est celle qu'on voit (en haut de la pile, ou par-dessus le premier lancement). */
+    internal fun isShowing(args: Screen.AjoutStockage): Boolean = nav.current == args || onboardingStorage.value == args
+
+    /** Teste [form] ; le test vit avec le ViewModel, une rotation ne le perd pas. */
+    internal fun testStorageForm(form: StorageForm, existing: Storage?) {
+        val storage = form.toStorage(existing)
+        val secret = form.secret()
+        form.startTest(viewModelScope) { repository.testStorage(storage, secret) }
+    }
+
+    /**
+     * Enregistre [form] dans la portée de l'app : quitter la page pendant qu'une synchro s'arrête (30 s au plus) ne perd
+     * plus la modification. La page se ferme elle-même en voyant [StorageForm.savedId].
+     */
+    internal fun saveStorageForm(form: StorageForm, existing: Storage?) {
+        if (form.saving) return
+        form.saving = true
+        val storage = form.toStorage(existing)
+        val secret = form.secret()
+        g.appScope.launch(Dispatchers.Main) {
+            try {
+                form.savedId = repository.saveStorage(storage, secret)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                form.saving = false
+                form.saveFailed = true
+            }
+        }
+    }
+
+    init {
+        // La page du formulaire a quitté la pile (retour, dock, assistant fermé) : son mot de passe est oublié.
+        viewModelScope.launch {
+            combine(nav.state, onboardingStorage) { s, o -> s.stack + listOfNotNull(o) }.collect { open ->
+                storageForm?.let { (args, form) -> if (args !in open) releaseStorageForm(form) }
+            }
         }
     }
 
