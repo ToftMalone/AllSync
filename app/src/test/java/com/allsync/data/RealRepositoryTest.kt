@@ -27,6 +27,10 @@ import com.allsync.exec.SyncNotifier
 import com.allsync.exec.SyncRunner
 import com.allsync.exec.SyncScheduler
 import com.allsync.secrets.InMemorySecretStore
+import com.allsync.storage.StorageClient
+import com.allsync.storage.StorageClientFactory
+import com.allsync.storage.StorageError
+import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.RunControl
@@ -115,6 +119,9 @@ class RealRepositoryTest {
 
     private lateinit var registry: RunRegistry
 
+    /** Toute connexion à un stockage échoue ainsi. */
+    @Volatile private var connectError: StorageError? = null
+
     private suspend fun waitUntil(check: suspend () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
 
     private suspend fun nasJob(name: String = "Photos", method: SyncMethod = SyncMethod.SendOnly): Pair<Long, Long> {
@@ -128,7 +135,13 @@ class RealRepositoryTest {
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         db = AllSyncDatabase.inMemory(RuntimeEnvironment.getApplication())
-        val clients = MemoryStorageClientFactory(mapOf(2L to nasFiles))
+        val memory = MemoryStorageClientFactory(mapOf(2L to nasFiles))
+        val clients = object : StorageClientFactory {
+            override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
+                connectError?.let { throw StorageException(it) }
+                return memory.create(storage, secret)
+            }
+        }
         registry = RunRegistry()
         val engine = GatedEngine(DefaultSyncEngine(db, clients))
         val runner = SyncRunner(engine, registry, SyncNotifier.None)
@@ -153,6 +166,23 @@ class RealRepositoryTest {
         val storages = await { repo.storages.first { it.isNotEmpty() } }
         assertEquals(listOf(StorageType.PHONE), storages.map { it.type })
         assertEquals("Téléphone", storages[0].name)
+    }
+
+    @Test
+    fun `identite changee ou certificat d'une autre adresse - a verifier, pas hors ligne`() = runBlocking {
+        val (nas, _) = nasJob()
+        for ((error, status) in listOf(
+            StorageError.FingerprintChanged("AA", "BB") to "IdentityUnknown",
+            StorageError.Unreachable("x") to "Offline",
+            StorageError.TlsError(names = listOf("nas.exemple.fr")) to "IdentityUnknown",
+            StorageError.TlsError("handshake") to "Offline",
+        )) {
+            connectError = error
+            waitUntil {
+                repo.refreshStorages()
+                db.storages().get(nas)!!.let { it.lastError == error::class.simpleName && it.status == status }
+            }
+        }
     }
 
     @Test

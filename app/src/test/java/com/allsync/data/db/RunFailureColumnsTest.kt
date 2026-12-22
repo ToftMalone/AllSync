@@ -15,7 +15,9 @@ class RunFailureColumnsTest {
         val expected = mapOf(
             StorageError.FingerprintUnknown("AA") to RunFailure.IdentityUnknown(7),
             StorageError.FingerprintChanged("AA", "BB") to RunFailure.IdentityChanged(7),
-            TlsError(names = listOf("nas.exemple.fr")) to RunFailure.IdentityChanged(7),
+            TlsError(names = listOf("nas.exemple.fr", "192.168.1.20")) to
+                RunFailure.CertificateMismatch(7, listOf("nas.exemple.fr", "192.168.1.20")),
+            TlsError() to RunFailure.IdentityChanged(7),
             TlsError(TlsError.UNSUPPORTED) to RunFailure.Unexpected(RunFailure.TLS_UNSUPPORTED),
             StorageError.KeyUnusable(Reason.PassphraseWrong) to RunFailure.AuthRejected(7),
         )

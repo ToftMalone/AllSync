@@ -702,6 +702,16 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
+    fun `certificat d'une autre adresse = echec a part, rien de transfere et stockage a verifier`() {
+        src.write("/Photos/a.txt", "A", t1)
+        val id = job(SyncMethod.SendOnly)
+        dst.failNext["/"] = StorageError.TlsError(names = listOf("nas.exemple.fr"))
+        assertEquals(RunFailure.CertificateMismatch(2, listOf("nas.exemple.fr")), sync(id).failure)
+        assertEquals("IdentityUnknown", runBlocking { db.storages().get(2) }!!.status)
+        assertNull(dst.read("/Backup/a.txt"))
+    }
+
+    @Test
     fun `stockage injoignable = echec et stockage hors ligne`() {
         src.write("/Photos/a.txt", "A", t1)
         dst.offline = true

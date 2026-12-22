@@ -11,7 +11,10 @@ enum class StorageStatus {
     /** Joignable, mais identifiants refusés (« Erreur d'identification »). */
     AuthError,
 
-    /** Joignable, mais son identité (clé SSH, certificat) n'a jamais été acceptée : « Tester » la fait vérifier. */
+    /**
+     * Joignable, mais son identité (clé SSH, certificat) n'a jamais été acceptée, a changé, ou est celle d'une autre
+     * adresse : « Tester » dit quoi et la fait vérifier.
+     */
     IdentityUnknown,
 }
 

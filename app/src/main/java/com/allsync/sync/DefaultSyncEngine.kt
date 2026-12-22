@@ -227,8 +227,8 @@ class DefaultSyncEngine(
         val status = when (error) {
             is StorageError.Unreachable -> StorageStatus.Offline
             StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> StorageStatus.AuthError
-            is StorageError.FingerprintUnknown -> StorageStatus.IdentityUnknown
-            else -> return
+            is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged -> StorageStatus.IdentityUnknown
+            else -> if ((error as? StorageError.TlsError)?.names.isNullOrEmpty()) return else StorageStatus.IdentityUnknown
         }
         db.storages().markFailed(storage.id, clock(), status.name, error::class.simpleName)
     }
@@ -2563,9 +2563,10 @@ class DefaultSyncEngine(
             StorageError.LocalNetworkDenied -> RunFailure.LocalNetworkDenied
             StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> RunFailure.AuthRejected(storageId)
             is StorageError.TlsError ->
-                when (error.detail) {
-                    StorageError.TlsError.SESSION_REUSE -> RunFailure.Unexpected(RunFailure.TLS_SESSION_REUSE)
-                    StorageError.TlsError.UNSUPPORTED -> RunFailure.Unexpected(RunFailure.TLS_UNSUPPORTED)
+                when {
+                    error.names.isNotEmpty() -> RunFailure.CertificateMismatch(storageId, error.names)
+                    error.detail == StorageError.TlsError.SESSION_REUSE -> RunFailure.Unexpected(RunFailure.TLS_SESSION_REUSE)
+                    error.detail == StorageError.TlsError.UNSUPPORTED -> RunFailure.Unexpected(RunFailure.TLS_UNSUPPORTED)
                     else -> RunFailure.IdentityChanged(storageId)
                 }
             is StorageError.FingerprintUnknown -> RunFailure.IdentityUnknown(storageId)

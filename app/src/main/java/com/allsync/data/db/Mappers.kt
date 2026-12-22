@@ -198,6 +198,7 @@ fun RunFailure.toColumns(): Triple<String, Long?, String?> = when (this) {
     is RunFailure.AuthRejected -> Triple("AuthRejected", storageId, null)
     is RunFailure.IdentityChanged -> Triple("IdentityChanged", storageId, null)
     is RunFailure.IdentityUnknown -> Triple("IdentityUnknown", storageId, null)
+    is RunFailure.CertificateMismatch -> Triple("CertificateMismatch", storageId, names.joinToString(","))
     is RunFailure.FolderMissing -> Triple("FolderMissing", storageId, path)
     is RunFailure.FolderEmptied -> Triple("FolderEmptied", storageId, path)
     is RunFailure.NoSpace -> Triple("NoSpace", storageId, null)
@@ -215,6 +216,8 @@ fun runFailureOf(kind: String?, storageId: Long?, detail: String?): RunFailure? 
         "AuthRejected" -> RunFailure.AuthRejected(sid)
         "IdentityChanged" -> RunFailure.IdentityChanged(sid)
         "IdentityUnknown" -> RunFailure.IdentityUnknown(sid)
+        "CertificateMismatch" ->
+            RunFailure.CertificateMismatch(sid, detail.orEmpty().split(',').filter { it.isNotEmpty() })
         "FolderMissing" -> RunFailure.FolderMissing(sid, detail.orEmpty())
         "FolderEmptied" -> RunFailure.FolderEmptied(sid, detail.orEmpty())
         "NoSpace" -> RunFailure.NoSpace(sid)

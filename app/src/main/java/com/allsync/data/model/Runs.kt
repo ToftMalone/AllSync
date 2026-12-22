@@ -71,6 +71,12 @@ sealed interface RunFailure {
      */
     data class IdentityUnknown(val storageId: Long) : RunFailure
 
+    /**
+     * Le certificat TLS du serveur est fait pour d'autres adresses ([names]) que celle du stockage : rien n'est transféré.
+     * Ni un changement d'identité, ni une panne : c'est l'adresse enregistrée qui est à corriger.
+     */
+    data class CertificateMismatch(val storageId: Long, val names: List<String>) : RunFailure
+
     /** Dossier du job introuvable d'un côté (supprimé, partage renommé, clé débranchée…). */
     data class FolderMissing(val storageId: Long, val path: String) : RunFailure
 

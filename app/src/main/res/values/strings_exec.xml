@@ -87,6 +87,7 @@
     <string name="exec_fail_unreachable">Stockage injoignable, nouvel essai plus tard</string>
     <string name="exec_fail_auth">Identifiants refusés par le stockage</string>
     <string name="exec_fail_identity">L’identité du serveur a changé\u202F: rien n’a été transféré</string>
+    <string name="exec_fail_certificate">Le certificat du serveur est fait pour une autre adresse\u202F: rien n’a été transféré</string>
     <string name="exec_fail_identity_unknown">Serveur jamais vérifié\u202F: ouvre son stockage et touche «\u00A0Tester\u00A0»</string>
     <string name="exec_fail_folder">Dossier introuvable\u202F: %1$s</string>
     <string name="exec_fail_folder_emptied">Dossier maintenant vide\u202F: %1$s. Lance une analyse pour vérifier</string>

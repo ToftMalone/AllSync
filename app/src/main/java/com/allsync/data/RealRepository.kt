@@ -374,9 +374,12 @@ class RealRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: StorageException) {
-            val status = when (e.error) {
+            val status = when (val error = e.error) {
                 StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> StorageStatus.AuthError
-                is StorageError.FingerprintUnknown -> StorageStatus.IdentityUnknown
+                // Le serveur répond : identité jamais acceptée ou changée, certificat d'une autre adresse. « À vérifier ».
+                is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged -> StorageStatus.IdentityUnknown
+                is StorageError.TlsError ->
+                    if (error.names.isEmpty()) StorageStatus.Offline else StorageStatus.IdentityUnknown
                 else -> StorageStatus.Offline
             }
             dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)

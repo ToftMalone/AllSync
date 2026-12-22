@@ -68,6 +68,9 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
             else stringResource(R.string.cfg_history_auth, name(failure.storageId))
         is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, de(failure.storageId))
         is RunFailure.IdentityUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, de(failure.storageId))
+        is RunFailure.CertificateMismatch -> stringResource(
+            R.string.dash_error_tls_names, de(failure.storageId), failure.names.take(MAX_CERTIFICATE_NAMES).joinToString(", "),
+        )
         is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, plain(failure.storageId))
         is RunFailure.FolderEmptied ->
             stringResource(R.string.dash_failure_folder_emptied, failure.path, plain(failure.storageId))
@@ -98,12 +101,13 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
 
 /**
  * Où un échec se règle : l'Analyse pour des suppressions ou un dossier vidé à confirmer, la page du stockage (« Tester »)
- * pour une identité jamais vérifiée ou changée. Null : nulle part en particulier.
+ * pour une identité jamais vérifiée ou changée, ou une adresse que le certificat ne couvre pas. Null : nulle part en particulier.
  */
 internal fun failureScreen(failure: RunFailure?, jobId: Long): Screen? = when {
     failure.needsDeletionReview -> Screen.Analyse(jobId)
     failure is RunFailure.IdentityUnknown -> Screen.AjoutStockage(editStorageId = failure.storageId)
     failure is RunFailure.IdentityChanged -> Screen.AjoutStockage(editStorageId = failure.storageId)
+    failure is RunFailure.CertificateMismatch -> Screen.AjoutStockage(editStorageId = failure.storageId)
     else -> null
 }
 
