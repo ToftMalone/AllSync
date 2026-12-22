@@ -300,7 +300,9 @@ dépôt traduit en `StorageTestResult.ConfirmFingerprint(fp, changed)` ; l'inter
 l'utilisateur accepte, enregistre `storage.copy(pinnedFingerprint = fp)` puis reteste. `FingerprintChanged` en
 synchro = échec `RunFailure.IdentityChanged`, **aucun transfert**. `FingerprintUnknown` en synchro (stockage importé ou
 enregistré sans « Tester ») = `RunFailure.IdentityUnknown`, aucun transfert non plus ; le stockage passe en
-`StorageStatus.IdentityUnknown` (joignable, à vérifier avec « Tester »), pas en « Hors ligne ».
+`StorageStatus.IdentityUnknown` (joignable, à vérifier avec « Tester »), pas en « Hors ligne » ; de même quand l'identité
+a changé ou que le certificat est fait pour une autre adresse. Ce dernier cas est l'échec
+`RunFailure.CertificateMismatch` (même texte que « Tester »), pas `IdentityChanged`.
 
 SFTP : l'empreinte acceptée est gardée quand seul l'hôte change (`Storage.keepingPin`) : un autre serveur à la nouvelle
 adresse montre l'avertissement rouge, pas un premier contact.
@@ -565,7 +567,7 @@ peut-être la dernière copie (coupure de courant) ; il est gardé, et signalé 
 ### 5.10 Bilan
 `Success` (errors = 0, plus aucun conflit Ask), `Partial` (errors > 0), `Conflicts` (conflits « À trancher » restants,
 prioritaire sur Partial), `Failed` (connexion, garde-fou, racine absente…). `RunFailure` : `StorageUnreachable`,
-`AuthRejected`, `IdentityChanged`, `FolderMissing`, `NoSpace`, `AllFilesAccessMissing`, `LocalNetworkDenied`,
+`AuthRejected`, `IdentityChanged`, `CertificateMismatch`, `FolderMissing`, `NoSpace`, `AllFilesAccessMissing`, `LocalNetworkDenied`,
 `Interrupted`, `Unexpected`. `mainErrorKind` = `FileErrorKind` la plus fréquente. `jobs.setLastRun(…, successAt)` avec
 `successAt` non nul sauf Failed. Avancement émis au plus toutes les 250 ms et à chaque fichier fini (`SyncProgress`,
 `recent` = 20 derniers `ActivityItem`).
@@ -593,8 +595,10 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   plan** `SyncForegroundService` type `dataSync`, notification de progression, `onTimeout(startId, type)` (API 35+,
   limite 6 h / 24 h) → `requestStop(System)` puis `stopSelf()` dans les secondes qui suivent ; reprise planifiée en
   WorkManager (one-time, contraintes réseau) avec `RunTrigger.Resume`.
-- Une synchro **lancée par l'utilisateur** et interrompue par le système est toujours reprise, même si la synchronisation
-  en arrière-plan est coupée ou le job en pause (décision du 22/12/2026) ; une synchro automatique, non. Un arrêt par
+- Une synchro **lancée par l'utilisateur** et interrompue par le système est reprise même si la synchronisation en
+  arrière-plan est coupée ou le job en pause (décision du 22/12/2026) ; une synchro automatique, non. Dans ces deux cas,
+  seulement si la dernière activité connue de l'exécution a moins de 24 h : plus vieille, elle est fermée (échec
+  `Interrupted`, visible dans l'historique, sans alerte ni notification) et rien ne part (`ManualResume`). Un arrêt par
   l'utilisateur n'est jamais repris.
 - « Tout lancer » : file séquentielle dans le même job/service.
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
