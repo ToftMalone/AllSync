@@ -144,6 +144,10 @@ interface RunDao {
     @Query("SELECT * FROM runs WHERE id = :id")
     suspend fun get(id: Long): RunEntity?
 
+    /** Fin de la dernière exécution du job réussie sans erreur ni conflit. */
+    @Query("SELECT MAX(ended_at) FROM runs WHERE job_id = :jobId AND state = 'Success'")
+    suspend fun lastSuccessAt(jobId: Long): Long?
+
     /** Historique : exécutions terminées (ni en cours, ni interrompues, ni annulées), la plus récente en premier. */
     @Query(
         """SELECT * FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')

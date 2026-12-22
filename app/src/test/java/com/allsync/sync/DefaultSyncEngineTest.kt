@@ -421,12 +421,12 @@ class DefaultSyncEngineTest : EngineTestBase() {
     // ---- Garde-fous ------------------------------------------------------------------------------------------------
 
     @Test
-    fun `cote vide = dossier introuvable, rien n'est supprime`() {
+    fun `cote vide = dossier vide a confirmer, rien n'est supprime`() {
         val id = mirrorWithBase()
         src.files.clear()
         val out = sync(id, RunTrigger.Scheduled)
         assertEquals(RunState.Failed, out.state)
-        assertEquals(RunFailure.FolderMissing(1, "/Photos"), out.failure)
+        assertEquals(RunFailure.FolderEmptied(1, "/Photos"), out.failure)
         assertEquals(3, tree(dst, "/Backup").size)
     }
 

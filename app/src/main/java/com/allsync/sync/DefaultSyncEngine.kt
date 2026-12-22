@@ -19,6 +19,7 @@ import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.Side as JobSide
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
@@ -32,6 +33,7 @@ import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -289,10 +291,33 @@ class DefaultSyncEngine(
             scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") } +
             scan.unresolvedSwaps.sorted().map {
                 ScanNote(it, FileErrorKind.Other, "fichier mis de côté, nom d'origine incertain : à renommer ($where)")
+            } + scan.doubled.toSortedMap().map { (real, shown) ->
+                ScanNote(shown, FileErrorKind.NameNotAllowed,
+                    "copie de « $real » sous un autre nom : à renommer comme sur l'autre stockage ($where)")
             }
     }
 
-    /** Le premier élément de [rel] que [side] refuserait (caractère interdit, trop long), sans revoir un dossier [known]. */
+    private fun emptiedFailure(setup: Setup, emptied: Set<JobSide>): RunFailure =
+        if (JobSide.Local in emptied) RunFailure.FolderEmptied(setup.source.id, setup.sourceRoot)
+        else RunFailure.FolderEmptied(setup.destination.id, setup.destinationRoot)
+
+    /**
+     * Une version 0.4 a pu recopier en face un fichier sous le nom que le serveur montrait (« CSHOFG~F » pour « Vol. 2. »).
+     * Tant que cette copie est là, le vrai nom et l'autre désignent le même fichier : ni l'un ni l'autre n'est copié ni
+     * supprimé, d'aucun côté, et c'est signalé. Sans elle, le fichier est comparé sous son vrai nom.
+     */
+    private fun holdAliases(session: Session, scan: SideScan, other: SideScan): SideScan {
+        if (scan.aliases.isEmpty()) return scan
+        val doubled = scan.aliases.filterValues { shown ->
+            session.key(shown).let { it in other.items || it in other.folders || it in other.ignored }
+        }
+        return scan.copy(notFollowed = scan.notFollowed + doubled.keys + doubled.values, doubled = doubled)
+    }
+
+    /**
+     * Le premier élément de [rel] que [side] refuserait (caractère interdit, trop long), sans revoir un dossier [known].
+     * Un nom que le serveur montrerait sous un autre est refusé même dans un dossier qui existe déjà.
+     */
     private fun refusedPart(side: Side, rel: String, known: (String) -> Boolean): String? {
         var end = rel.length
         while (end > 0) {
@@ -300,12 +325,20 @@ class DefaultSyncEngine(
             if (end < rel.length && known(prefix)) break
             end = rel.lastIndexOf('/', end - 1)
         }
-        return rel.substring(end.coerceAtLeast(0)).split('/').firstOrNull { part ->
-            side.caps.forbiddenNameChars.any { it in part } || bytes(part) > side.caps.maxNameBytes
-        }
+        return rel.split('/').firstOrNull { side.caps.isMangled(it) }
+            ?: rel.substring(end.coerceAtLeast(0)).split('/').firstOrNull { part ->
+                side.caps.forbiddenNameChars.any { it in part } || bytes(part) > side.caps.maxNameBytes
+            }
     }
 
-    private suspend fun buildPlan(session: Session, dryRun: Boolean, progress: Progress, started: Long): PlanResult {
+    /** [confirmed] : plan montré par l'Analyse avec un dossier vidé, puis confirmé ; sans lui, un dossier vidé arrête tout. */
+    private suspend fun buildPlan(
+        session: Session,
+        dryRun: Boolean,
+        progress: Progress,
+        started: Long,
+        confirmed: SyncPlan? = null,
+    ): PlanResult {
         val setup = session.setup
         val jobId = setup.job.id
         val base = db.fileStates().forJob(jobId).associateBy { it.key }
@@ -371,20 +404,27 @@ class DefaultSyncEngine(
             dstScan = on(session.dst) { recoverSwaps(session, session.dst, dstScan, srcScan, base) }
             srcScan = on(session.src) { recoverSwaps(session, session.src, srcScan, dstScan, base) }
         }
-        // Garde-fou « côté vide » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté n'en
-        // montre aucun. Pas pour « … puis supprimer », qui vide le côté qui envoie et ne supprime jamais en face.
+        srcScan = holdAliases(session, srcScan, dstScan)
+        dstScan = holdAliases(session, dstScan, srcScan)
+        // Garde-fou « côté vidé » (après la remise en place des échanges) : l'état connaît des fichiers mais un côté, lu
+        // sans erreur, n'en montre aucun. L'Analyse le dit et montre ce qui serait fait ; une synchro ne le fait que
+        // confirmé là. Pas pour « … puis supprimer », qui vide le côté qui envoie et ne supprime jamais en face.
+        // « Envoyer uniquement » avec un téléphone vidé : rien à copier ni à supprimer, et l'état reste tel quel (si les
+        // fichiers reviennent, on saura encore ce qui a changé en face).
         // Ce qui est inconnu d'un côté (illisible, lien non suivi) ne compte pas : il n'est ni vide ni supprimé.
         val unknown = UnknownKeys((srcScan.unknown + dstScan.unknown).map { session.key(it) })
         val baseFiles = base.values.count {
             !it.isDirectory && it.key !in unknown && !GlobFilter.isAlwaysSkipped(it.path) &&
                 session.filter.accepts(it.path, false)
         }
+        val emptied = LinkedHashSet<JobSide>()
         if (baseFiles > 0 && !setup.method.deletesAfterTransfer) {
-            if (srcScan.fileCount == 0) throw PlanFailure(RunFailure.FolderMissing(setup.source.id, setup.sourceRoot))
-            if (dstScan.fileCount == 0) {
-                throw PlanFailure(RunFailure.FolderMissing(setup.destination.id, setup.destinationRoot))
-            }
+            if (srcScan.fileCount == 0) emptied += JobSide.Local
+            if (dstScan.fileCount == 0) emptied += JobSide.Remote
         }
+        val nothingToSend = setup.method == SyncMethod.SendOnly && JobSide.Local in emptied
+        if (nothingToSend) emptied.clear()
+        if (!dryRun && !confirmed?.emptiedSides.orEmpty().containsAll(emptied)) throw PlanFailure(emptiedFailure(setup, emptied))
 
         val srcItems = srcScan
 
@@ -455,6 +495,7 @@ class DefaultSyncEngine(
             if (setup.method.deletesAfterTransfer && c.base != null && (type == null || type == ActionType.RecordState)) {
                 type = ActionType.ForgetState
             }
+            if (nothingToSend && type == ActionType.ForgetState) continue
             // Un dossier qui contient quelque chose d'inconnu n'est pas vide : il reste.
             if (isDir && (type == ActionType.DeleteOnDestination || type == ActionType.DeleteOnSource) &&
                 unknown.anyUnder(c.key)
@@ -519,6 +560,8 @@ class DefaultSyncEngine(
             notes = notes,
             sourceFolders = srcItems.folders,
             destinationFolders = dstScan.folders,
+            emptiedSides = emptied,
+            conflictKeys = conflictKeys,
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty(), leftovers = leftovers)
     }
@@ -750,10 +793,9 @@ class DefaultSyncEngine(
         val dir = on.abs(dirRel)
         on.client.mkdirs(dir)
         val stamp = VERSION_STAMP.format(Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC))
-        val (base, ext) = splitName(StoragePaths.name(rel))
         var n = 1
         while (true) {
-            val candidate = truncateName(if (n == 1) "$base.$stamp$ext" else "$base.$stamp-$n$ext", on.caps.maxNameBytes)
+            val candidate = versionName(StoragePaths.name(rel), stamp, n, on.caps.maxNameBytes)
             val target = StoragePaths.join(dir, candidate)
             try {
                 on.client.rename(entry.path, target)
@@ -983,7 +1025,13 @@ class DefaultSyncEngine(
             session = s
 
             // 3-5. Analyse (ou plan récent de l'écran Analyse).
-            val reusable = request.plan?.takeIf { !resuming && usable(it) }
+            // Un plan qui montrait un dossier vidé n'est jamais rejoué tel quel : on relit les deux côtés (le disque était
+            // peut-être seulement débranché), et la confirmation ne vaut que pour les suppressions montrées.
+            val shown = request.plan?.takeIf { !resuming && usable(it) }
+            val reusable = shown?.takeIf { it.emptiedSides.isEmpty() }
+            val emptiedPlan = shown?.takeIf {
+                it.emptiedSides.isNotEmpty() && it.deletionsConfirmed && request.trigger == RunTrigger.Manual
+            }
             var srcHashes: Map<String, String> = emptyMap()
             var dstHashes: Map<String, String> = emptyMap()
             var leftovers: List<Leftover> = emptyList()
@@ -1009,7 +1057,7 @@ class DefaultSyncEngine(
                     dstFiles = reusable.destinationFiles
                     firstSync = reusable.firstSync
                 } else {
-                    val r = buildPlan(s, dryRun = false, progress = progress, started = clock())
+                    val r = buildPlan(s, dryRun = false, progress = progress, started = clock(), confirmed = emptiedPlan)
                     plan = r.plan
                     srcHashes = r.srcHashes
                     dstHashes = r.dstHashes
@@ -1032,7 +1080,10 @@ class DefaultSyncEngine(
             // Seule une synchro lancée depuis l'écran Analyse, qui a montré les suppressions, passe le garde-fou. Les
             // suppressions qui suivent un déplacement vérifié (« … puis supprimer ») n'y entrent pas : ce sont des
             // déplacements, pas des suppressions.
-            val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual
+            val seen = emptiedPlan?.let { deletionKeys(it) + it.conflictKeys }.orEmpty()
+            val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual ||
+                emptiedPlan != null && seen.containsAll(deletionKeys(plan))
+            if (!confirmed && plan.emptiedSides.isNotEmpty()) return failed(emptiedFailure(setup, plan.emptiedSides))
             if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
 
             folders.getValue(s.src.kind) += plan.sourceFolders
@@ -1093,6 +1144,7 @@ class DefaultSyncEngine(
             pruneVersions()
             cleanLeftovers(leftovers)
             cleanEmptiedFolders()
+            expireVersions()
             return finished()
         }
 
@@ -1128,6 +1180,10 @@ class DefaultSyncEngine(
                 else -> true
             }
         }
+
+        private fun deletionKeys(plan: SyncPlan): Set<String> = plan.actions
+            .filter { it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource }
+            .map { it.key }.toSet()
 
         /**
          * Suppression massive : plus de 100 fichiers et plus de la moitié d'un côté, ou tout un côté quand c'est le
@@ -2168,6 +2224,54 @@ class DefaultSyncEngine(
         }
 
         /**
+         * Anciennes versions de plus de [VERSIONS_MAX_AGE_MS], fichiers supprimés compris : une fois par jour au plus, à la
+         * première synchro du jour réussie sans erreur ni conflit. L'âge vient de l'horodatage du nom (un fichier mis de côté
+         * garde sa date de modification, souvent ancienne) ; ce qui n'a pas exactement le nom d'une version reste.
+         */
+        private suspend fun expireVersions() {
+            val now = clock()
+            if (run.errors > 0 || db.conflicts().forJob(jobId).any { it.choice == null }) return
+            val last = db.runs().lastSuccessAt(jobId)
+            if (last != null && Math.floorDiv(last, DAY_MS) == Math.floorDiv(now, DAY_MS)) return
+            val s = session ?: return
+            for (side in listOfNotNull(s.src.takeIf { setup.writesSource }, s.dst.takeIf { setup.writesDestination })) {
+                try {
+                    expireIn(side, side.abs("${GlobFilter.INTERNAL_DIR}/versions"), now, depth = 0)
+                } catch (_: FatalError) {
+                    return // réglages changés entre-temps : la synchro, elle, est finie
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) return // sinon : pas encore d'anciennes versions
+                }
+            }
+        }
+
+        /** Vrai si [dir] a perdu un fichier ou un dossier ; il est supprimé s'il en devient vide (jamais la racine). */
+        private suspend fun expireIn(side: Side, dir: String, now: Long, depth: Int): Boolean {
+            checkpoint()
+            val entries = side.client.list(dir).filter { it.skipped == null }
+            var removed = false
+            for (e in entries) {
+                try {
+                    if (e.isDirectory) {
+                        if (depth < Scanner.MAX_DEPTH && expireIn(side, e.path, now, depth + 1)) removed = true
+                    } else if (depth > 0) {
+                        val at = versionTime(StoragePaths.name(dir), e.name, side.caps.maxNameBytes) ?: continue
+                        if (now - at <= VERSIONS_MAX_AGE_MS) continue
+                        side.client.delete(e.path)
+                        removed = true
+                    }
+                } catch (ex: StorageException) {
+                    if (ex.error.connectionLevel) throw ex
+                }
+            }
+            if (removed && depth > 0 && side.client.list(dir).isEmpty()) {
+                side.client.delete(dir)
+                return true
+            }
+            return false
+        }
+
+        /**
          * Supprime les temporaires oubliés : ceux de ce job tout de suite ; ceux d'un autre job, d'un autre téléphone ou
          * d'une ancienne version de l'app seulement s'ils sont vieux et n'ont pas bougé depuis le parcours (quelqu'un
          * les écrit peut-être) ; jamais ce qui est peut-être la dernière copie d'un fichier ([Leftover.onlyCopy]).
@@ -2315,6 +2419,11 @@ class DefaultSyncEngine(
 
         private const val MAX_EXTENSION_BYTES = 64
 
+        private const val DAY_MS = 24 * 3_600_000L
+
+        /** Une ancienne version est gardée 30 jours. */
+        const val VERSIONS_MAX_AGE_MS = 30 * DAY_MS
+
         /** `failure_kind` de [RunFailure.StorageUnreachable]. */
         private val UNREACHABLE = RunFailure.StorageUnreachable(0).toColumns().first
 
@@ -2355,6 +2464,27 @@ class DefaultSyncEngine(
             { it.modifiedAt ?: 0L },
             { it.name },
         )
+
+        /** `<nom>.<horodatage>[-<n>].<ext>` ; trop long, le nom est raccourci mais l'horodatage reste. */
+        internal fun versionName(name: String, stamp: String, n: Int, maxBytes: Int): String {
+            val mark = if (n == 1) ".$stamp" else ".$stamp-$n"
+            val (base, ext) = splitName(name)
+            val full = "$base$mark$ext"
+            return when {
+                bytes(full) <= maxBytes -> full
+                bytes(ext) <= MAX_EXTENSION_BYTES -> truncateName(full, maxBytes, keepSuffix = "$mark$ext")
+                else -> truncateName("$name$mark", maxBytes, keepSuffix = mark)
+            }
+        }
+
+        /** Quand [file] est devenu une ancienne version de [name], null si ce n'est pas exactement un nom de version. */
+        internal fun versionTime(name: String, file: String, maxBytes: Int): Long? =
+            VERSION_NAME.findAll(file).firstNotNullOfOrNull { m ->
+                val (stamp, n) = m.destructured
+                val number = if (n.isEmpty()) 1 else n.toIntOrNull()?.takeIf { it > 1 } ?: return@firstNotNullOfOrNull null
+                if (!versionName(name, stamp, number, maxBytes).equals(file, ignoreCase = true)) return@firstNotNullOfOrNull null
+                runCatching { LocalDateTime.parse(stamp, VERSION_STAMP).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
+            }
 
         internal fun nested(a: String, b: String): Boolean =
             StoragePaths.relativize(a, b) != null || StoragePaths.relativize(b, a) != null

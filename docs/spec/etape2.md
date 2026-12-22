@@ -251,9 +251,10 @@ réessayer plus tard peut marcher. Correspondances à appliquer :
 | `LocalNetworkDenied` | ✔ | | `SocketException` EPERM sur IP locale (Android 17) | idem | idem | idem | — |
 | `AuthFailed` | ✔ | | `STATUS_LOGON_FAILURE`, `STATUS_ACCESS_DENIED` à l'auth | « Auth fail » | 401 (après Basic/Digest) | 530 au login | — |
 | `SecretMissing` | ✔ | | secret null alors que `auth != None` | idem | idem | idem | — |
+| `KeyUnusable(reason)` | ✔ | | — | après un refus : fichier qui n'est pas une clé privée, phrase secrète absente ou fausse | — | — | — |
 | `FingerprintUnknown(fp)` | ✔ | | — | clé d'hôte non épinglée | certificat non reconnu par le système et non épinglé | idem (FTPS) | — |
 | `FingerprintChanged(exp, act)` | ✔ | | — | clé ≠ épinglée | certificat ≠ épinglé | idem | — |
-| `TlsError` | ✔ | | — | — | `SSLHandshakeException` autre | idem | — |
+| `TlsError` | ✔ | | — | — | `SSLHandshakeException` autre ; `names` = adresses d'un certificat valide mais fait pour d'autres | idem ; `UNSUPPORTED` si `AUTH TLS` est refusé | — |
 | `ShareNotFound(share)` | ✔ | | `STATUS_BAD_NETWORK_NAME` | — | 404 sur l'URL de base | — | — |
 | `AllFilesAccessMissing` | ✔ | | — | — | — | — | `!isExternalStorageManager()` |
 | `NotFound(path)` | | | `STATUS_OBJECT_NAME/PATH_NOT_FOUND` | `SSH_FX_NO_SUCH_FILE` | 404 | 550 sur un fichier absent (vérifier par stat) | `FileNotFoundException`/`!exists()` |
@@ -297,7 +298,12 @@ réessayer plus tard peut marcher. Correspondances à appliquer :
 (SFTP : toujours au premier contact ; HTTPS/FTPS : seulement si le certificat n'est pas reconnu par le système). Le
 dépôt traduit en `StorageTestResult.ConfirmFingerprint(fp, changed)` ; l'interface affiche l'empreinte, et si
 l'utilisateur accepte, enregistre `storage.copy(pinnedFingerprint = fp)` puis reteste. `FingerprintChanged` en
-synchro = échec `RunFailure.IdentityChanged`, **aucun transfert**.
+synchro = échec `RunFailure.IdentityChanged`, **aucun transfert**. `FingerprintUnknown` en synchro (stockage importé ou
+enregistré sans « Tester ») = `RunFailure.IdentityUnknown`, aucun transfert non plus ; le stockage passe en
+`StorageStatus.IdentityUnknown` (joignable, à vérifier avec « Tester »), pas en « Hors ligne ».
+
+SFTP : l'empreinte acceptée est gardée quand seul l'hôte change (`Storage.keepingPin`) : un autre serveur à la nouvelle
+adresse montre l'avertissement rouge, pas un premier contact.
 
 ---
 
@@ -337,7 +343,7 @@ le téléphone) est refusé sans créer d'exécution.
 7. **Transferring** : exécute les actions dans l'ordre (§5.7), une à une (parallélisme = 1 à l'étape 2), en mettant à
    jour `run_items`, les compteurs et `job_file_state` **après chaque action**. `control.checkpoint()` entre deux
    actions et tous les 1 Mio dans une copie.
-8. **Finalizing** : purge des versions au-delà de `keepVersions`, `pruneItems`, état final (§5.10), `jobs.setLastRun`,
+8. **Finalizing** : purge des versions au-delà de `keepVersions` et de plus de 30 jours (§5.7), `pruneItems`, état final (§5.10), `jobs.setLastRun`,
    `runs` terminé, retour `SyncOutcome`.
 
    Parcours borné (100 dossiers imbriqués, 4096 caractères de chemin, 1 000 000 d'éléments par côté) : au-delà, la synchro
@@ -425,9 +431,13 @@ l'utilisateur relance après vérification) :
   > 100 fichiers (ou tout un côté), on ne l'exécute pas sans confirmation explicite (« Synchroniser N fichiers » depuis
   l'Analyse vaut confirmation ; une synchro automatique, elle, s'arrête). Message : « … sur le stockage distant » ou
   « … sur le téléphone ». Les suppressions après transfert de « … puis supprimer » n'y sont **pas** soumises (elles
-  suivent une copie vérifiée) ; le garde-fou « côté vide » non plus (un téléphone vidé par la méthode est normal).
-- **Côté vide** : liste vide d'un côté alors que l'état en connaît > 0 fichiers → on suppose un montage ou un partage
-  absent : `FolderMissing`, rien n'est supprimé.
+  suivent une copie vérifiée) ; le garde-fou « côté vidé » non plus (un téléphone vidé par la méthode est normal).
+- **Côté vidé** (décidé le 22/12/2026) : liste vide d'un côté, lue sans erreur, alors que l'état en connaît > 0 fichiers.
+  « Envoyer uniquement » avec un téléphone vidé : rien n'est copié ni supprimé, la synchro réussit et l'état est gardé. Dans
+  tous les autres cas (autre méthode, côté qui reçoit, les deux) : `FolderEmptied`, rien n'est touché ; l'Analyse montre
+  ce qui serait fait (`SyncPlan.emptiedSides`) et « Synchroniser » depuis cet écran le confirme. Les deux dossiers sont
+  alors relus : revenu entre-temps → synchro normale ; une suppression qui n'était pas montrée → de nouveau refusé.
+  Racine absente, refusée ou injoignable → échec comme avant, jamais « vide » ; ce qui ne se lit pas est inconnu.
 - Chaque suppression est revérifiée à l'exécution contre la méthode (`allowed`) : `DeleteOnDestination` seulement en
   À double sens / Envoi miroir, `DeleteOnSource` seulement en À double sens / Réception miroir, `MoveTo*` seulement pour
   la méthode « … puis supprimer » du même sens. Envoyer / Réception uniquement : aucune suppression ni déplacement
@@ -488,6 +498,11 @@ Copie de `rel` de X vers Y :
    Plus de place → le temporaire partiel est supprimé.
    Un nom refusé par Y (caractère interdit, trop long), du fichier ou d'un de ses dossiers → erreur NameNotAllowed sans
    rien envoyer ; un fichier absent de Y pour cette raison n'est jamais supprimé de X.
+   SMB seulement, aussi refusés : un élément du chemin qui finit par « . » ou une espace, et les noms d'appareils DOS que
+   Samba 4.19 traite pareil (AUX, CON, NUL, PRN, COM1 à 4, LPT1 à 4, avec ou sans extension). Samba les accepte mais les
+   montre sous un autre nom (« CSHOFG~F ») : le client redemande alors le vrai nom (`RemoteEntry.alias`), et ce qu'une
+   version 0.4 a déjà envoyé est reconnu. Si elle l'a aussi recopié en face sous ce faux nom, aucun des deux n'est copié
+   ni supprimé tant que cette copie n'est pas renommée ; elle est signalée.
 4. Vérifier : taille du temporaire = taille source ; avec `compareByHash`, SHA-256 calculé pendant la lecture =
    relecture du temporaire (sinon on se fie à la taille).
 5. `setModified(temp, X.modifiedAt)` (si `capabilities.setModified`) ; sinon on mémorisera la date relue.
@@ -507,6 +522,10 @@ Skipped, rien de forcé). Puis `deleteTree` de l'état.
 
 Versions : `.allsync/versions/<rel>/` à la racine **du côté écrit** ; on en garde au plus `keepVersions` par fichier
 (les plus anciennes supprimées en Finalizing) ; elles ne sont jamais synchronisées (exclues des deux côtés).
+Celles de plus de 30 jours sont supprimées, fichiers disparus compris, même avec `keepVersions = 0` : une fois par jour
+au plus, à la première synchro du jour (UTC) réussie sans erreur ni conflit. L'âge vient de l'horodatage du nom, jamais de
+la date du fichier ; seul un nom de version exact, dans le dossier du fichier d'origine, est supprimé. Un nom trop long est
+raccourci en gardant l'horodatage (avant le 22/12/2026 il pouvait le perdre : ces versions-là restent).
 
 Restes (`…allsync-part`, `.allsync-swap-*`) : ceux de ce job (même marque) sont nettoyés ou remis en place tout de suite.
 Ceux d'un autre job, d'un autre téléphone ou d'une version 0.4 sont peut-être en cours d'écriture : un temporaire n'est
@@ -574,6 +593,9 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   plan** `SyncForegroundService` type `dataSync`, notification de progression, `onTimeout(startId, type)` (API 35+,
   limite 6 h / 24 h) → `requestStop(System)` puis `stopSelf()` dans les secondes qui suivent ; reprise planifiée en
   WorkManager (one-time, contraintes réseau) avec `RunTrigger.Resume`.
+- Une synchro **lancée par l'utilisateur** et interrompue par le système est toujours reprise, même si la synchronisation
+  en arrière-plan est coupée ou le job en pause (décision du 22/12/2026) ; une synchro automatique, non. Un arrêt par
+  l'utilisateur n'est jamais repris.
 - « Tout lancer » : file séquentielle dans le même job/service.
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
 
@@ -656,6 +678,9 @@ Recalcul à chaque changement + toutes les minutes. Autorisations relues par `Sy
   `"allsync-secret:<id>"` pour empêcher l'échange de fichiers), contenu = type + valeur. Écriture atomique (tmp + rename).
 - Déchiffrement impossible (`GeneralSecurityException`, clé perdue après restauration) → `get` renvoie null →
   `SecretMissing` → l'interface redemande le mot de passe.
+- Un secret n'est jamais donné à un autre serveur (`Storage.needsSecretAgain` : autre type, autre hôte, ou connexion
+  chiffrée devenue claire) : sans nouveau secret tapé, « Tester » renvoie `StorageTestResult.RetypeSecret` sans rien
+  envoyer, et « Enregistrer » efface l'ancien avant d'écrire la nouvelle adresse.
 - Exclusions de sauvegarde : déjà toutes (`data_extraction_rules.xml`). Jamais de secret dans un export, un journal,
   un `toString` (`StorageSecret` masqué), une notification.
 - `CharArray` effacés (`fill('\u0000')`) après usage quand c'est possible.
@@ -694,7 +719,9 @@ Jamais : mot de passe, clé, empreinte épinglée, historique, état de synchro.
 double suffixés « (2) », « phone » = stockage Téléphone local, stockages importés sans secret → listés dans
 `ImportResult.storagesNeedingSecret`. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
 converti comme la migration de la base (§3.8, `LegacyJobs`) ; un job aux deux dossiers du même genre est importé
-désactivé, à recréer. « Nouveau fichier » n'est gardé que pour une méthode qui envoie depuis le téléphone. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
+désactivé, à recréer. **Rien ne part tout seul après un import** : tous les jobs arrivent en pause (`enabled` du fichier
+est ignoré) et doivent être activés à la main ; le fichier ne peut ni activer la synchronisation en arrière-plan, ni élargir
+les données mobiles. « Nouveau fichier » n'est gardé que pour une méthode qui envoie depuis le téléphone. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
 
 ### 10.3 CSV (fait, `data/HistoryCsv.kt`)
 Colonnes Q51, `;`, UTF-8 avec BOM, CRLF ; « Enregistrer sous » (`ACTION_CREATE_DOCUMENT`, `text/csv`).
@@ -772,7 +799,7 @@ Tests de bout en bout : §13.
 1. **Supprimer un job supprime son historique** (FK CASCADE) — sinon il faudrait garder des lignes orphelines.
    *Reco : oui, avec la confirmation existante.*
 2. **Garde-fou de suppression massive** (> 50 % et > 100 fichiers, ou côté vide) : une synchro automatique s'arrête
-   en échec, une synchro lancée depuis l'Analyse passe. *Reco : oui.*
+   en échec, une synchro lancée depuis l'Analyse passe. *Reco : oui.* Côté vidé : précisé le 22/12/2026 (§5.3).
 3. **Racine de destination disparue** après une première synchro : échec « dossier introuvable » plutôt que de la
    recréer vide. *Reco : oui.*
 4. **Sauvegarde et fichier modifié seulement côté destination** : on ne l'écrase pas tant que la source n'a pas changé.

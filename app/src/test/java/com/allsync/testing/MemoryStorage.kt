@@ -37,6 +37,9 @@ class MemoryStorage(
     /** Éléments rendus par `list` comme non suivis ou illisibles (chemin → raisons ; plusieurs = entrées de même chemin). */
     val skipped = ConcurrentHashMap<String, List<SkippedEntry>>()
 
+    /** Éléments que `list` montre avec un autre nom (chemin réel → [RemoteEntry.alias]). */
+    val aliases = ConcurrentHashMap<String, String>()
+
     /** Vrai : toute opération lance [StorageError.Unreachable]. */
     @Volatile var offline = false
 
@@ -97,7 +100,7 @@ class MemoryStorage(
                 .map { (fk, f) -> RemoteEntry(StoragePaths.join(p, fk.removePrefix(prefix)), false, f.bytes.size.toLong(), f.modifiedAt) }
             val childSkipped = skipped.filterKeys { StoragePaths.parent(it) == p }
                 .flatMap { (path, why) -> why.map { RemoteEntry(path, false, skipped = it) } }
-            return childDirs + childFiles + childSkipped
+            return (childDirs + childFiles).map { e -> aliases[e.path]?.let { e.copy(alias = it) } ?: e } + childSkipped
         }
 
         override suspend fun openRead(path: String, offset: Long): InputStream {

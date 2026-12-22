@@ -6,6 +6,7 @@ import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +40,7 @@ internal class Scanner(
     private val undecodable = ConcurrentLinkedQueue<String>()
     private val folders = ConcurrentLinkedQueue<String>()
     private val swapDirs = ConcurrentLinkedQueue<SwapDir>()
+    private val aliases = ConcurrentHashMap<String, String>()
     private val seen = AtomicInteger()
 
     /** Les sous-dossiers qui n'ont pas pu être lus (chemins relatifs). */
@@ -64,6 +66,7 @@ internal class Scanner(
             undecodable = undecodable.toSet(),
             folders = realFolders,
             swapDirs = swapDirs.toList(),
+            aliases = aliases.toMap(),
         )
     }
 
@@ -99,6 +102,7 @@ internal class Scanner(
                     continue
                 }
                 if (GlobFilter.isMediaStoreHidden(name)) continue
+                e.alias?.let { aliases[childRel] = StoragePaths.join(shownAs(rel), it).trimStart('/') }
                 if (e.isDirectory) {
                     // Arbre qui boucle ou inventé par le serveur : tout s'arrête (surtout pas une liste incomplète).
                     if (childRel.count { it == '/' } >= MAX_DEPTH || childRel.length > MAX_PATH) throw tooBig(childRel.take(200))
@@ -114,6 +118,17 @@ internal class Scanner(
                 }
             }
         }
+    }
+
+    /** Le chemin que le serveur montrait pour [rel], tous ses dossiers compris. */
+    private fun shownAs(rel: String): String {
+        var end = rel.length
+        while (end > 0) {
+            val dir = rel.substring(0, end)
+            aliases[dir]?.let { return it + rel.substring(end) }
+            end = rel.lastIndexOf('/', end - 1)
+        }
+        return rel
     }
 
     /** Ce que contient un dossier d'échange : vide s'il vient de disparaître, null s'il ne se lit pas. */

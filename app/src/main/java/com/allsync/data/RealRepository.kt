@@ -539,6 +539,7 @@ class RealRepository(
             val s = db.storages().get(storageId)?.toModel() ?: throw StorageException(StorageError.NotFound(parent))
             val path = StoragePaths.join(parent, clean)
             clients.create(s).use { c ->
+                if (c.capabilities.isMangled(clean)) throw StorageException(StorageError.NameNotAllowed(clean))
                 if (c.stat(path) != null) throw StorageException(StorageError.AlreadyExists(path))
                 c.mkdirs(path)
             }

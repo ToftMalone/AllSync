@@ -77,6 +77,7 @@ class SmbStorageClient(
         caseInsensitive = true,
         maxNameBytes = 255,
         forbiddenNameChars = "\\/:*?\"<>|",
+        mangledNames = true,
     )
 
     private val shareName: String
@@ -300,13 +301,33 @@ class SmbStorageClient(
             if (isUnfollowed(attrs, i.eaSize)) {
                 return@mapNotNull RemoteEntry(StoragePaths.join(dir, name), isDir, skipped = SkippedEntry.NotFollowed)
             }
+            val real = if (SHORT_NAME.matches(name)) realName(sh, dir, name) else name
+            if (real == null) {
+                return@mapNotNull RemoteEntry(StoragePaths.join(dir, name), isDir, skipped = SkippedEntry.UndecodableName)
+            }
             RemoteEntry(
-                path = StoragePaths.join(dir, name),
+                path = StoragePaths.join(dir, real),
                 isDirectory = isDir,
                 size = if (isDir) 0 else i.endOfFile.coerceAtLeast(0),
                 modifiedAt = timeOf(i.lastWriteTime),
+                alias = name.takeIf { it != real },
             )
         }
+    }
+
+    /**
+     * Le vrai nom de [name], qui a la forme des noms que Samba donne aux noms impossibles sous Windows (« CSHOFG~F » pour
+     * « Vol. 2. », « NDH6SA~M.TXT » pour « nul.txt »). Seulement pour ceux que l'app a pu envoyer elle-même
+     * ([StorageCapabilities.isMangled]) : les autres (« : », « ? »…) ne s'ouvrent que sous le nom montré, qui reste.
+     * null si le serveur ne répond pas pour cet élément : on ne sait pas de quel fichier il s'agit.
+     */
+    private fun realName(sh: DiskShare, dir: String, name: String): String? = try {
+        val real = sh.getFileInformation(smbPath(StoragePaths.join(dir, name))).nameInformation.orEmpty()
+            .trimEnd('\u0000').substringAfterLast('\\')
+        if (capabilities.isMangled(real) && real.none { it in capabilities.forbiddenNameChars }) real else name
+    } catch (e: SMBApiException) {
+        if (StorageException(translate(e, dir), e).error.connectionLevel) throw e
+        null
     }
 
     override suspend fun openRead(path: String, offset: Long): InputStream {
@@ -592,6 +613,9 @@ class SmbStorageClient(
             .withReadBufferSize(IO_CHUNK)
             .withWriteBufferSize(IO_CHUNK)
             .build()
+
+        /** Forme des noms de remplacement de Samba (`mangled names`, méthode hash2) et des noms courts de Windows. */
+        private val SHORT_NAME = Regex("""[^~.]{1,6}~[0-9A-Z]{1,6}(\.[^.]{1,3})?""")
 
         const val DEFAULT_PORT = 445
         const val CONNECT_TIMEOUT_MS = 30_000

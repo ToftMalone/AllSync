@@ -110,6 +110,8 @@ interface StorageClient : Closeable {
  * @property etag ETag WebDAV (ou équivalent), null ailleurs.
  * @property skipped non nul : l'élément existe mais n'est pas utilisable, et tout ce qui est à ce chemin ou dessous est
  *   **inconnu** (pas absent). Seul [path] a alors un sens. Uniquement dans le résultat de [StorageClient.list].
+ * @property alias le nom sous lequel le serveur montre cet élément quand ce n'est pas le vrai (Samba : « CSHOFG~F » pour
+ *   « Vol. 2. ») ; [path] porte le vrai nom. Uniquement dans le résultat de [StorageClient.list].
  */
 data class RemoteEntry(
     val path: String,
@@ -118,6 +120,7 @@ data class RemoteEntry(
     val modifiedAt: Long? = null,
     val etag: String? = null,
     val skipped: SkippedEntry? = null,
+    val alias: String? = null,
 ) {
     val name: String get() = StoragePaths.name(path)
 }
@@ -167,6 +170,7 @@ data class ConnectionInfo(
  *   même fichier.
  * @property maxNameBytes longueur maximale d'un nom de fichier, en octets UTF-8.
  * @property forbiddenNameChars caractères refusés dans un nom (SMB : `\ : * ? " < > |`).
+ * @property mangledNames le serveur montre certains noms sous un autre ([isMangled]) : ne pas en créer.
  */
 data class StorageCapabilities(
     val mtimeToleranceMs: Long = 1_000,
@@ -177,4 +181,16 @@ data class StorageCapabilities(
     val caseInsensitive: Boolean = false,
     val maxNameBytes: Int = 255,
     val forbiddenNameChars: String = "",
-)
+    val mangledNames: Boolean = false,
+) {
+    /**
+     * SMB : [name] serait accepté puis montré sous un autre nom (vérifié sur Samba 4.19) : il finit par un point ou une
+     * espace, ou c'est un nom d'appareil DOS, avec ou sans extension.
+     */
+    fun isMangled(name: String): Boolean =
+        mangledNames && (name.endsWith('.') || name.endsWith(' ') || DOS_NAME.matches(name))
+
+    private companion object {
+        val DOS_NAME = Regex("""(?:AUX|CON|NUL|PRN|COM[1-4]|LPT[1-4])(?:\..*)?""", RegexOption.IGNORE_CASE)
+    }
+}

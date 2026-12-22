@@ -205,27 +205,33 @@ data class SyncPlan(
      * s'exécute que confirmé depuis l'Analyse ([deletionsConfirmed]) ; sinon [RunFailure.FolderEmptied].
      */
     val emptiedSides: Set<Side> = emptySet(),
+    /** Clés des [conflicts] : tranchés, ils ont aussi leur action, mais ne sont comptés que comme conflits. */
+    val conflictKeys: Set<String> = emptySet(),
 ) {
     /** Fichiers à transférer (« À copier »), déplacements compris. */
     val toCopy: Int
         get() = actions.count {
-            !it.isDirectory && (it.type == ActionType.CopyToDestination || it.type == ActionType.CopyToSource ||
+            !it.isDirectory && it.key !in conflictKeys && (it.type == ActionType.CopyToDestination || it.type == ActionType.CopyToSource ||
                 it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource)
         }
 
     /** Parmi [toCopy], fichiers déplacés (copiés, vérifiés, puis supprimés du côté qui envoie). */
     val toMove: Int
-        get() = actions.count { it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource }
+        get() = actions.count {
+            it.key !in conflictKeys && (it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource)
+        }
 
     /** Fichiers à supprimer sur le distant (miroir, double sens) ; [toDeleteOnLocal] sur le téléphone. */
     val toDeleteOnRemote: Int
-        get() = actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
+        get() = actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory && it.key !in conflictKeys }
     val toDeleteOnLocal: Int
-        get() = actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
+        get() = actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory && it.key !in conflictKeys }
 
     /** Fichiers et dossiers à supprimer (sans les suppressions qui suivent un déplacement). */
     val toDelete: Int
-        get() = actions.count { it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource }
+        get() = actions.count {
+            it.key !in conflictKeys && (it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource)
+        }
 
     val bytesToTransfer: Long get() = actions.sumOf { it.size }
 

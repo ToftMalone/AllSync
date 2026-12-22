@@ -39,6 +39,10 @@ internal data class SideScan(
     val swapDirs: List<SwapDir> = emptyList(),
     /** Originaux mis de côté dont le vrai nom n'est pas certain : laissés en place et signalés (chemins relatifs). */
     val unresolvedSwaps: List<String> = emptyList(),
+    /** Éléments que le serveur montre sous un autre nom ([RemoteEntry.alias]) : chemin réel → chemin montré. */
+    val aliases: Map<String, String> = emptyMap(),
+    /** Parmi [aliases], ceux que l'autre côté a aussi sous le nom montré (copie d'une version 0.4) : laissés tels quels. */
+    val doubled: Map<String, String> = emptyMap(),
 ) {
     /** Chemins dont le contenu est inconnu de ce côté. */
     val unknown: Set<String> get() = unreadable.toSet() + notFollowed + undecodable

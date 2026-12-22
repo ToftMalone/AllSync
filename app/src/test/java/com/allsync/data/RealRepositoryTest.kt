@@ -228,6 +228,19 @@ class RealRepositoryTest {
     }
 
     @Test
+    fun `synchroniser depuis une analyse trop vieille - rien n'est lance, elle est refaite`() = runBlocking {
+        val (_, jobId) = nasJob()
+        analysisGate = CompletableDeferred(Unit) // plan daté de 1970
+        runGate = CompletableDeferred()
+        repo.analyze(jobId)
+        waitUntil { jobId in repo.analyses.value }
+        assertEquals(AllSyncRepository.ANALYSIS_EXPIRED, repo.startSync(jobId, fromAnalysis = true))
+        waitUntil { analyses.get() == 2 && jobId in repo.analyses.value }
+        delay(200)
+        assertFalse(runStarted)
+    }
+
+    @Test
     fun `supprimer un job attend que sa synchro ait fini d'ecrire, meme si l'ecran se ferme`() = runBlocking {
         val (_, jobId) = nasJob()
         runGate = CompletableDeferred()
