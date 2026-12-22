@@ -19,6 +19,12 @@
     <string name="csv_duration">Durée (s)</string>
     <string name="csv_automatic">Automatique</string>
     <string name="csv_deleted_files">Fichiers supprimés</string>
+    <!-- Après « 1 stockage et 2 jobs ajoutés · » : rien ne part tout seul après un import. -->
+    <plurals name="data_import_jobs_paused">
+        <item quantity="one">Job en pause\u202F: vérifie-le puis active-le</item>
+        <item quantity="many">Jobs en pause\u202F: vérifie-les puis active-les</item>
+        <item quantity="other">Jobs en pause\u202F: vérifie-les puis active-les</item>
+    </plurals>
     <string name="csv_yes">oui</string>
     <string name="csv_no">non</string>
     <string name="csv_outcome_success">Réussie</string>
