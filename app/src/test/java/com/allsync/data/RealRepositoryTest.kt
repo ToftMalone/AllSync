@@ -243,8 +243,8 @@ class RealRepositoryTest {
         assertEquals(RunOutcome.Success, entry.outcome)
         assertTrue(entry.automatic)
         assertEquals(12, entry.errors)
-        val job = await { repo.jobs.first { it.firstOrNull()?.lastRunId == runId } }.single()
-        assertEquals(JobStatus.Ok, job.status)
+        // Le job et sa dernière exécution viennent de deux requêtes : l'une peut arriver juste avant l'autre.
+        await { repo.jobs.first { l -> l.singleOrNull()?.let { it.lastRunId == runId && it.status == JobStatus.Ok } == true } }
         val dash = await { repo.dashboard.first { it.alerts.isNotEmpty() } }
         assertEquals(listOf("not-copied:$jobId"), dash.alerts.map { it.key })
     }
