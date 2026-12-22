@@ -341,8 +341,8 @@ class WorkSyncScheduler(
 
     /**
      * Reprise d'une synchro interrompue (fin du service, job UIDT arrêté, processus tué) dès que le réseau le permet.
-     * Une synchro lancée par l'utilisateur est toujours reprise, même si la synchronisation en arrière-plan est coupée ou
-     * le job en pause ; une automatique, non.
+     * Synchronisation en arrière-plan coupée ou job en pause : une synchro lancée par l'utilisateur est reprise quand même
+     * si son interruption a moins de 24 h ([ManualResume]) ; une automatique, non.
      *
      * @param fresh la synchro n'avait pas commencé : elle part même s'il n'y a aucune exécution à reprendre.
      * @param trigger ce qui l'avait lancée, quand l'appelant le sait ; sinon lu dans l'exécution interrompue.
@@ -359,6 +359,11 @@ class WorkSyncScheduler(
         val origin = if (fresh) trigger ?: interrupted else interrupted ?: trigger
         val manual = origin == RunTrigger.Manual
         if (job.invalidReason != null || !manual && !s.backgroundSync) return@withContext
+        if (manual && !fresh && (!s.backgroundSync || !job.enabled) && interrupted != null &&
+            !ManualResume.closeStale(db, jobId, clock())
+        ) {
+            return@withContext
+        }
         val source = db.storages().get(job.localStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
             db.storages().get(job.remoteStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
@@ -368,7 +373,7 @@ class WorkSyncScheduler(
             .setConstraints(SyncConstraints.forResume(source, destination, s, job.toModel().takeIf { automatic }).toWork())
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.Resume, fresh = fresh, manual = manual))
+            .setInputData(SyncWorker.input(jobId, RunTrigger.Resume, fresh = fresh, manual = manual, at = clock()))
             .addTag(TAG)
             .build()
         // Une demande pas encore commencée ne doit pas se perdre derrière une reprise qui n'aurait plus rien à reprendre.

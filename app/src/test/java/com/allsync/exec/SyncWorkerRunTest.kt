@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import androidx.concurrent.futures.CallbackToFutureAdapter
 import com.allsync.AllSyncApplication
 import com.allsync.data.db.JobEntity
@@ -227,7 +228,7 @@ class SyncWorkerRunTest {
             assertEquals(0, runs.size)
             worker(RunTrigger.Resume, fresh = true, manual = true).doWork()
             assertEquals(listOf(RunTrigger.Manual), runs)
-            val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Scheduled", state = "Interrupted", startedAt = 3))
+            val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Scheduled", state = "Interrupted", startedAt = System.currentTimeMillis()))
             worker(RunTrigger.Resume).doWork()
             assertEquals(1, runs.size)
             db.runs().upsert(db.runs().get(id)!!.copy(trigger = "Manual"))
@@ -236,6 +237,27 @@ class SyncWorkerRunTest {
         } finally {
             app.container.settings.setBackgroundSync(true)
         }
+    }
+
+    @Test
+    fun a_resume_left_waiting_too_long_does_not_start_on_a_paused_job() = runBlocking {
+        val old = System.currentTimeMillis() - 25 * 3_600_000L
+        val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Interrupted", startedAt = old))
+        db.jobs().setEnabled(jobId, false)
+        // Travail planifié par la v0.4 : ni « manuelle », ni date de la demande.
+        fun waiting(vararg input: Pair<String, Any>) = TestListenableWorkerBuilder<SyncWorker>(app)
+            .setInputData(workDataOf(SyncWorker.KEY_JOB_ID to jobId, SyncWorker.KEY_TRIGGER to "Resume", *input)).build()
+        waiting().doWork()
+        assertEquals("Failed", db.runs().get(id)!!.state)
+        // Demandée il y a plus d'un jour et jamais commencée.
+        waiting(SyncWorker.KEY_FRESH to true, SyncWorker.KEY_MANUAL to true, SyncWorker.KEY_AT to old).doWork()
+        assertEquals(0, runs.size)
+
+        // Job actif : une vieille exécution repart, comme avant.
+        db.jobs().setEnabled(jobId, true)
+        db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Interrupted", startedAt = old))
+        waiting().doWork()
+        assertEquals(1, runs.size)
     }
 
     @Test

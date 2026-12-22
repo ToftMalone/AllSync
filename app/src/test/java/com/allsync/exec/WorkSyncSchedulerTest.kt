@@ -12,6 +12,7 @@ import com.allsync.data.AppSettings
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.RunEntity
+import com.allsync.data.db.RunItemEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.toModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -185,7 +186,7 @@ class WorkSyncSchedulerTest {
         suspend fun interrupted(trigger: String, state: String = "Interrupted", invalid: String? = null): Long {
             val id = insertJob(enabled = false)
             db.jobs().upsert(db.jobs().get(id)!!.copy(invalidReason = invalid))
-            db.runs().insert(RunEntity(jobId = id, trigger = trigger, state = state, startedAt = 1))
+            db.runs().insert(RunEntity(jobId = id, trigger = trigger, state = state, startedAt = now - 3_600_000))
             return id
         }
         suspend fun resumes(id: Long) = infos(WorkSyncScheduler.resumeName(id)).any { it.state == WorkInfo.State.ENQUEUED }
@@ -204,6 +205,51 @@ class WorkSyncSchedulerTest {
         assertTrue(resumes(a))
         scheduler.enqueueResume(scheduled, fresh = true, trigger = RunTrigger.Scheduled)
         assertFalse(resumes(scheduled))
+    }
+
+    @Test
+    fun an_old_interrupted_manual_sync_is_closed_and_never_wakes_up() = runBlocking {
+        val hour = 3_600_000L
+        suspend fun left(enabled: Boolean, startedAt: Long, state: String = "Interrupted", lastItemAt: Long? = null): Pair<Long, Long> {
+            val job = insertJob(enabled = enabled)
+            val run = db.runs().insert(RunEntity(jobId = job, trigger = "Manual", state = state, startedAt = startedAt))
+            if (lastItemAt != null) {
+                db.runs().insertItems(listOf(RunItemEntity(runId = run, seq = 0, path = "a", action = "DeleteDest", updatedAt = lastItemAt)))
+            }
+            return job to run
+        }
+        suspend fun resumes(id: Long) = infos(WorkSyncScheduler.resumeName(id)).any { it.state == WorkInfo.State.ENQUEUED }
+        suspend fun assertClosed(job: Long, run: Long, at: Long) {
+            assertFalse(resumes(job))
+            val r = db.runs().get(run)!!
+            assertEquals(listOf("Failed", "Interrupted", at), listOf(r.state, r.failureKind, r.endedAt))
+            assertTrue(db.runs().items(run).isEmpty())
+            assertEquals(null, db.runs().unfinishedForJob(job))
+            // Pas la dernière exécution du job : pas d'alerte pour une vieille synchro.
+            assertEquals(null, db.jobs().get(job)!!.lastRunId)
+        }
+        // Arrière-plan activé. Laissées par la v0.4 : job en pause, interrompue ou processus tué en pleine synchro.
+        val (v04, v04Run) = left(false, now - 72 * hour)
+        val (killed, killedRun) = left(false, now - 72 * hour, state = "Running", lastItemAt = now - 25 * hour)
+        // Commencée il y a longtemps, mais encore active il y a peu.
+        val (long, _) = left(false, now - 30 * hour, lastItemAt = now - 2 * hour)
+        // Job actif : reprise comme avant, quel que soit l'âge.
+        val (active, activeRun) = left(true, now - 72 * hour)
+        scheduler.resumeUnfinished { false }
+        assertClosed(v04, v04Run, now - 72 * hour)
+        assertClosed(killed, killedRun, now - 25 * hour)
+        assertTrue(resumes(long))
+        assertTrue(resumes(active))
+        assertEquals("Interrupted", db.runs().get(activeRun)!!.state)
+
+        // Arrière-plan coupé, job actif : même limite. Le réactiver ne la réveille pas.
+        settings.value = AppSettings(backgroundSync = false)
+        val (off, offRun) = left(true, now - 24 * hour)
+        scheduler.resumeUnfinished { false }
+        assertClosed(off, offRun, now - 24 * hour)
+        settings.value = AppSettings(backgroundSync = true)
+        scheduler.resumeUnfinished { false }
+        assertFalse(resumes(off))
     }
 
     @Test

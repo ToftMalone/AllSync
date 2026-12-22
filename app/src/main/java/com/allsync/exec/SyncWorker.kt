@@ -49,13 +49,24 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val entity = c.database.jobs().get(jobId) ?: return Result.success()
         val settings = runCatching { c.settings.settings.first() }.getOrNull()
         val fresh = inputData.getBoolean(KEY_FRESH, false)
-        // Reprise d'une synchro que l'utilisateur a lancée lui-même : elle va au bout, réglage coupé ou job en pause compris.
+        // Reprise d'une synchro que l'utilisateur a lancée lui-même : réglage coupé ou job en pause compris, si elle est récente.
         val manual = trigger == RunTrigger.Manual || trigger == RunTrigger.Resume && (
             inputData.getBoolean(KEY_MANUAL, false) ||
                 !fresh && c.database.runs().unfinishedForJob(jobId)?.trigger == RunTrigger.Manual.name
             )
         val background = !manual
         if (background && (settings?.backgroundSync == false || !entity.enabled)) return Result.success()
+        // Le travail a pu attendre le réseau des jours, ou avoir été planifié par une version sans cette limite.
+        if (manual && trigger == RunTrigger.Resume && (settings?.backgroundSync == false || !entity.enabled) &&
+            !c.registry.isRunning(jobId)
+        ) {
+            val now = System.currentTimeMillis()
+            val interrupted = !fresh && c.database.runs().unfinishedForJob(jobId) != null
+            val recent =
+                if (interrupted) ManualResume.closeStale(c.database, jobId, now)
+                else ManualResume.isRecent(inputData.getLong(KEY_AT, 0), now)
+            if (!recent) return Result.success()
+        }
 
         val slot = inputData.getInt(KEY_SLOT, 0)
         val newFile = if (trigger == RunTrigger.NewFile) runCatching { scheduler?.newFileConstraintsOf(jobId) }.getOrNull() else null
@@ -210,6 +221,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /** Vrai : reprise d'une synchro lancée par l'utilisateur. */
         const val KEY_MANUAL = "manual"
+
+        /** Quand la reprise a été demandée. */
+        const val KEY_AT = "at"
         const val MAX_RETRIES = 3
 
         /** Créneau d'une synchro de rattrapage « nouveau fichier » (sans déclencheur de contenu). */
@@ -228,9 +242,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val FOREGROUND_BYTES = 50_000_000L
         private const val FOREGROUND_FILES = 200
 
-        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0, fresh: Boolean = false, manual: Boolean = false): Data =
+        fun input(
+            jobId: Long,
+            trigger: RunTrigger,
+            slot: Int = 0,
+            fresh: Boolean = false,
+            manual: Boolean = false,
+            at: Long = System.currentTimeMillis(),
+        ): Data =
             Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).putInt(KEY_SLOT, slot)
-                .putBoolean(KEY_FRESH, fresh).putBoolean(KEY_MANUAL, manual).build()
+                .putBoolean(KEY_FRESH, fresh).putBoolean(KEY_MANUAL, manual).putLong(KEY_AT, at).build()
 
         /** Délai du nouvel essai n° [attempt] (0 = premier) : 5 min, 10, 20…, plafonné à 5 h comme WorkManager. */
         fun backoffMs(attempt: Int): Long =
