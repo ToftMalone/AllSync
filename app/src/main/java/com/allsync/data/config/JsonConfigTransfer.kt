@@ -34,6 +34,10 @@ import java.time.temporal.ChronoUnit
  * `phone` désigne le Téléphone de cet appareil, et les stockages qui demandent un mot de passe ou une clé sont listés
  * dans [ImportResult.storagesNeedingSecret]. Les réglages du fichier remplacent ceux de l'app.
  *
+ * Un fichier peut venir de n'importe qui : rien ne part tout seul après un import. Chaque job arrive en pause (à activer
+ * après l'avoir vérifié), et le fichier peut couper la synchronisation en arrière-plan ou restreindre les données
+ * mobiles, jamais les activer ni les élargir.
+ *
  * Version 2 : un job a un dossier distant (`remote`) et un dossier local (`local`, toujours `phone`) et une `method`
  * ([SyncMethod]). Un export version 1 (v0.1 : `source` / `destination` + `mode`) est converti comme la migration de la
  * base ([LegacyJobs]) ; un job qui n'y rentre pas (deux dossiers du téléphone, ou deux stockages distants) est importé
@@ -297,7 +301,7 @@ class JsonConfigTransfer(
             localStorageId = 0,
             localPath = localPath,
             method = method,
-            enabled = o.optBoolean("enabled", true) && invalid == null,
+            enabled = false, // « enabled » du fichier est ignoré : voir la classe
             scheduled = t.optBoolean("scheduled", true),
             intervalMinutes = interval,
             wifiOnly = t.optBoolean("wifiOnly", true),
@@ -328,8 +332,8 @@ class JsonConfigTransfer(
     private suspend fun applySettings(o: ImportedSettings) {
         o.theme?.let { settings.setTheme(it) }
         o.dynamicColor?.let { settings.setDynamicColor(it) }
-        o.backgroundSync?.let { settings.setBackgroundSync(it) }
-        o.mobileData?.let { settings.setMobileData(it) }
+        if (o.backgroundSync == false) settings.setBackgroundSync(false)
+        o.mobileData?.let { if (it < settings.settings.first().mobileData) settings.setMobileData(it) }
         o.notifyIssues?.let { settings.setNotifyIssues(it) }
     }
 

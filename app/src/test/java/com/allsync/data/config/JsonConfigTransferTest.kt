@@ -1,5 +1,8 @@
 package com.allsync.data.config
 
+import com.allsync.data.AppSettings
+import kotlinx.coroutines.flow.first
+import com.allsync.data.MobileDataUse
 import android.app.Application
 import com.allsync.data.SettingsRepository
 import com.allsync.data.db.AllSyncDatabase
@@ -27,6 +30,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], application = Application::class)
 class JsonConfigTransferTest {
     private lateinit var db: AllSyncDatabase
+    private lateinit var settings: SettingsRepository
     private lateinit var transfer: JsonConfigTransfer
     private var phoneId = 0L
     private var nasId = 0L
@@ -35,7 +39,8 @@ class JsonConfigTransferTest {
     fun setUp() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         db = AllSyncDatabase.inMemory(app)
-        transfer = JsonConfigTransfer(db, SettingsRepository(app), now = { Instant.parse("2026-12-20T21:30:00Z") })
+        settings = SettingsRepository(app)
+        transfer = JsonConfigTransfer(db, settings, now = { Instant.parse("2026-12-20T21:30:00Z") })
         phoneId = db.storages().insert(StorageEntity(type = StorageType.PHONE.name, name = "Téléphone", auth = StorageAuth.None.name))
         nasId = db.storages().insert(
             StorageEntity(
@@ -57,7 +62,14 @@ class JsonConfigTransferTest {
     }
 
     @After
-    fun tearDown() = db.close()
+    fun tearDown() {
+        // Les réglages sont partagés par tous les tests du même processus.
+        runBlocking {
+            settings.setBackgroundSync(true)
+            settings.setMobileData(AppSettings().mobileData)
+        }
+        db.close()
+    }
 
     @Test
     fun `l'export ne contient ni secret ni empreinte ni etat de synchro`() = runBlocking {
@@ -201,7 +213,7 @@ class JsonConfigTransferTest {
             assertEquals(name, e.remote, j.remotePath)
             assertEquals(name, e.policy, j.conflictPolicy)
             assertEquals(name, null, j.invalidReason)
-            assertTrue(name, j.enabled)
+            assertFalse(name, j.enabled)
         }
         // « Nouveau fichier » seulement pour une méthode qui envoie depuis le téléphone.
         assertTrue(jobs.getValue("sauve").onNewFile)
@@ -234,7 +246,33 @@ class JsonConfigTransferTest {
         assertEquals(phoneId, copy.localStorageId)
         assertEquals("/musique", copy.remotePath)
         assertEquals("RemoteWins", copy.conflictPolicy)
-        assertTrue(copy.enabled)
+        assertFalse(copy.enabled) // seule différence : un job importé est toujours en pause
+        assertTrue(copy.scheduled)
+    }
+
+    @Test
+    fun `un import ne lance rien et n'elargit rien`() = runBlocking {
+        fun file(background: Boolean, mobile: String) =
+            """{"format":"allsync-config","version":2,"settings":{"backgroundSync":$background,"mobileData":"$mobile"},
+               "storages":[{"ref":"s1","type":"FTP","name":"Inconnu","host":"exemple.test","auth":"None"}],
+               "jobs":[{"name":"Photos volées","remote":{"storage":"s1","path":"/"},"local":{"storage":"phone","path":"/DCIM"},
+               "method":"SendThenDelete","enabled":true,"triggers":{"scheduled":true,"onNewFile":true,"wifiOnly":false}}]}"""
+        settings.setBackgroundSync(false)
+        settings.setMobileData(MobileDataUse.Never)
+        transfer.import(file(background = true, mobile = "Always"))
+        with(settings.settings.first()) {
+            assertFalse(backgroundSync)
+            assertEquals(MobileDataUse.Never, mobileData)
+        }
+        assertFalse(db.jobs().all().first { it.name == "Photos volées" }.enabled)
+        // Dans l'autre sens, le fichier est suivi : c'est plus prudent.
+        settings.setBackgroundSync(true)
+        settings.setMobileData(MobileDataUse.Always)
+        transfer.import(file(background = false, mobile = "Never"))
+        with(settings.settings.first()) {
+            assertFalse(backgroundSync)
+            assertEquals(MobileDataUse.Never, mobileData)
+        }
     }
 
     @Test

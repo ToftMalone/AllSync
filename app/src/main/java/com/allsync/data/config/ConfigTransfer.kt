@@ -10,7 +10,8 @@ interface ConfigTransfer {
 
     /**
      * Ajoute la configuration de [json] (les stockages et jobs existants sont gardés, les doublons de nom sont
-     * suffixés). Les stockages importés demandent leur mot de passe avant la première synchro.
+     * suffixés). Les stockages importés demandent leur mot de passe avant la première synchro, et les jobs importés sont
+     * tous en pause : à l'utilisateur de les activer.
      */
     suspend fun import(json: String): ImportResult
 }

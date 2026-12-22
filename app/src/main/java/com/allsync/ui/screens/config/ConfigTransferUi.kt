@@ -46,11 +46,13 @@ internal fun rememberConfigExport(vm: MainViewModel): () -> Unit {
     return { picker.launch(res.getString(R.string.cfg_export_file_name, AppClock.now().toLocalDate().toString())) }
 }
 
-/** « 2 stockages et 3 jobs ajoutés · 2 stockages demandent leur mot de passe ». */
+/** « 2 stockages et 3 jobs ajoutés · Jobs en pause : active-les… · 2 stockages demandent leur mot de passe ». */
 internal fun importResultText(res: Resources, r: ImportResult): String {
     val storages = res.getQuantityString(R.plurals.cfg_import_storages, r.storages, r.storages)
     val jobs = res.getQuantityString(R.plurals.cfg_import_jobs, r.jobs, r.jobs)
-    val done = res.getString(R.string.cfg_import_done, storages, jobs)
+    val added = res.getString(R.string.cfg_import_done, storages, jobs)
+    val done = if (r.jobs == 0) added
+    else res.getString(R.string.dash_two_parts, added, res.getQuantityString(R.plurals.data_import_jobs_paused, r.jobs))
     val secrets = r.storagesNeedingSecret.size
     return if (secrets == 0) done
     else res.getString(R.string.dash_two_parts, done, res.getQuantityString(R.plurals.cfg_import_needs_secret, secrets, secrets))
