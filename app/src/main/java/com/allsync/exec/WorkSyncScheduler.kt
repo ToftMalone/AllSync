@@ -341,25 +341,34 @@ class WorkSyncScheduler(
 
     /**
      * Reprise d'une synchro interrompue (fin du service, job UIDT arrêté, processus tué) dès que le réseau le permet.
-     * Rien si la synchronisation en arrière-plan est coupée : la reprise se fera à la prochaine synchro manuelle.
+     * Une synchro lancée par l'utilisateur est toujours reprise, même si la synchronisation en arrière-plan est coupée ou
+     * le job en pause ; une automatique, non.
      *
      * @param fresh la synchro n'avait pas commencé : elle part même s'il n'y a aucune exécution à reprendre.
+     * @param trigger ce qui l'avait lancée, quand l'appelant le sait ; sinon lu dans l'exécution interrompue.
      */
-    suspend fun enqueueResume(jobId: Long, delayMs: Long = 0, fresh: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun enqueueResume(
+        jobId: Long,
+        delayMs: Long = 0,
+        fresh: Boolean = false,
+        trigger: RunTrigger? = null,
+    ) = withContext(Dispatchers.IO) {
         val s = currentSettings()
-        if (!s.backgroundSync) return@withContext
         val job = db.jobs().get(jobId) ?: return@withContext
+        val interrupted = db.runs().unfinishedForJob(jobId)?.let { enumOr(it.trigger, RunTrigger.Manual) }
+        val origin = if (fresh) trigger ?: interrupted else interrupted ?: trigger
+        val manual = origin == RunTrigger.Manual
+        if (job.invalidReason != null || !manual && !s.backgroundSync) return@withContext
         val source = db.storages().get(job.localStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
             db.storages().get(job.remoteStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         // La synchro interrompue était-elle automatique ? Ses contraintes la suivent alors dans la reprise.
-        val interrupted = db.runs().unfinishedForJob(jobId)?.let { enumOr(it.trigger, RunTrigger.Manual) }
-        val automatic = interrupted == RunTrigger.Scheduled || interrupted == RunTrigger.NewFile
+        val automatic = origin == RunTrigger.Scheduled || origin == RunTrigger.NewFile
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(SyncConstraints.forResume(source, destination, s, job.toModel().takeIf { automatic }).toWork())
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.Resume, fresh = fresh))
+            .setInputData(SyncWorker.input(jobId, RunTrigger.Resume, fresh = fresh, manual = manual))
             .addTag(TAG)
             .build()
         // Une demande pas encore commencée ne doit pas se perdre derrière une reprise qui n'aurait plus rien à reprendre.

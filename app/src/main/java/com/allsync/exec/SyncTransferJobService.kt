@@ -76,8 +76,8 @@ class SyncTransferJobService : JobService() {
         val scheduler = (c.scheduler as? WorkSyncScheduler)
         if (scheduler == null || (current == null && waiting.isEmpty())) return current != null || waiting.isNotEmpty()
         appScope.launch {
-            current?.let { runCatching { scheduler.enqueueResume(it.jobId, fresh = currentFresh) } }
-            waiting.forEach { runCatching { scheduler.enqueueResume(it.jobId, fresh = true) } }
+            current?.let { runCatching { scheduler.enqueueResume(it.jobId, fresh = currentFresh, trigger = it.trigger) } }
+            waiting.forEach { runCatching { scheduler.enqueueResume(it.jobId, fresh = true, trigger = it.trigger) } }
         }
         return false
     }

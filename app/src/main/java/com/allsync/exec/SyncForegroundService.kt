@@ -102,13 +102,15 @@ class SyncForegroundService : Service() {
         val launcher = c.launcher as? AndroidSyncLauncher
         // Chaque synchro à confier, et si elle n'avait pas commencé (aucune exécution à reprendre).
         val leftovers = buildList {
-            current?.let { add(it.jobId to (c.registry.runs.value[it.jobId] == null)) }
-            exec?.notStarted()?.forEach { add(it.jobId to true) }
-            while (true) add((launcher?.pollQueued()?.jobId ?: break) to true)
+            current?.let { add(it to (c.registry.runs.value[it.jobId] == null)) }
+            exec?.notStarted()?.forEach { add(it to true) }
+            while (true) add((launcher?.pollQueued() ?: break) to true)
         }
         worker?.cancel()
         val scheduler = c.scheduler as? WorkSyncScheduler
-        if (scheduler != null) appScope.launch { leftovers.forEach { (id, fresh) -> runCatching { scheduler.enqueueResume(id, fresh = fresh) } } }
+        if (scheduler != null) appScope.launch {
+            leftovers.forEach { (r, fresh) -> runCatching { scheduler.enqueueResume(r.jobId, fresh = fresh, trigger = r.trigger) } }
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

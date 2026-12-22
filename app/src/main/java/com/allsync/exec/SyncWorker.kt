@@ -48,7 +48,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val scheduler = c.scheduler as? WorkSyncScheduler
         val entity = c.database.jobs().get(jobId) ?: return Result.success()
         val settings = runCatching { c.settings.settings.first() }.getOrNull()
-        val background = trigger != RunTrigger.Manual
+        val fresh = inputData.getBoolean(KEY_FRESH, false)
+        // Reprise d'une synchro que l'utilisateur a lancée lui-même : elle va au bout, réglage coupé ou job en pause compris.
+        val manual = trigger == RunTrigger.Manual || trigger == RunTrigger.Resume && (
+            inputData.getBoolean(KEY_MANUAL, false) ||
+                !fresh && c.database.runs().unfinishedForJob(jobId)?.trigger == RunTrigger.Manual.name
+            )
+        val background = !manual
         if (background && (settings?.backgroundSync == false || !entity.enabled)) return Result.success()
 
         val slot = inputData.getInt(KEY_SLOT, 0)
@@ -59,7 +65,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         // Une reprise n'a plus d'objet si la synchro interrompue a été finie, ou arrêtée par l'utilisateur, entre-temps.
-        if (trigger == RunTrigger.Resume && !inputData.getBoolean(KEY_FRESH, false) && !c.registry.isRunning(jobId) &&
+        if (trigger == RunTrigger.Resume && !fresh && !c.registry.isRunning(jobId) &&
             !hasSomethingToResume(c.database, jobId, entity.lastRunId)
         ) {
             return Result.success()
@@ -70,7 +76,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val launcher = c.launcher as? AndroidSyncLauncher
             // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
             val outcome = RunLocks.shared.holding(applicationContext, c.registry.pausedFlow(jobId)) {
-                runSync(c.runner, c.registry, launcher, jobId, trigger, entity.name)
+                // Jamais commencée : c'est toujours une synchro manuelle, et elle le reste si elle est interrompue à son tour.
+                runSync(c.runner, c.registry, launcher, jobId, if (fresh && manual) RunTrigger.Manual else trigger, entity.name)
             }
             if (outcome == null && c.registry.isRunning(jobId)) {
                 // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
@@ -200,6 +207,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /** Vrai : une « reprise » d'une synchro demandée mais jamais commencée (l'exécutant a été arrêté avant). */
         const val KEY_FRESH = "fresh"
+
+        /** Vrai : reprise d'une synchro lancée par l'utilisateur. */
+        const val KEY_MANUAL = "manual"
         const val MAX_RETRIES = 3
 
         /** Créneau d'une synchro de rattrapage « nouveau fichier » (sans déclencheur de contenu). */
@@ -218,9 +228,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val FOREGROUND_BYTES = 50_000_000L
         private const val FOREGROUND_FILES = 200
 
-        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0, fresh: Boolean = false): Data =
+        fun input(jobId: Long, trigger: RunTrigger, slot: Int = 0, fresh: Boolean = false, manual: Boolean = false): Data =
             Data.Builder().putLong(KEY_JOB_ID, jobId).putString(KEY_TRIGGER, trigger.name).putInt(KEY_SLOT, slot)
-                .putBoolean(KEY_FRESH, fresh).build()
+                .putBoolean(KEY_FRESH, fresh).putBoolean(KEY_MANUAL, manual).build()
 
         /** Délai du nouvel essai n° [attempt] (0 = premier) : 5 min, 10, 20…, plafonné à 5 h comme WorkManager. */
         fun backoffMs(attempt: Int): Long =

@@ -1,5 +1,6 @@
 package com.allsync.exec
 
+import com.allsync.data.model.RunTrigger
 import android.app.Application
 import android.net.NetworkCapabilities
 import androidx.work.Configuration
@@ -176,6 +177,33 @@ class WorkSyncSchedulerTest {
         settings.value = AppSettings(backgroundSync = false)
         scheduler.rescheduleAll()
         assertTrue(infos(WorkSyncScheduler.periodicName(id)).all { it.state == WorkInfo.State.CANCELLED })
+    }
+
+    @Test
+    fun a_manual_sync_is_resumed_whatever_the_background_setting_and_the_pause() = runBlocking {
+        settings.value = AppSettings(backgroundSync = false)
+        suspend fun interrupted(trigger: String, state: String = "Interrupted", invalid: String? = null): Long {
+            val id = insertJob(enabled = false)
+            db.jobs().upsert(db.jobs().get(id)!!.copy(invalidReason = invalid))
+            db.runs().insert(RunEntity(jobId = id, trigger = trigger, state = state, startedAt = 1))
+            return id
+        }
+        suspend fun resumes(id: Long) = infos(WorkSyncScheduler.resumeName(id)).any { it.state == WorkInfo.State.ENQUEUED }
+        val manual = interrupted("Manual")
+        val scheduled = interrupted("Scheduled")
+        val stopped = interrupted("Manual", state = "Cancelled")
+        val invalid = interrupted("Manual", invalid = "BothOnPhone")
+        scheduler.resumeUnfinished { false }
+        assertTrue(resumes(manual))
+        assertFalse(resumes(scheduled))
+        assertFalse(resumes(stopped))
+        assertFalse(resumes(invalid))
+        // Demandées mais jamais commencées : seul ce qui les a lancées compte.
+        val a = insertJob(enabled = false)
+        scheduler.enqueueResume(a, fresh = true, trigger = RunTrigger.Manual)
+        assertTrue(resumes(a))
+        scheduler.enqueueResume(scheduled, fresh = true, trigger = RunTrigger.Scheduled)
+        assertFalse(resumes(scheduled))
     }
 
     @Test

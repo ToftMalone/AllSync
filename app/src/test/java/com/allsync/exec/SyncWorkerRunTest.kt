@@ -115,9 +115,9 @@ class SyncWorkerRunTest {
         }
     }
 
-    private fun worker(trigger: RunTrigger, slot: Int = 0, attempt: Int = 0, fresh: Boolean = false, fg: Foreground = Foreground(true)) =
+    private fun worker(trigger: RunTrigger, slot: Int = 0, attempt: Int = 0, fresh: Boolean = false, manual: Boolean = false, fg: Foreground = Foreground(true)) =
         TestListenableWorkerBuilder<SyncWorker>(app)
-            .setInputData(SyncWorker.input(jobId, trigger, slot, fresh))
+            .setInputData(SyncWorker.input(jobId, trigger, slot, fresh, manual))
             .setRunAttemptCount(attempt)
             .setForegroundUpdater(fg)
             .build()
@@ -215,6 +215,27 @@ class SyncWorkerRunTest {
         db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Interrupted", startedAt = 3))
         worker(RunTrigger.Resume).doWork()
         assertEquals(2, runs.size)
+    }
+
+    @Test
+    fun a_manual_sync_resumes_with_background_sync_off_and_the_job_paused() = runBlocking {
+        app.container.settings.setBackgroundSync(false)
+        db.jobs().setEnabled(jobId, false)
+        try {
+            // Jamais commencée, automatique : non ; manuelle : oui, et elle reste manuelle.
+            worker(RunTrigger.Resume, fresh = true).doWork()
+            assertEquals(0, runs.size)
+            worker(RunTrigger.Resume, fresh = true, manual = true).doWork()
+            assertEquals(listOf(RunTrigger.Manual), runs)
+            val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Scheduled", state = "Interrupted", startedAt = 3))
+            worker(RunTrigger.Resume).doWork()
+            assertEquals(1, runs.size)
+            db.runs().upsert(db.runs().get(id)!!.copy(trigger = "Manual"))
+            worker(RunTrigger.Resume).doWork()
+            assertEquals(2, runs.size)
+        } finally {
+            app.container.settings.setBackgroundSync(true)
+        }
     }
 
     @Test
