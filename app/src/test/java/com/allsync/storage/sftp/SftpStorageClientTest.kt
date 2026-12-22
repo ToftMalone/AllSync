@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
 import com.allsync.storage.StorageError
+import com.allsync.storage.StorageError.KeyUnusable.Reason
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import com.jcraft.jsch.JSch
@@ -164,7 +165,19 @@ class SftpStorageClientTest {
         val st = storage(auth = StorageAuth.SshKey)
         client(st, StorageSecret.SshKey(pem, "phrase".toCharArray())).testConnection()
         val err = expectError { client(st, StorageSecret.SshKey(pem, "autre".toCharArray())).testConnection() }
-        assertEquals(StorageError.AuthFailed, err)
+        assertEquals(StorageError.KeyUnusable(Reason.PassphraseWrong), err)
+        val missing = expectError { client(st, StorageSecret.SshKey(pem)).testConnection() }
+        assertEquals(StorageError.KeyUnusable(Reason.PassphraseMissing), missing)
+    }
+
+    @Test
+    fun `fichier qui n'est pas une cle privee`() = runBlocking {
+        val kp = KeyPair.genKeyPair(JSch(), KeyPair.RSA, 2048)
+        val pub = ByteArrayOutputStream().also { kp.writePublicKey(it, "moi@pc") }.toByteArray()
+        for (file in listOf(pub, "du texte".toByteArray(), Random(1).nextBytes(300))) {
+            val err = expectError { client(storage(auth = StorageAuth.SshKey), StorageSecret.SshKey(file)).testConnection() }
+            assertEquals(StorageError.KeyUnusable(Reason.NotAPrivateKey), err)
+        }
     }
 
     @Test

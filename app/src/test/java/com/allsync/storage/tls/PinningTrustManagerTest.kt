@@ -53,6 +53,26 @@ class PinningTrustManagerTest {
     }
 
     @Test
+    fun aTrustedCertificateForAnotherNameTellsItsNames() {
+        val ks = java.security.KeyStore.getInstance("PKCS12").apply { load(null, null); setCertificateEntry("ca", cert) }
+        val system = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(ks) }.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+        val trust = PinningTrustManager(null, system)
+        val server = mockwebserver3.MockWebServer().apply { useHttps(TestCertificates.serverContext().socketFactory); start() }
+        try {
+            val http = okhttp3.OkHttpClient.Builder().sslSocketFactory(trust.socketFactory(), trust)
+                .hostnameVerifier(trust.hostnameVerifier { _, _ -> false }).build()
+            val e = runCatching { http.newCall(okhttp3.Request.Builder().url(server.url("/")).build()).execute() }.exceptionOrNull()!!
+            val error = NetErrors.connectionError(e, trust) as StorageError.TlsError
+            assertEquals(listOf("localhost", "127.0.0.1"), error.names)
+        } finally {
+            server.close()
+        }
+        // Un certificat sans aucune adresse n'en invente pas.
+        assertTrue(PinningTrustManager.namesOf(TestCertificates.certificate(TestCertificates.noNameKeystore)).isEmpty())
+    }
+
+    @Test
     fun networkErrorsAreTranslated() {
         assertTrue(NetErrors.connectionError(ConnectException("Connection refused")) is StorageError.Unreachable)
         assertTrue(NetErrors.connectionError(SocketTimeoutException("timeout")) is StorageError.Unreachable)

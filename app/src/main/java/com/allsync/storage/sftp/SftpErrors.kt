@@ -1,11 +1,15 @@
 package com.allsync.storage.sftp
 
 import com.allsync.storage.StorageError
+import com.allsync.storage.StorageError.KeyUnusable.Reason
 import com.allsync.storage.StorageException
+import com.allsync.storage.StorageSecret
 import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchChangedHostKeyException
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.JSchUnknownHostKeyException
+import com.jcraft.jsch.KeyPair
 import com.jcraft.jsch.SftpException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -34,6 +38,30 @@ internal object SftpErrors {
             is JSchException -> ofJschMessage(e.message.orEmpty(), observed, pinned)
             is IOException -> StorageError.Io(e.message)
             else -> StorageError.Io(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Ce qui empêche [key] de servir (fichier qui n'est pas une clé privée, phrase secrète), ou null si elle s'ouvre. */
+    fun ofKey(key: StorageSecret.SshKey): StorageError? {
+        val pair = try {
+            KeyPair.load(JSch(), key.privateKey.copyOf(), null)
+        } catch (e: Exception) {
+            return StorageError.KeyUnusable(Reason.NotAPrivateKey)
+        }
+        try {
+            if (!pair.isEncrypted) return null
+            val pass = key.passphrase?.takeIf { it.isNotEmpty() }?.let { String(it).toByteArray(Charsets.UTF_8) }
+                ?: return StorageError.KeyUnusable(Reason.PassphraseMissing)
+            val opened = try {
+                pair.decrypt(pass)
+            } catch (e: Exception) {
+                false
+            } finally {
+                pass.fill(0)
+            }
+            return if (opened) null else StorageError.KeyUnusable(Reason.PassphraseWrong)
+        } finally {
+            pair.dispose()
         }
     }
 

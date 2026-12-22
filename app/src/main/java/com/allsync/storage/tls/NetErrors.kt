@@ -20,12 +20,13 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * TLS et épinglage. Renvoie null si [e] n'est pas une erreur de ce genre (au client de décider).
  */
 object NetErrors {
-    fun connectionError(e: Throwable): StorageError? {
+    /** [trust] : celui de la connexion, pour nommer les adresses d'un certificat valide mais fait pour une autre. */
+    fun connectionError(e: Throwable, trust: PinningTrustManager? = null): StorageError? {
         if (e is StorageException) return e.error
         pinning(e)?.let { return it }
         return when (e) {
-            is SSLPeerUnverifiedException -> StorageError.TlsError(e.message)
-            is SSLHandshakeException -> StorageError.TlsError(e.message)
+            is SSLPeerUnverifiedException -> StorageError.TlsError(e.message, trust?.otherNames.orEmpty())
+            is SSLHandshakeException -> StorageError.TlsError(e.message, trust?.otherNames.orEmpty())
             is SSLException ->
                 if (causes(e).any { it is CertificateException }) StorageError.TlsError(e.message) else StorageError.Unreachable(e.message)
             is UnknownHostException, is ConnectException, is NoRouteToHostException, is PortUnreachableException,

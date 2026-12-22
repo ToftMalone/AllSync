@@ -39,6 +39,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -514,7 +515,7 @@ class FtpStorageClient(
                 throw e
             } catch (e: IOException) {
                 if (isConnectionLoss(e)) drop()
-                throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$name : ${e.message}"), e)
+                throw StorageException(NetErrors.connectionError(e, trust) ?: StorageError.Io("$name : ${e.message}"), e)
             } catch (e: IllegalArgumentException) {
                 throw StorageException(StorageError.NameNotAllowed(path), e) // chemin refusé (« .. »)
             } catch (e: RuntimeException) {
@@ -592,6 +593,11 @@ class FtpStorageClient(
             try {
                 if (c.isConnected) c.disconnect()
             } catch (_: IOException) {
+            }
+            // `AUTH TLS` refusé (« 500 not understood ») : le serveur répond, il ne sait juste pas chiffrer. Une poignée de main
+            // ratée, elle, vient après un accord (234). Jamais de repli en clair.
+            if (c is FTPSClient && e is SSLException && c.replyCode in 400..599 && c.replyCode != 421) {
+                throw StorageException(StorageError.TlsError(StorageError.TlsError.UNSUPPORTED), e)
             }
             throw e
         }
@@ -671,7 +677,7 @@ class FtpStorageClient(
         private fun <T> map(block: () -> T): T = try {
             block()
         } catch (e: IOException) {
-            throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$path : ${e.message}"), e)
+            throw StorageException(NetErrors.connectionError(e, trust) ?: StorageError.Io("$path : ${e.message}"), e)
         }
 
         override fun read(): Int {
@@ -708,7 +714,7 @@ class FtpStorageClient(
                 c.completePendingCommand()
             } catch (e: IOException) {
                 drop()
-                throw StorageException(NetErrors.connectionError(e) ?: StorageError.Io("$path : ${e.message}"), e)
+                throw StorageException(NetErrors.connectionError(e, trust) ?: StorageError.Io("$path : ${e.message}"), e)
             } finally {
                 streamOpen = false
             }

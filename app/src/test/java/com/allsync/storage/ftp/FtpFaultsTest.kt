@@ -314,6 +314,19 @@ class FtpsDataChannelIdentityTest {
     }
 
     @Test
+    fun `serveur sans TLS - dit comme tel, sans repli en clair`() = runBlocking {
+        TestFtpServer(TestFtpServer.Tls.None).use { server ->
+            val storage = Storage(
+                id = 1, type = StorageType.FTP, name = "FTP", host = "127.0.0.1", port = server.port, username = TestFtpServer.USER,
+                secure = true, auth = StorageAuth.Password,
+            )
+            FtpStorageClient(storage, StorageSecret.Password(TestFtpServer.PASSWORD.toCharArray())).use { c ->
+                assertEquals(StorageError.TlsError(StorageError.TlsError.UNSUPPORTED), expectFtp { c.testConnection() })
+            }
+        }
+    }
+
+    @Test
     fun `certificat d'un autre domaine - refuse avant le premier octet`() = check(TestCertificates.noNameKeystore) { c, server ->
         File(server.root, "f").writeText("secret")
         assertTrue(expectFtp { c.list("/") } is StorageError.TlsError)

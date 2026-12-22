@@ -42,6 +42,14 @@ class PinningTrustManager(
     var acceptedByPin: Boolean = false
         private set
 
+    /**
+     * Le dernier certificat était reconnu mais fait pour d'autres adresses : lesquelles (« nas.exemple.fr »). Vide sinon.
+     * Pour le dire à l'utilisateur, jamais pour accepter.
+     */
+    @Volatile
+    var otherNames: List<String> = emptyList()
+        private set
+
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =
         throw CertificateException("Pas de certificat client")
 
@@ -75,7 +83,9 @@ class PinningTrustManager(
      * nom valide : c'est l'empreinte qui l'identifie).
      */
     fun hostnameVerifier(fallback: HostnameVerifier): HostnameVerifier = HostnameVerifier { host, session ->
-        if (pinned != null && sessionFingerprint(session) == pinned) true else fallback.verify(host, session)
+        val ok = pinned != null && sessionFingerprint(session) == pinned || fallback.verify(host, session)
+        otherNames = if (ok) emptyList() else runCatching { namesOf(session?.peerCertificates?.firstOrNull()) }.getOrDefault(emptyList())
+        ok
     }
 
     companion object {
@@ -91,6 +101,17 @@ class PinningTrustManager(
 
         fun sessionFingerprint(session: SSLSession?): String? =
             (session?.peerCertificates?.firstOrNull() as? X509Certificate)?.let(::fingerprint)
+
+        /** Adresses pour lesquelles le certificat est fait : noms DNS et adresses IP de son « subjectAltName ». */
+        internal fun namesOf(cert: java.security.cert.Certificate?): List<String> =
+            (cert as? X509Certificate)?.subjectAlternativeNames.orEmpty()
+                .filter { it.size >= 2 && (it[0] == SAN_DNS || it[0] == SAN_IP) }
+                .mapNotNull { (it[1] as? String)?.trim()?.takeIf(String::isNotEmpty) }
+                .distinct().take(MAX_NAMES)
+
+        private const val SAN_DNS = 2
+        private const val SAN_IP = 7
+        private const val MAX_NAMES = 10
 
         fun systemTrustManager(): X509TrustManager {
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())

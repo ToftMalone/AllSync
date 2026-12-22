@@ -176,7 +176,11 @@ class SftpStorageClient(
         } catch (e: StorageException) {
             throw e
         } catch (e: Exception) {
-            throw StorageException(SftpErrors.ofSession(e, hostKeys.observed, storage.pinnedFingerprint), e)
+            val error = SftpErrors.ofSession(e, hostKeys.observed, storage.pinnedFingerprint)
+            // Seulement après un refus : ouvrir une clé protégée est lent (bcrypt), inutile à chaque connexion.
+            val key = secret as? StorageSecret.SshKey
+            val unusable = if (error == StorageError.AuthFailed && key != null) SftpErrors.ofKey(key) else null
+            throw StorageException(unusable ?: error, e)
         }
     }
 

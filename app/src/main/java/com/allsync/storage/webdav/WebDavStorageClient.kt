@@ -600,7 +600,7 @@ class WebDavStorageClient(
         } catch (e: StorageException) {
             throw e
         } catch (e: IOException) {
-            throw StorageException(NetErrors.connectionError(e) ?: NetErrors.io(e), e)
+            throw StorageException(NetErrors.connectionError(e, trust) ?: NetErrors.io(e), e)
         } catch (e: org.xml.sax.SAXException) {
             throw StorageException(StorageError.Protocol("XML illisible ($name) : ${e.message}"), e)
         }
