@@ -72,6 +72,31 @@ class PinningTrustManagerTest {
         assertTrue(PinningTrustManager.namesOf(TestCertificates.certificate(TestCertificates.noNameKeystore)).isEmpty())
     }
 
+    /** Nom à deux adresses dont l'IPv6 ne répond pas : OkHttp lance l'échec IPv6 et range celui du certificat à côté. */
+    @Test
+    fun aDeadIpv6AddressDoesNotHideTheCertificateProblem() {
+        val ks = java.security.KeyStore.getInstance("PKCS12").apply { load(null, null); setCertificateEntry("ca", cert) }
+        val system = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(ks) }.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+        val v4 = java.net.InetAddress.getByName("127.0.0.1")
+        val server = mockwebserver3.MockWebServer().apply { useHttps(TestCertificates.serverContext().socketFactory); start(v4, 0) }
+        fun errorWith(trust: PinningTrustManager): StorageError? {
+            val http = okhttp3.OkHttpClient.Builder().sslSocketFactory(trust.socketFactory(), trust)
+                .proxy(java.net.Proxy.NO_PROXY).dns { listOf(java.net.InetAddress.getByName("::1"), v4) }
+                .hostnameVerifier(trust.hostnameVerifier { _, _ -> false }).build()
+            val url = "https://nas.test:${server.port}/"
+            val e = runCatching { http.newCall(okhttp3.Request.Builder().url(url).build()).execute() }.exceptionOrNull()!!
+            return NetErrors.connectionError(e, trust)
+        }
+        try {
+            assertEquals(StorageError.FingerprintUnknown(fp), errorWith(PinningTrustManager(null)))
+            val named = errorWith(PinningTrustManager(null, system))
+            assertEquals(listOf("localhost", "127.0.0.1"), (named as? StorageError.TlsError)?.names)
+        } finally {
+            server.close()
+        }
+    }
+
     @Test
     fun networkErrorsAreTranslated() {
         assertTrue(NetErrors.connectionError(ConnectException("Connection refused")) is StorageError.Unreachable)

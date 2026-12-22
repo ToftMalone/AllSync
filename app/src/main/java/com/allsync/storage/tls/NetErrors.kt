@@ -24,6 +24,12 @@ object NetErrors {
     fun connectionError(e: Throwable, trust: PinningTrustManager? = null): StorageError? {
         if (e is StorageException) return e.error
         pinning(e)?.let { return it }
+        // Serveur à plusieurs adresses (IPv6 et IPv4) : OkHttp lance le premier échec et range les autres dans
+        // `suppressed`. Une adresse qui ne répond pas ne doit pas cacher le certificat refusé à une autre.
+        if (e is SocketException || e is SocketTimeoutException) {
+            e.suppressed.firstOrNull { pinning(it) != null || it is SSLPeerUnverifiedException || it is SSLHandshakeException }
+                ?.let { return connectionError(it, trust) }
+        }
         return when (e) {
             is SSLPeerUnverifiedException -> StorageError.TlsError(e.message, trust?.otherNames.orEmpty())
             is SSLHandshakeException -> StorageError.TlsError(e.message, trust?.otherNames.orEmpty())
