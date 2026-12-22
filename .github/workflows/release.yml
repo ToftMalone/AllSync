@@ -1,18 +1,20 @@
 name: Release
 
 # Construit l'APK signé et publie une release GitHub avec l'APK en pièce jointe, quand :
-#  - un tag « vX.Y » est poussé, ou
-#  - le fichier .github/release-version change (son contenu est le tag à créer, ex. « v0.1 »).
+#  - un tag « vX.Y » est poussé sur un commit de main, ou
+#  - le fichier .github/release-version change sur main (son contenu est le tag à créer, ex. « v0.1 »), ou
+#  - on la lance à la main, sur main.
+# Jamais depuis une autre branche : le job « origine » arrête tout avant le premier test.
 #
 # Secrets requis (Settings > Secrets and variables > Actions) :
 #  KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 #
-# Trois jobs : les tests, la construction (APK non signé, sans aucun secret), puis la publication, seule à pouvoir écrire
+# Puis trois jobs : les tests, la construction (APK non signé, sans aucun secret), puis la publication, seule à pouvoir écrire
 # dans le dépôt. La clé n'est donnée qu'à l'étape qui signe : ni Gradle, ni les dépendances, ni une action ne la voient.
 on:
   push:
     tags: ['v*']
-    branches: ['**']
+    branches: ['main']
     paths: ['.github/release-version']
   workflow_dispatch:
 
@@ -20,10 +22,33 @@ permissions:
   contents: read
 
 jobs:
+  origine:
+    runs-on: ubuntu-latest
+    steps:
+      # Tout l'historique de main, pour savoir si le commit du tag en fait partie.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Vérifier que la release vient de main
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          case "$REF" in
+            refs/heads/main) ;;
+            refs/tags/v*) ;;
+            *) echo "::error::Une release ne part que de main (ici : $REF)"; exit 1 ;;
+          esac
+          git merge-base --is-ancestor "$SHA^{commit}" refs/remotes/origin/main || { echo "::error::Ce commit n'est pas sur main"; exit 1; }
+
   tests:
+    needs: origine
     uses: ./.github/workflows/tests.yml
 
   build:
+    needs: origine
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.name }}
