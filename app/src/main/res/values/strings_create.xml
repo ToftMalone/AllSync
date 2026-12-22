@@ -30,9 +30,11 @@
     <string name="create_remote_plain">le dossier distant</string>
     <string name="create_remote_de">du dossier distant</string>
     <!-- %1$s = « du NAS » -->
-    <string name="create_warning_send_mirror">Ce qui n’est pas sur le téléphone sera supprimé %1$s. Les anciennes versions restent dans .allsync/.</string>
+    <string name="create_warning_send_mirror">Ce qui n’est pas sur le téléphone sera supprimé %1$s. Les anciennes versions restent 30\u00A0jours dans .allsync/.</string>
+    <string name="create_warning_send_mirror_none">Ce qui n’est pas sur le téléphone sera supprimé %1$s, sans pouvoir être récupéré\u202F: ce job ne garde aucune ancienne version.</string>
     <!-- %1$s = « le NAS » -->
-    <string name="create_warning_receive_mirror">Ce qui n’est pas sur %1$s sera supprimé du téléphone. Les anciennes versions restent dans .allsync/.</string>
+    <string name="create_warning_receive_mirror">Ce qui n’est pas sur %1$s sera supprimé du téléphone. Les anciennes versions restent 30\u00A0jours dans .allsync/.</string>
+    <string name="create_warning_receive_mirror_none">Ce qui n’est pas sur %1$s sera supprimé du téléphone, sans pouvoir être récupéré\u202F: ce job ne garde aucune ancienne version.</string>
     <!-- %1$s = « le NAS » -->
     <string name="create_warning_send_then_delete">Chaque fichier est supprimé du téléphone une fois sa copie sur %1$s vérifiée. S’il y en a déjà une autre version, rien n’est supprimé.</string>
     <!-- %1$s = « du NAS » -->
@@ -78,6 +80,10 @@
         <item quantity="many">%1$d\u00A0versions dans .allsync/</item>
         <item quantity="other">%1$d\u00A0versions dans .allsync/</item>
     </plurals>
+    <!-- Sous le nombre de versions : où elles sont, puis jusqu’à quand ; ou ce que « aucune » veut dire -->
+    <string name="create_versions_expire">%1$s, supprimées au bout de 30\u00A0jours.</string>
+    <string name="create_versions_none_replaced">Un fichier remplacé par la synchro ne pourra pas être récupéré.</string>
+    <string name="create_versions_none_deleted">Un fichier remplacé ou supprimé par la synchro ne pourra pas être récupéré.</string>
     <!-- %1$s = « du NAS » -->
     <string name="create_versions_where_remote">Dans le dossier .allsync/ %1$s</string>
     <string name="create_versions_where_phone">Dans le dossier .allsync/ du téléphone</string>

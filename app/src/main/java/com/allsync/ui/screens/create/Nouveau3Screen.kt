@@ -215,7 +215,12 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             ) {
                 Text(versionsLabel(options.keepVersions), style = gs(22, 28, 500, tnum = true), color = cs.onSurface)
                 Text(
-                    versionsWhere(draft.method, remote), Modifier.padding(top = 2.dp),
+                    when {
+                        options.keepVersions > 0 -> stringResource(R.string.create_versions_expire, versionsWhere(draft.method, remote))
+                        draft.method.canDelete && !draft.method.deletesAfterTransfer -> stringResource(R.string.create_versions_none_deleted)
+                        else -> stringResource(R.string.create_versions_none_replaced)
+                    },
+                    Modifier.padding(top = 2.dp),
                     style = rf(13, 18), color = cs.onSurfaceVariant,
                 )
                 val slider = remember { SliderState(options.keepVersions.toFloat(), MAX_VERSIONS - 1, 0f..MAX_VERSIONS.toFloat()) }

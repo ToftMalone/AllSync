@@ -163,7 +163,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                     if (shown != null) {
                         var hiddenBelow by remember { mutableFloatStateOf(0f) }
                         DeletionWarning(
-                            deletionWarning(shown, remoteName),
+                            deletionWarning(shown, remoteName, draft.options.keepVersions),
                             Modifier.padding(top = 8.dp).onGloballyPositioned {
                                 val page = it.findRootCoordinates().size.height
                                 hiddenBelow = it.positionInRoot().y + it.size.height + bottomBar - page
@@ -287,12 +287,15 @@ private fun MethodGroupLabel(text: String, modifier: Modifier = Modifier) {
  * perd chaque fichier une fois sa copie vérifiée (« … puis supprimer »). [remoteName] : nom du stockage distant choisi.
  */
 @Composable
-private fun deletionWarning(method: SyncMethod, remoteName: String?): String {
+private fun deletionWarning(method: SyncMethod, remoteName: String?, keepVersions: Int): String {
     val plain = remoteName?.let { storageRef(it) } ?: stringResource(R.string.create_remote_plain)
     val de = remoteName?.let { storageRef(it, NameForm.De) } ?: stringResource(R.string.create_remote_de)
+    val none = keepVersions <= 0
     return when (method) {
-        SyncMethod.SendMirror -> stringResource(R.string.create_warning_send_mirror, de)
-        SyncMethod.ReceiveMirror -> stringResource(R.string.create_warning_receive_mirror, plain)
+        SyncMethod.SendMirror ->
+            stringResource(if (none) R.string.create_warning_send_mirror_none else R.string.create_warning_send_mirror, de)
+        SyncMethod.ReceiveMirror ->
+            stringResource(if (none) R.string.create_warning_receive_mirror_none else R.string.create_warning_receive_mirror, plain)
         SyncMethod.SendThenDelete -> stringResource(R.string.create_warning_send_then_delete, plain)
         SyncMethod.ReceiveThenDelete -> stringResource(R.string.create_warning_receive_then_delete, de)
         else -> ""
