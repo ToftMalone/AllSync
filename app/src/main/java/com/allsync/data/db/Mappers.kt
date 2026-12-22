@@ -21,6 +21,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.keepingPin
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.JobInvalidReason
@@ -74,7 +75,7 @@ fun StorageEntity.toModel(): Storage {
 /**
  * La ligne à enregistrer pour [this], en gardant de [existing] ce que le formulaire ne connaît pas (joignabilité,
  * espace, position). Si l'adresse change (type, hôte, port, partage, utilisateur), l'état de joignabilité et
- * l'empreinte épinglée repartent de zéro.
+ * l'empreinte épinglée repartent de zéro (sauf l'empreinte SFTP, voir [keepingPin]).
  */
 fun Storage.toEntity(existing: StorageEntity?, position: Int, now: Long): StorageEntity {
     val sameTarget = existing != null && existing.type == type.name && existing.host == host &&
@@ -93,7 +94,7 @@ fun Storage.toEntity(existing: StorageEntity?, position: Int, now: Long): Storag
         implicitTls = implicitTls,
         passiveMode = passiveMode,
         auth = auth.name,
-        pinnedFingerprint = pinnedFingerprint ?: keep?.pinnedFingerprint,
+        pinnedFingerprint = keepingPin(existing?.toModel()).pinnedFingerprint ?: keep?.pinnedFingerprint,
         freeBytes = keep?.freeBytes ?: freeBytes,
         totalBytes = keep?.totalBytes ?: totalBytes,
         status = keep?.status ?: StorageStatus.Unknown.name,

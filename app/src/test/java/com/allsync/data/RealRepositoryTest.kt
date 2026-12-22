@@ -1,5 +1,9 @@
 package com.allsync.data
 
+import org.junit.Assert.assertNull
+import com.allsync.data.db.toEntity
+import com.allsync.data.model.StorageTestResult
+import com.allsync.data.model.StorageAuth
 import org.robolectric.RuntimeEnvironment
 import android.app.Application
 import com.allsync.data.config.ConfigTransfer
@@ -348,6 +352,49 @@ class RealRepositoryTest {
         assertEquals(1, db.fileStates().forJob(jobId).size)
         repo.saveStorage(saved.copy(share = "autre")) // autre partage : premier passage, rien ne passe pour supprimé
         assertTrue(db.fileStates().forJob(jobId).isEmpty())
+    }
+
+    @Test
+    fun `le mot de passe garde n'est jamais donne a un autre serveur`() = runBlocking {
+        await { repo.storages.first { it.isNotEmpty() } }
+        val old = StorageSecret.Password("secret".toCharArray())
+        val nas = Storage(0, StorageType.FTP, "NAS", host = "nas", port = 21, username = "moi", secure = true, auth = StorageAuth.Password)
+        val id = repo.saveStorage(nas, old)
+        suspend fun saved() = db.storages().get(id)!!.toModel()
+        // Même serveur : le coffre sert encore.
+        for (s in listOf(saved().copy(host = " NAS "), saved().copy(port = 2121), saved().copy(share = "x"), saved().copy(name = "Autre nom"))) {
+            assertTrue("$s", repo.testStorage(s) is StorageTestResult.Ok)
+        }
+        repo.saveStorage(saved().copy(name = "Mon NAS", port = 2121))
+        assertEquals(old, secrets.get(id))
+        val others = listOf(saved().copy(host = "pirate"), saved().copy(type = StorageType.SFTP), saved().copy(secure = false))
+        for (s in others) {
+            assertEquals("$s", StorageTestResult.RetypeSecret, repo.testStorage(s))
+            assertTrue("$s", repo.testStorage(s, StorageSecret.Password("autre".toCharArray())) is StorageTestResult.Ok)
+        }
+        assertEquals(old, secrets.get(id)) // tester n'efface rien
+        for (s in others) {
+            secrets.put(id, old)
+            db.storages().upsert(nas.copy(id = id).toEntity(null, 1, 1))
+            repo.saveStorage(s)
+            assertNull("$s", secrets.get(id))
+        }
+        // Avec le mot de passe retapé : c'est lui qui est gardé.
+        val typed = StorageSecret.Password("nouveau".toCharArray())
+        repo.saveStorage(saved().copy(host = "nas2"), typed)
+        assertEquals(typed, secrets.get(id))
+    }
+
+    @Test
+    fun `SFTP a une nouvelle adresse garde l'empreinte acceptee`() = runBlocking {
+        val nas = Storage(0, StorageType.SFTP, "NAS", host = "nas", username = "moi", auth = StorageAuth.Password, pinnedFingerprint = "SHA256:abc")
+        val id = repo.saveStorage(nas, StorageSecret.Password("a".toCharArray()))
+        val edited = db.storages().get(id)!!.toModel().copy(host = "nas2", pinnedFingerprint = null)
+        repo.saveStorage(edited, StorageSecret.Password("a".toCharArray()))
+        assertEquals("SHA256:abc", db.storages().get(id)!!.pinnedFingerprint)
+        // Un autre type n'hérite pas de l'empreinte d'une clé SSH.
+        repo.saveStorage(edited.copy(type = StorageType.WEBDAV), StorageSecret.Password("a".toCharArray()))
+        assertNull(db.storages().get(id)!!.pinnedFingerprint)
     }
 
     @Test

@@ -89,3 +89,14 @@ fun Storage.needsSecretAgain(saved: Storage): Boolean =
         type != saved.type || !host.orEmpty().trim().equals(saved.host.orEmpty().trim(), ignoreCase = true) ||
             saved.secure && !secure
         )
+
+/**
+ * SFTP : le stockage modifié sans empreinte garde celle de [saved], même si l'hôte a changé. C'est le même NAS à une
+ * nouvelle adresse, ou un autre serveur : « Tester » le dit alors (identité changée), au lieu d'un premier contact.
+ */
+fun Storage.keepingPin(saved: Storage?): Storage =
+    if (pinnedFingerprint == null && saved?.pinnedFingerprint != null && type == StorageType.SFTP && saved.type == type) {
+        copy(pinnedFingerprint = saved.pinnedFingerprint)
+    } else {
+        this
+    }

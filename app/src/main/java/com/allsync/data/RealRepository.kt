@@ -33,6 +33,8 @@ import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.keepingPin
+import com.allsync.data.model.needsSecretAgain
 import com.allsync.data.model.SyncRun
 import com.allsync.discovery.DeviceDiscovery
 import com.allsync.exec.RunRegistry
@@ -233,6 +235,25 @@ class RealRepository(
     override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long = toTheEnd {
         val dao = db.storages()
         val existing = if (storage.id != 0L) dao.get(storage.id) else null
+        // Autre serveur, ou connexion devenue claire : l'ancien secret part avant que la nouvelle adresse soit écrite, une
+        // synchro ne doit jamais trouver les deux ensemble. Sans nouveau secret, il sera redemandé.
+        if (existing != null && storage.needsSecretAgain(existing.toModel())) {
+            val old = secrets.get(existing.id)
+            secrets.delete(existing.id)
+            if (secrets.get(existing.id) != null) throw IOException("ancien secret non effacé")
+            try {
+                return@toTheEnd writeStorage(storage, existing, secret)
+            } catch (e: Exception) {
+                // Rien n'a changé si l'adresse n'a pas pu être écrite : le stockage d'avant retrouve son secret.
+                if (old != null && dao.get(existing.id) == existing) runCatching { secrets.put(existing.id, old) }
+                throw e
+            }
+        }
+        writeStorage(storage, existing, secret)
+    }
+
+    private suspend fun writeStorage(storage: Storage, existing: StorageEntity?, secret: StorageSecret?): Long {
+        val dao = db.storages()
         val entity = storage.toEntity(existing, dao.nextPosition(), nowMs())
         if (existing != null && existing.targetDiffers(entity)) {
             // Autre serveur, partage ou compte : ce que les jobs savaient des fichiers ne vaut plus (sinon la prochaine
@@ -261,7 +282,7 @@ class RealRepository(
             }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
-        id
+        return id
     }
 
     /** Arrête la synchro du job si elle tourne et attend qu'elle ait fini d'écrire (30 s au plus). */
@@ -296,8 +317,12 @@ class RealRepository(
     override suspend fun testStorage(storage: Storage, secret: StorageSecret?): StorageTestResult =
         withContext(Dispatchers.IO) {
             try {
+                val before = if (storage.id != 0L) db.storages().get(storage.id)?.toModel() else null
+                if (secret == null && before != null && storage.needsSecretAgain(before)) {
+                    return@withContext StorageTestResult.RetypeSecret
+                }
                 DigestMemory.forget(storage.id) // test demandé par l'utilisateur : le serveur a pu passer de Digest à Basic
-                clients.create(storage, secret).use { c ->
+                clients.create(storage.keepingPin(before), secret).use { c ->
                     val info = c.testConnection()
                     // Seulement si c'est bien le stockage enregistré qui a été testé (pas une modification pas encore
                     // enregistrée : autre adresse, nouveau mot de passe), sinon ses alertes disparaîtraient à tort.
