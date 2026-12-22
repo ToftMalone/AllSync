@@ -108,7 +108,7 @@ fun ConflictCard(
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            AnimatedVisibility(!expanded, enter = fadeIn(), exit = fadeOut()) { StateChip(conflict.choice, source, destination) }
+            AnimatedVisibility(!expanded, enter = fadeIn(), exit = fadeOut()) { StateChip(conflict, source, destination) }
         }
         AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Column {
@@ -120,7 +120,7 @@ fun ConflictCard(
                     VersionCard(source, conflict.local, newer == Side.Local, Modifier.weight(1f).fillMaxHeight())
                     VersionCard(destination, conflict.remote, newer == Side.Remote, Modifier.weight(1f).fillMaxHeight())
                 }
-                ChoiceGroup(conflict.choice, source.name, destination.name, onChoose, Modifier.padding(top = 12.dp))
+                ChoiceGroup(conflict, source.name, destination.name, onChoose, Modifier.padding(top = 12.dp))
             }
         }
     }
@@ -143,10 +143,13 @@ private fun reasonText(reason: ConflictReason, destinationName: String): String 
     ConflictReason.DeletedOnOneSide -> stringResource(R.string.contenu_conflict_deleted)
 }
 
-/** « À trancher » tant que rien n'est choisi, puis la version gardée. */
+/** « À trancher » tant que rien n'est choisi, puis la version gardée, ou « Supprimer » si c'est celle qui n'existe plus. */
 @Composable
-private fun StateChip(choice: ConflictChoice?, source: ConflictSide, destination: ConflictSide) {
-    val (text, bg, fg) = when (choice) {
+private fun StateChip(conflict: Conflict, source: ConflictSide, destination: ConflictSide) {
+    val choice = conflict.choice
+    val (text, bg, fg) = if (conflict.deletesWith(choice)) {
+        Triple(stringResource(R.string.contenu_conflict_delete), cs.errorContainer, cs.onErrorContainer)
+    } else when (choice) {
         null -> Triple(stringResource(R.string.contenu_conflict_unresolved), cs.errorContainer, cs.onErrorContainer)
         ConflictChoice.Local -> Triple(source.name, cs.surfaceContainerLowest, cs.onSurface)
         ConflictChoice.Remote -> Triple(destination.name, cs.surfaceContainerLowest, cs.onSurface)
@@ -177,10 +180,13 @@ private fun VersionCard(side: ConflictSide, version: FileVersion?, newer: Boolea
     }
 }
 
-/** Groupe connecté « Version à garder » : trois boutons de 44 dp joints par 2 dp, coins 22 aux extrémités. */
+/**
+ * Groupe connecté « Version à garder » : trois boutons de 44 dp joints par 2 dp, coins 22 aux extrémités. Le côté où le
+ * fichier a été supprimé s'appelle « Supprimer », en rouge : c'est ce que le choisir fait à l'autre version.
+ */
 @Composable
 private fun ChoiceGroup(
-    choice: ConflictChoice?,
+    conflict: Conflict,
     sourceName: String,
     destinationName: String,
     onChoose: (ConflictChoice) -> Unit,
@@ -197,7 +203,11 @@ private fun ChoiceGroup(
             ConflictChoice.Both to stringResource(R.string.contenu_conflict_keep_both),
         )
         options.forEachIndexed { i, (option, label) ->
-            ChoiceButton(label, choice == option, connectedShape(i, options.size), Modifier.weight(1f)) { onChoose(option) }
+            val deletes = conflict.deletesWith(option)
+            ChoiceButton(
+                if (deletes) stringResource(R.string.contenu_conflict_delete) else label,
+                conflict.choice == option, deletes, connectedShape(i, options.size), Modifier.weight(1f),
+            ) { onChoose(option) }
         }
     }
 }
@@ -209,11 +219,18 @@ private fun connectedShape(index: Int, count: Int): Shape = when (index) {
 }
 
 @Composable
-private fun ChoiceButton(label: String, selected: Boolean, shape: Shape, modifier: Modifier, onClick: () -> Unit) {
+private fun ChoiceButton(label: String, selected: Boolean, deletes: Boolean, shape: Shape, modifier: Modifier, onClick: () -> Unit) {
     val haptics = AllSyncTheme.haptics
     val spec = tween<Color>(250, easing = Motion.Emphasized)
-    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerLowest, spec, label = "choiceBg")
-    val fg by animateColorAsState(if (selected) cs.onPrimary else cs.onSurface, spec, label = "choiceFg")
+    val bg by animateColorAsState(if (!selected) cs.surfaceContainerLowest else if (deletes) cs.error else cs.primary, spec, label = "choiceBg")
+    val fg by animateColorAsState(
+        when {
+            deletes -> if (selected) cs.onError else cs.error
+            selected -> cs.onPrimary
+            else -> cs.onSurface
+        },
+        spec, label = "choiceFg",
+    )
     Box(
         modifier
             .height(44.dp)

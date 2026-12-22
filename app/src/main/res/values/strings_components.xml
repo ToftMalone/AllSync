@@ -32,6 +32,8 @@
     <string name="contenu_conflict_renamed">Renommé sur %1$s</string>
     <string name="contenu_conflict_deleted">Supprimé d’un côté, modifié de l’autre</string>
     <string name="contenu_conflict_unresolved">À trancher</string>
+    <!-- À la place du nom d’un stockage où le fichier a été supprimé : le garder ainsi supprime l’autre version -->
+    <string name="contenu_conflict_delete">Supprimer</string>
     <string name="contenu_conflict_keep_both">Les deux</string>
     <string name="contenu_conflict_missing">Supprimé</string>
     <string name="contenu_conflict_newer">%1$s · plus récent</string>

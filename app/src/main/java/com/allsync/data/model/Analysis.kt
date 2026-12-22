@@ -42,6 +42,13 @@ data class Conflict(
 ) {
     val kind: FileKind get() = FileKind.of(fileName)
 
+    /** Garder la version de ce côté-là supprime le fichier en face : il a été supprimé de ce côté. */
+    fun deletesWith(choice: ConflictChoice?): Boolean = reason == ConflictReason.DeletedOnOneSide && when (choice) {
+        ConflictChoice.Local -> local == null
+        ConflictChoice.Remote -> remote == null
+        ConflictChoice.Both, null -> false
+    }
+
     /** Le côté le plus récent, null si égalité ou version manquante. */
     val newerSide: Side?
         get() {
@@ -82,6 +89,17 @@ data class Analysis(
     val emptiedSides: Set<Side> = emptySet(),
 ) {
     val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
+
+    /** Tout ce qui sera supprimé sur le stockage distant, conflits tranchés pour une version supprimée compris. */
+    val allDeletionsOnRemote: Int get() =
+        toDeleteOnRemote + conflicts.count { it.choice == ConflictChoice.Local && it.deletesWith(it.choice) }
+
+    /** Tout ce qui sera supprimé sur le téléphone, conflits tranchés pour une version supprimée compris. */
+    val allDeletionsOnLocal: Int get() =
+        toDeleteOnLocal + conflicts.count { it.choice == ConflictChoice.Remote && it.deletesWith(it.choice) }
+
+    /** Fichiers que [choice], appliqué aux conflits encore à trancher, ferait supprimer. */
+    fun deletionsIfAll(choice: ConflictChoice): Int = conflicts.count { it.choice == null && it.deletesWith(choice) }
 
     /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à supprimer, conflits tranchés. */
     val filesToSync: Int get() = toCopy + toDelete + conflicts.count { it.choice != null }

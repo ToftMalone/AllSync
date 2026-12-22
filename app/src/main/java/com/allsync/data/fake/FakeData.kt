@@ -18,6 +18,7 @@ import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.Side
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
@@ -199,7 +200,9 @@ internal object FakeData {
     val documentsPlan = RunPlan(sentShare = 152f / 296f, sentFileBytes = 312 * MO / 152, receivedFileBytes = 96 * MO / 144, unchanged = 952)
 
     /** Analyse de la maquette (job Photos) : 128 à copier, 2 conflits, 5 ignorés, 4 010 identiques, 6 s. */
-    fun analysis(jobId: Long, now: LocalDateTime): Analysis {
+    /** [FakeScenario.AllGood] : en plus, des suppressions prévues et un fichier supprimé d'un côté, modifié de l'autre. */
+    fun analysis(jobId: Long, now: LocalDateTime, scenario: FakeScenario = FakeScenario.Step1): Analysis {
+        val deletions = scenario == FakeScenario.AllGood
         val yesterday = now.toLocalDate().minusDays(1)
         val fiveDaysAgo = now.toLocalDate().minusDays(5)
         return Analysis(
@@ -219,9 +222,19 @@ internal object FakeData {
                     local = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
                     remote = FileVersion(fiveDaysAgo.atTime(10, 5), 48 * MO),
                 ),
-            ),
+            ) + if (deletions) listOf(
+                Conflict(
+                    3, "Facture_2026.pdf", ConflictReason.DeletedOnOneSide,
+                    local = FileVersion(yesterday.atTime(9, 30), 310 * KO), remote = null,
+                ),
+            ) else emptyList(),
             ignored = 5,
             identical = 4_010,
+            toDeleteOnRemote = if (deletions) 14 else 0,
+            toDeleteOnLocal = if (deletions) 3 else 0,
+            createdAt = now,
+            // Une photothèque vidée sur le NAS, à confirmer.
+            emptiedSides = if (scenario == FakeScenario.Warning) setOf(Side.Remote) else emptySet(),
         )
     }
 

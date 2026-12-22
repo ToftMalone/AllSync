@@ -100,10 +100,12 @@
     <string name="sync_day_yesterday">Hier, %1$s</string>
     <string name="sync_day_date">%1$s, %2$s</string>
     <string name="sync_outcome_success">%1$s · réussie</string>
+    <string name="sync_outcome_incomplete">%1$s · incomplète</string>
     <string name="sync_outcome_conflicts">%1$s · avec conflits</string>
     <string name="sync_outcome_failed">%1$s · en échec</string>
     <!-- Sous un échec du garde-fou de suppression massive -->
     <string name="sync_deletions_hint">Rien n’a été supprimé. AllSync s’arrête quand une synchro supprimerait une grande partie d’un dossier. Touche «\u00A0Analyser\u00A0» pour voir ces suppressions, puis «\u00A0Synchroniser\u00A0» si elles sont voulues.</string>
+    <string name="sync_emptied_hint">Rien n’a été supprimé. Ce dossier contenait des fichiers et il est maintenant vide. Touche «\u00A0Analyser\u00A0» pour vérifier, puis «\u00A0Synchroniser\u00A0» si c’est voulu.</string>
     <string name="sync_analyze">Analyser</string>
     <string name="sync_menu_duplicate">Dupliquer</string>
     <string name="sync_menu_disable">Désactiver</string>
@@ -204,6 +206,18 @@
     <string name="sync_row_ignored_sub">Exclus par les filtres du job</string>
     <string name="sync_no_conflict">Aucun conflit</string>
     <string name="sync_rule_all_conflicts">Règle pour tous les conflits</string>
+    <!-- « Garder la version du NAS : supprime 3 fichiers du téléphone » -->
+    <plurals name="sync_rule_keep_deletes">
+        <item quantity="one">Garder la version %1$s\u202F: supprime %2$s\u00A0fichier %3$s</item>
+        <item quantity="many">Garder la version %1$s\u202F: supprime %2$s\u00A0fichiers %3$s</item>
+        <item quantity="other">Garder la version %1$s\u202F: supprime %2$s\u00A0fichiers %3$s</item>
+    </plurals>
+    <!-- Analyse de plus de 10 min, ou réglages changés : elle vient d’être refaite -->
+    <string name="sync_analysis_renewed">L’analyse n’était plus à jour\u202F: elle vient d’être refaite. Vérifie-la de nouveau avant de synchroniser.</string>
+    <!-- %1$s = dossier, %2$s = « le NAS » -->
+    <string name="sync_analysis_emptied">Le dossier %1$s est maintenant vide sur %2$s. Vérifie que c’est voulu avant de synchroniser.</string>
+    <!-- Rien à copier ni à supprimer, mais un dossier vidé à confirmer -->
+    <string name="sync_sync">Synchroniser</string>
     <string name="sync_rule_keep">Garder la version %1$s</string>
     <string name="sync_done_title_failed">Synchro échouée</string>
     <string name="sync_done_title_conflicts">Conflits à trancher</string>

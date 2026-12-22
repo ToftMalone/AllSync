@@ -10,6 +10,7 @@ import com.allsync.data.model.FileError
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.PermissionState
 import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.needsSecretAgain
 import com.allsync.data.model.StorageTestResult
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
@@ -70,7 +71,7 @@ class FakeRepository(
     private val clock: () -> LocalDateTime = AppClock::now,
     private val tickMillis: Long = 1_000L,
     startDocumentsRun: Boolean = true,
-    scenario: FakeScenario = FakeScenario.Step1,
+    private val scenario: FakeScenario = FakeScenario.Step1,
 ) : AllSyncRepository {
     private val ids = AtomicLong(1_000)
     private val runIds = AtomicLong(FakeIds.RUN_DOCUMENTS_EN_COURS + 1)
@@ -127,7 +128,7 @@ class FakeRepository(
 
     init {
         // Les analyses de la maquette sont prêtes pour les jobs qui en montrent une.
-        _analyses.value = listOf(FakeIds.JOB_PHOTOS, FakeIds.JOB_SAUVEGARDES).associateWith { FakeData.analysis(it, clock()) }
+        _analyses.value = listOf(FakeIds.JOB_PHOTOS, FakeIds.JOB_SAUVEGARDES).associateWith { FakeData.analysis(it, clock(), scenario) }
         if (startDocumentsRun && scenario != FakeScenario.AllGood) {
             val run = FakeData.documentsRun(clock())
             begin(run, FakeData.documentsPlan)
@@ -154,6 +155,7 @@ class FakeRepository(
     override suspend fun testStorage(storage: Storage, secret: StorageSecret?): StorageTestResult {
         delay(600)
         val known = _storages.value.firstOrNull { it.id == storage.id }
+        if (known != null && secret == null && storage.needsSecretAgain(known)) return StorageTestResult.RetypeSecret
         return if (known?.status == StorageStatus.Offline) StorageTestResult.Failed(StorageError.Unreachable())
         else StorageTestResult.Ok(known?.freeBytes, known?.totalBytes)
     }
@@ -188,7 +190,7 @@ class FakeRepository(
     override suspend fun setJobEnabled(id: Long, enabled: Boolean) = updateJob(id) { it.copy(enabled = enabled && it.isValid) }
 
     override fun analyze(jobId: Long) {
-        val analysis = FakeData.analysis(jobId, clock())
+        val analysis = FakeData.analysis(jobId, clock(), scenario)
         // « … puis supprimer » : les fichiers à copier sont des déplacements (comptés à part dans l'Analyse).
         val moves = job(jobId)?.method?.deletesAfterTransfer == true
         _analyses.update { it + (jobId to if (moves) analysis.copy(toMove = analysis.toCopy) else analysis) }

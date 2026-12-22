@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
+import com.allsync.data.AllSyncRepository
 import com.allsync.data.model.Analysis
+import com.allsync.data.model.Side
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.AllSyncFilterChip
@@ -65,6 +67,12 @@ import com.allsync.sync.SyncPlan
 import com.allsync.util.AppClock
 import com.allsync.util.formatCount
 import java.time.Duration
+import java.time.LocalDateTime
+import com.allsync.ui.components.Symbol
+
+/** Plus vieille que ce que le moteur accepte de rejouer : elle ne dit plus l'état des dossiers. */
+private fun Analysis.expired(): Boolean =
+    createdAt?.let { Duration.between(it, AppClock.now()).toMillis() >= SyncPlan.MAX_AGE_MS } ?: false
 
 /** Les puces de filtre de l'Analyse. */
 private enum class AnalysisFilter(val label: Int) {
@@ -115,19 +123,27 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val runs by repo.runs.collectAsStateWithLifecycle()
     // « Synchroniser » touché : la page s'en va, elle garde son contenu et ne relance rien.
     var leaving by remember { mutableStateOf(false) }
+    // Date de l'analyse trop vieille qu'on est en train de refaire : son contenu ne se montre plus.
+    var renewing by remember { mutableStateOf<LocalDateTime?>(null) }
+    // « Synchroniser » touché sur une analyse trop vieille : la nouvelle demande d'être relue.
+    var renewed by rememberSaveable { mutableStateOf(false) }
+    fun renew(old: Analysis?) {
+        renewing = old?.createdAt
+        repo.analyze(jobId)
+    }
 
     // Une analyse trop vieille ne dit plus l'état des dossiers (le moteur ne la rejouerait pas) : on la refait.
     LaunchedEffect(jobId) {
         if (jobId in repo.runs.value) return@LaunchedEffect
         val ready = repo.analyses.value[jobId]
-        val old = ready?.createdAt?.let { Duration.between(it, AppClock.now()).toMillis() >= SyncPlan.MAX_AGE_MS } ?: false
-        if (ready == null || old) repo.analyze(jobId)
+        if (ready == null || ready.expired()) renew(ready)
     }
     // Analyse périmée sous nos yeux (une synchro planifiée est passée) : on la refait une fois la synchro finie. Après un
     // échec, c'est « Réessayer » qui relance.
     val missing = current == null && failed == null && jobId !in runs && !leaving
     LaunchedEffect(jobId, missing) { if (missing) repo.analyze(jobId) }
-    val fresh = current != null || leaving
+    // analyze() efface l'échec précédent : s'il y en a un, il est plus récent que l'analyse en mémoire.
+    val fresh = leaving || current != null && failed == null && (renewing == null || current.createdAt != renewing)
 
     var filter by rememberSaveable {
         mutableStateOf(if (analysis == null || analysis.conflicts.isNotEmpty()) AnalysisFilter.Conflicts else AnalysisFilter.All)
@@ -170,7 +186,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         style = rf(14, 20), color = cs.onErrorContainer,
                     )
                     TextPillButton(
-                        stringResource(R.string.dash_retry), onClick = { haptics.tick(); repo.analyze(jobId) },
+                        stringResource(R.string.dash_retry), onClick = { haptics.tick(); renew(current) },
                         icon = Sym.Refresh, color = cs.onErrorContainer,
                     )
                 }
@@ -182,6 +198,15 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     CircularProgressIndicator(Modifier.size(32.dp), color = cs.primary)
                 }
                 return@PageColumn
+            }
+
+            if (renewed) Notice(stringResource(R.string.sync_analysis_renewed))
+            // Un dossier vidé depuis la dernière synchro : « Synchroniser » le confirme.
+            if (Side.Local in analysis.emptiedSides) {
+                Notice(stringResource(R.string.sync_analysis_emptied, job.local.path, storageRef(local.name)))
+            }
+            if (Side.Remote in analysis.emptiedSides) {
+                Notice(stringResource(R.string.sync_analysis_emptied, job.remote.path, storageRef(remote.name)))
             }
 
             val phone = AllSyncTheme.storage.phone
@@ -208,6 +233,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 ),
                 Modifier.padding(top = 16.dp),
             )
+
+            DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp))
 
             val groupLabel = stringResource(R.string.sync_filter_group)
             Row(
@@ -240,13 +267,25 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             )
             val count = analysis?.filesToSync ?: 0
             BarButton(
-                pluralStringResource(R.plurals.sync_sync_files, count, formatCount(count)),
-                icon = Sym.PlayArrow, large = true, enabled = fresh && count > 0,
+                if (count > 0) pluralStringResource(R.plurals.sync_sync_files, count, formatCount(count)) else stringResource(R.string.sync_sync),
+                icon = Sym.PlayArrow, large = true, enabled = fresh && (count > 0 || analysis?.emptiedSides?.isNotEmpty() == true),
                 modifier = Modifier.weight(1f),
                 onClick = {
+                    // Trop vieille : le moteur la referait sans la confirmation des suppressions. On la refait ici.
+                    if (analysis?.expired() == true) {
+                        haptics.tick()
+                        renewed = true
+                        renew(analysis)
+                        return@BarButton
+                    }
+                    if (repo.startSync(jobId, fromAnalysis = true) == AllSyncRepository.ANALYSIS_EXPIRED) {
+                        haptics.tick()
+                        renewed = true
+                        renewing = analysis?.createdAt
+                        return@BarButton
+                    }
                     haptics.confirm()
                     leaving = true
-                    repo.startSync(jobId, fromAnalysis = true)
                     nav.replaceTop(Screen.EnCours(jobId))
                 },
             )
@@ -255,6 +294,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
     RuleDialogHost(
         ruleDialog,
+        analysis = analysis,
         localName = storageRef(local.name, NameForm.De),
         remoteName = storageRef(remote.name, NameForm.De),
         onChoose = { choice ->
@@ -269,17 +309,25 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 @Composable
 private fun RuleDialogHost(
     show: Boolean,
+    analysis: Analysis?,
     localName: String,
     remoteName: String,
     onChoose: (ConflictChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!show) return
+    // Garder la version d'un côté où des fichiers ont été supprimés les supprime en face : le dire, avec leur nombre.
+    @Composable
+    fun keep(choice: ConflictChoice, side: String, other: String): String {
+        val n = analysis?.deletionsIfAll(choice) ?: 0
+        return if (n == 0) stringResource(R.string.sync_rule_keep, side)
+        else pluralStringResource(R.plurals.sync_rule_keep_deletes, n, side, formatCount(n), other)
+    }
     ChoiceDialog<ConflictChoice?>(
         title = stringResource(R.string.sync_rule_all_conflicts),
         options = listOf(
-            ConflictChoice.Local to stringResource(R.string.sync_rule_keep, localName),
-            ConflictChoice.Remote to stringResource(R.string.sync_rule_keep, remoteName),
+            ConflictChoice.Local to keep(ConflictChoice.Local, localName, remoteName),
+            ConflictChoice.Remote to keep(ConflictChoice.Remote, remoteName, localName),
             ConflictChoice.Both to stringResource(R.string.sync_rule_both),
         ),
         selected = null,
@@ -319,32 +367,6 @@ private fun AnalysisList(
                     Modifier.rise(index++), height = 64, radius = 20,
                 )
             }
-            // « … puis supprimer » : copiés, vérifiés, puis supprimés du côté qui envoie (le garde-fou ne les bloque pas).
-            if (analysis.toMove > 0) {
-                val m = analysis.toMove
-                val sending = method.direction == SyncDirection.Send
-                ListRowFrame(
-                    if (sending) Sym.MoveUp else Sym.MoveDown, cs.errorContainer, cs.onErrorContainer,
-                    pluralStringResource(if (sending) R.plurals.sync_row_to_move_send else R.plurals.sync_row_to_move_receive, m, formatCount(m)),
-                    if (sending) stringResource(R.string.sync_row_to_move_send_sub)
-                    else stringResource(R.string.sync_row_to_move_receive_sub, storageRef(remoteName, NameForm.De)),
-                    Modifier.rise(index++), height = 64, radius = 20,
-                )
-            }
-            // Les suppressions sont toujours montrées avant « Synchroniser » (c'est ce qui lève le garde-fou).
-            listOf(
-                analysis.toDeleteOnRemote to stringResource(R.string.sync_row_to_delete_sub, remoteRef),
-                analysis.toDeleteOnLocal to stringResource(R.string.sync_row_to_delete_phone_sub),
-            )
-                .filter { it.first > 0 }
-                .forEach { (d, where) ->
-                    ListRowFrame(
-                        Sym.Delete, cs.errorContainer, cs.onErrorContainer,
-                        pluralStringResource(R.plurals.sync_row_to_delete, d, formatCount(d)),
-                        where,
-                        Modifier.rise(index++), height = 64, radius = 20,
-                    )
-                }
         }
         if (filter == AnalysisFilter.All || filter == AnalysisFilter.Conflicts) {
             if (analysis.conflicts.isEmpty() && filter == AnalysisFilter.Conflicts) {
@@ -369,5 +391,54 @@ private fun AnalysisList(
                 Modifier.rise(index++), height = 64, radius = 20,
             )
         }
+    }
+}
+
+/**
+ * Ce que la synchro supprimera, toujours montré, quel que soit le filtre : lancer depuis l'Analyse vaut confirmation et
+ * lève le garde-fou. Comprend les déplacements (« … puis supprimer ») et les conflits tranchés pour une version supprimée.
+ */
+@Composable
+private fun DeletionRows(analysis: Analysis, method: SyncMethod, remoteName: String, modifier: Modifier = Modifier) {
+    val moved = analysis.toMove
+    val deletions = listOf(
+        analysis.allDeletionsOnRemote to stringResource(R.string.sync_row_to_delete_sub, storageRef(remoteName)),
+        analysis.allDeletionsOnLocal to stringResource(R.string.sync_row_to_delete_phone_sub),
+    ).filter { it.first > 0 }
+    if (moved == 0 && deletions.isEmpty()) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // « … puis supprimer » : copiés, vérifiés, puis supprimés du côté qui envoie (le garde-fou ne les bloque pas).
+        if (moved > 0) {
+            val sending = method.direction == SyncDirection.Send
+            ListRowFrame(
+                if (sending) Sym.MoveUp else Sym.MoveDown, cs.errorContainer, cs.onErrorContainer,
+                pluralStringResource(if (sending) R.plurals.sync_row_to_move_send else R.plurals.sync_row_to_move_receive, moved, formatCount(moved)),
+                if (sending) stringResource(R.string.sync_row_to_move_send_sub)
+                else stringResource(R.string.sync_row_to_move_receive_sub, storageRef(remoteName, NameForm.De)),
+                height = 64, radius = 20,
+            )
+        }
+        deletions.forEach { (n, where) ->
+            ListRowFrame(
+                Sym.Delete, cs.errorContainer, cs.onErrorContainer,
+                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), where,
+                height = 64, radius = 20,
+            )
+        }
+    }
+}
+
+/** Ce qu'il faut lire avant de synchroniser, dans l'orange des légers soucis. */
+@Composable
+private fun Notice(text: String) {
+    val warning = AllSyncTheme.storage.warning
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(warning.container)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Symbol(Sym.Warning, size = 20.dp, filled = true, tint = warning.onContainer, description = null)
+        Text(text, style = rf(14, 20), color = warning.onContainer)
     }
 }
