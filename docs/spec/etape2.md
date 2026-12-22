@@ -19,16 +19,16 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Protocoles | SMB, SFTP, WebDAV (dont Nextcloud), FTP et FTPS, + stockage interne « Téléphone ». Ni cloud propriétaire, ni clé USB, ni carte SD (CLAUDE.md). |
 | Bibliothèques (Q25) | jsch 2.28.9 (mwiede), OkHttp 5.5.1 + WebDAV écrit à la main, smbj 0.15.0 + BouncyCastle 1.87, commons-net 3.13.0, Room 3.0.3 + KSP 2.3.16, DataStore 1.3.0, WorkManager 2.12.0, Tink 1.24.0 + Android Keystore. Versions revérifiées sur Maven Central / Google Maven le 20/12/2026 (dernières stables). |
 | Exécution (Q26) | « Synchroniser » = job UIDT (Android 14+), repli service au premier plan `dataSync` ; planifié = WorkManager périodique (≥ 15 min), reprise fichier par fichier. |
-| Modes (Q27) | Miroir avertit (bandeau) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
+| Modes (Q27) | Miroir avertit (bandeau ; sans ancienne version gardée, il dit que rien ne pourra être récupéré) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
 | Conflits (Q28) | Me demander / Le plus récent gagne / Téléphone gagne (source) / Stockage gagne (destination) / Garder les deux ; « Les deux » = `nom (conflit AAAA-MM-JJ HHmm).ext`. |
-| Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). |
+| Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). Les suppressions prévues, conflits tranchés compris, sont toujours visibles quel que soit le filtre. Analyse de plus de 10 min au moment de synchroniser : rien n'est lancé, elle est refaite et à relire. |
 | Planification (Q30) | 15 min / 1 h / 6 h / 1 jour, ou « Personnalisé… » (nombre entier en minutes, heures ou jours, de 15 min à 30 jours ; validé par Thomas le 20/12/2026) ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
 | Filtres (Q31) | glob, `/` final = dossier, inclusion vide = tout. |
 | Versions (Q32) | 0–10, dossier `.allsync/` côté destination. |
 | Notifier (Q33) | Jamais / En cas d'erreur / Toujours. |
 | AjoutStockage (Q35, B58) | SMB : partage + domaine facultatif ; SFTP : mot de passe ou clé (+ phrase secrète), empreinte d'hôte confirmée au premier contact ; WebDAV : URL complète ; FTP : explicite/implicite, passif ; enregistrer sans tester possible. |
 | Stockages (Q36, B57) | Test de joignabilité à l'ouverture de l'onglet ; suppression bloquée si un job l'utilise. |
-| Historique (Q37, B51) | 90 jours ; export CSV `;` UTF-8 BOM, filtre en cours. |
+| Historique (Q37, B51) | 90 jours ; export CSV `;` UTF-8 BOM, filtre en cours. Réussie avec des fichiers non copiés = « Incomplète » (orange), dans le filtre « Erreurs » et plus dans « Réussies ». |
 | Mise à jour (Q39) | flux ART complet (bannière, dialogue, téléchargement vérifié SHA-256, installation). |
 | Config (Q40) | export/import JSON **sans** secrets. |
 | Tableau de bord (A2) | alertes : conflits, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
@@ -138,7 +138,7 @@ Interrupted, Cancelled, Success, Partial, Conflicts, Failed), `phase`, `started_
 `deleted`, `conflicts`, `errors`, `unchanged`, `ignored`, `source_files`, `source_bytes`, `destination_bytes`),
 `failure_kind`/`failure_storage_id`/`failure_detail` (`RunFailure` ↔ `toColumns()`/`runFailureOf()`),
 `main_error_kind`, `retry_at`, `next_run_at`, `resume_of`.
-L'**Historique** = états Success, Partial, Conflicts, Failed (Partial s'affiche « réussie » avec des erreurs ; Cancelled
+L'**Historique** = états Success, Partial, Conflicts, Failed (Partial s'affiche « Incomplète » ; Cancelled
 et Interrupted n'y figurent pas). Conservation : 90 jours (`RunDao.deleteEndedBefore`, appelé par le lot D une fois par
 jour depuis le worker de maintenance).
 
@@ -646,7 +646,7 @@ alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par pr
 | `PermissionRevoked(LocalNetwork / Notifications)` | idem | souci | Réglages système |
 | `Conflicts(jobId, n)` | conflits « À trancher » | souci | « Trancher » → Analyse |
 | `JobInvalid(jobId, reason)` | job v0.1 à recréer | souci | « Recréer » → Nouveau job 1 |
-| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage ; empreinte changée comprise) | **problème** | → Détail du job |
+| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage ; empreinte changée comprise) | **problème** | → Détail du job ; Analyse pour des suppressions ou un dossier vidé à confirmer ; page du stockage pour une identité jamais vérifiée ou changée |
 | `FilesNotCopied(jobId, n, kind)` | dernière exécution réussie mais avec `errors > 0` | souci | → Détail (liste `fileErrors(runId)`) |
 | `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour) |
 | `StorageAuth(storageId)` | AuthError et utilisé | **problème** | → modifier le stockage |

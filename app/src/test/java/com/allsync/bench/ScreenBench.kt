@@ -11,11 +11,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -85,9 +91,15 @@ import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import java.time.LocalDateTime
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
+import android.os.Looper
 
 /** L'heure des maquettes : samedi 19 décembre 2026, 21:30 (« Bonsoir », Documents à 62 %). */
 private val BenchNow: LocalDateTime = LocalDateTime.of(2026, 12, 19, 21, 30)
+
+/** L'heure du banc, avancée par les captures qui en ont besoin (analyse périmée). */
+internal var benchClock: LocalDateTime = BenchNow
 
 /**
  * L'app du banc : données des maquettes à l'heure figée, synchro simulée arrêtée sur son état de départ. Le scénario
@@ -96,7 +108,7 @@ private val BenchNow: LocalDateTime = LocalDateTime.of(2026, 12, 19, 21, 30)
  */
 class BenchApplication : AllSyncApplication() {
     override val repository: AllSyncRepository by lazy {
-        FakeRepository(appScope, clock = { BenchNow }, tickMillis = 24 * 3_600_000L, scenario = scenario)
+        FakeRepository(appScope, clock = { benchClock }, tickMillis = 24 * 3_600_000L, scenario = scenario)
     }
 
     override val container: AppContainer by lazy {
@@ -141,13 +153,14 @@ class ScreenBench {
     @Before
     fun setUp() {
         assumeTrue("Banc de captures : lancer avec -Pscreens", System.getProperty("allsync.screens") == "true")
-        AppClock.now = { BenchNow }
+        benchClock = BenchNow
+        AppClock.now = { benchClock }
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
-            "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs" -> FakeScenario.Attention
-            "tableauDeBordAttention", "tableauDeBordAttentionFeuille" -> FakeScenario.Warning
+            "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention
+            "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
-            "tableauDeBordOk" -> FakeScenario.AllGood
+            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
         val activity = rule.activity
@@ -231,6 +244,34 @@ class ScreenBench {
             open(Screen.Analyse(FakeIds.JOB_PHOTOS))
         }
     }
+
+    /** Des suppressions prévues : montrées au-dessus des filtres, même sur « Conflits ». */
+    @Test fun analyseSuppressions() = shell("Analyse-suppressions") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
+    /** Conflit « supprimé d'un côté » tranché pour ce côté : « Supprimer », et une suppression de plus au-dessus. */
+    @Test fun analyseSuppressionChoisie() = shell(
+        "Analyse-suppression-choisie",
+        interact = {
+            rule.onNodeWithText("Facture_2026.pdf").performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeBy(1_000)
+            rule.onNodeWithText("Supprimer").performSemanticsAction(SemanticsActions.OnClick)
+            pass(1_000)
+            rule.onRoot().performTouchInput { swipeUp() }
+        },
+    ) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
+    /** Dossier vidé sur le NAS : à confirmer. */
+    @Test fun analyseDossierVide() = shell("Analyse-dossier-vide") { open(Screen.Analyse(FakeIds.JOB_PHOTOS)) }
+
+    /** « Synchroniser » plus de 10 min après l'analyse : elle est refaite, rien n'est lancé. */
+    @Test fun analyseRefaite() = shell(
+        "Analyse-refaite",
+        interact = {
+            benchClock = BenchNow.plusMinutes(12)
+            rule.onNodeWithText("Synchroniser", substring = true).performClick()
+            pass(3_000)
+        },
+    ) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
     @Test fun enCours() = shell("EnCours") { open(Screen.EnCours(FakeIds.JOB_DOCUMENTS)) }
 
@@ -352,6 +393,11 @@ class ScreenBench {
 
     @Test fun historique() = shell("Historique") { selectTab(Tab.History) }
 
+    /** Une synchro qui a laissé 12 fichiers : « Incomplète », en orange. */
+    @Test fun historiqueIncomplete() = shell("Historique-incomplete") { selectTab(Tab.History) }
+
+    @Test fun jobIncomplete() = shell("Job-incomplete") { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+
     /** Un très grand texte système : les en-têtes et les lignes s'agrandissent, les puces défilent. */
     @Test fun historiqueGrandTexte() = shell("Historique-grand-texte", fontScale = 2f) { selectTab(Tab.History) }
 
@@ -362,6 +408,19 @@ class ScreenBench {
     }
 
     @Test fun stockages() = shell("Stockages") { selectTab(Tab.Storages) }
+
+    /** Adresse changée sans retaper le mot de passe : « Tester » n'envoie pas celui du coffre et le redemande. */
+    @Test fun ajoutStockageRetaper() = shell(
+        "AjoutStockage-retaper",
+        interact = {
+            rule.onNodeWithText("192.168.1.20").performTextReplacement("192.168.1.77")
+            rule.onNodeWithText("Tester").performClick()
+            pass(1_000)
+            rule.onNodeWithText("OK").performClick()
+            pass(1_000)
+            rule.onRoot().performTouchInput { swipeUp() }
+        },
+    ) { open(Screen.AjoutStockage(editStorageId = FakeIds.NAS)) }
 
     @Test fun ajoutStockage() = shell("AjoutStockage") {
         selectTab(Tab.Storages)
@@ -388,6 +447,13 @@ class ScreenBench {
     private fun shell(name: String, interact: () -> Unit = {}, fontScale: Float = 1f, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
         vm.nav.navigate()
         shot(name, interact = interact, fontScale = fontScale) { MainShell(vm) }
+    }
+
+    /** Laisse passer [ms] pour les délais du faux dépôt (l'horloge de Compose n'avance que les animations). */
+    private fun pass(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+        rule.mainClock.advanceTimeBy(ms)
+        rule.waitForIdle()
     }
 
     /** [interact] : touches faites avant la capture (puce de filtre…), une fois l'écran posé. */
