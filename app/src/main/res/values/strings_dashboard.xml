@@ -113,9 +113,10 @@
     <string name="dash_alert_invalid">Ancien job à recréer</string>
 
     <!-- Causes d'échec d'une synchro (les deux premières sont dans strings_config.xml) -->
-    <string name="dash_failure_identity">L’identité %1$s a changé\u202F: rien n’a été transféré</string>
+    <string name="dash_failure_identity">L’identité %1$s a changé\u202F: rien n’a été transféré. Vérifie-la dans son stockage</string>
     <string name="dash_failure_folder">Dossier %1$s introuvable sur %2$s</string>
     <string name="dash_failure_folder_emptied">Le dossier %1$s est maintenant vide sur %2$s, à confirmer</string>
+    <string name="dash_failure_tls_unsupported">Le serveur FTP n’accepte pas les connexions chiffrées (FTPS)\u202F: active-les sur le serveur ou utilise SFTP</string>
     <string name="dash_failure_no_space">Plus de place sur %1$s</string>
     <string name="dash_failure_all_files">Accès à tous les fichiers retiré</string>
     <string name="dash_failure_local_network">Accès au réseau local refusé</string>
@@ -151,8 +152,14 @@
     <string name="dash_error_unreachable">%1$s ne répond pas. Vérifie l’adresse et que l’appareil est allumé sur le même réseau.</string>
     <string name="dash_error_auth">%1$s a refusé l’identification. Vérifie l’utilisateur et le mot de passe ou la clé.</string>
     <string name="dash_error_secret_missing">Le mot de passe ou la clé %1$s n’est plus enregistré. Renseigne-le de nouveau.</string>
-    <string name="dash_error_fingerprint_unknown">%1$s présente une identité inconnue. Teste-le pour la vérifier.</string>
+    <string name="dash_error_fingerprint_unknown">L’identité %1$s n’a jamais été vérifiée. Ouvre son stockage et touche «\u00A0Tester\u00A0».</string>
     <string name="dash_error_tls">La connexion chiffrée avec %1$s a échoué.</string>
+    <!-- %1$s = « du NAS », %2$s = « nas.exemple.fr, www.exemple.fr » -->
+    <string name="dash_error_tls_names">Le certificat %1$s est fait pour %2$s, pas pour l’adresse enregistrée. Mets dans ce stockage une adresse que le certificat couvre.</string>
+    <string name="dash_error_tls_unsupported">%1$s n’accepte pas les connexions chiffrées (FTPS). Active-les sur le serveur ou utilise SFTP.</string>
+    <string name="dash_error_key_invalid">La clé SSH %1$s n’est pas une clé privée lisible. Choisis le fichier de la clé privée, pas celui en .pub.</string>
+    <string name="dash_error_key_passphrase_missing">La clé SSH %1$s est protégée. Choisis de nouveau son fichier et saisis sa phrase secrète dans les options avancées.</string>
+    <string name="dash_error_key_passphrase_wrong">La phrase secrète n’ouvre pas la clé SSH %1$s. Choisis de nouveau son fichier et retape la phrase dans les options avancées.</string>
     <string name="dash_error_tls_reuse">%1$s exige que chaque transfert FTPS réutilise la session TLS, ce qu’AllSync ne sait pas encore faire. Désactive cette exigence sur le serveur (vsftpd : require_ssl_reuse=NO) ou utilise SFTP.</string>
     <string name="dash_error_share">Le partage «\u00A0%1$s\u00A0» est introuvable sur %2$s.</string>
     <string name="dash_error_not_found">%1$s est introuvable.</string>

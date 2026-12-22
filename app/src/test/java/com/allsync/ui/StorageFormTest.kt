@@ -76,13 +76,54 @@ class StorageFormTest {
     }
 
     @Test
-    fun `l'empreinte acceptee est oubliee si l'adresse change`() {
+    fun `la cle d'un SFTP enregistre survit au changement d'adresse, pas les autres empreintes`() {
         val form = StorageForm.from(
             Storage(id = 4, type = StorageType.SFTP, name = "NAS", host = "nas.local", pinnedFingerprint = "SHA256:abc"),
         )
         assertEquals("SHA256:abc", form.toStorage(null).pinnedFingerprint)
+        // Une clé acceptée pendant la modification est oubliée avec l'adresse qui l'a présentée : on revient à l'enregistrée.
+        form.pinnedFingerprint = "SHA256:def"
         form.updateHost("nas2.local")
+        assertEquals("SHA256:abc", form.toStorage(null).pinnedFingerprint)
+        form.selectType(StorageType.FTP, names)
         assertNull(form.toStorage(null).pinnedFingerprint)
+
+        val dav = StorageForm.from(
+            Storage(id = 5, type = StorageType.WEBDAV, name = "Cloud", host = "a.lan", secure = true, pinnedFingerprint = "SHA256:abc"),
+        )
+        dav.updateUrl("https://b.lan")
+        assertNull(dav.toStorage(null).pinnedFingerprint)
+
+        // Nouveau stockage : rien d'enregistré à garder.
+        val new = StorageForm.new(StorageType.SFTP, "nas.local", names)
+        new.pinnedFingerprint = "SHA256:abc"
+        new.updateHost("nas2.local")
+        assertNull(new.toStorage(null).pinnedFingerprint)
+    }
+
+    @Test
+    fun `autre serveur ou chiffrement retire, le mot de passe est a retaper`() = runBlocking {
+        val saved = Storage(
+            id = 3, type = StorageType.FTP, name = "Box", host = "box.lan", port = 21, secure = true, username = "t", auth = StorageAuth.Password,
+        )
+        val form = StorageForm.from(saved)
+        form.updateHost("BOX.lan ")
+        form.updateName("Autre nom")
+        assertFalse(form.missingSecret(saved))
+        form.updateHost("autre.lan")
+        assertTrue(form.missingSecret(saved))
+        assertTrue(form.retypeSecret(saved))
+        form.updatePassword("x")
+        assertFalse(form.missingSecret(saved))
+
+        val clear = StorageForm.from(saved)
+        clear.updateFtp(FtpSecurity.None)
+        assertTrue(clear.retypeSecret(saved))
+        clear.updateUser("") // anonyme : rien à envoyer
+        assertFalse(clear.missingSecret(saved))
+
+        form.startTest(CoroutineScope(Dispatchers.Unconfined)) { StorageTestResult.RetypeSecret }
+        assertEquals(TestState.RetypeSecret, form.test)
     }
 
     @Test

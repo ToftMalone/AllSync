@@ -175,6 +175,8 @@ private fun StorageCard(storage: Storage, modifier: Modifier, onClick: (() -> Un
                 offline -> StatusBadge(stringResource(R.string.cfg_storages_offline), offline = true)
                 storage.status == StorageStatus.AuthError ->
                     StatusBadge(stringResource(R.string.dash_auth_error), dot = cs.error)
+                storage.status == StorageStatus.IdentityUnknown ->
+                    StatusBadge(stringResource(R.string.cfg_storages_identity_unknown), dot = AllSyncTheme.storage.warning.accent)
                 else -> StatusBadge(stringResource(R.string.cfg_storages_unknown), offline = true)
             }
         }

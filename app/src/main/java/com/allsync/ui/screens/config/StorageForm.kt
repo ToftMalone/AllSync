@@ -11,6 +11,7 @@ import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
 import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageType
+import com.allsync.data.model.needsSecretAgain
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageSecret
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,9 @@ internal sealed interface TestState {
 
     /** [incomplete] : il manque l'adresse ; sinon [error] dit pourquoi le stockage n'a pas répondu. */
     data class Failed(val incomplete: Boolean, val error: StorageError? = null) : TestState
+
+    /** Rien n'a été envoyé : le secret du coffre ne sert qu'au serveur d'origine, il faut le retaper. */
+    data object RetypeSecret : TestState
 }
 
 /** Les types proposés dans le formulaire (le téléphone n'en est pas un). */
@@ -74,7 +78,10 @@ internal class StorageForm(
     var keyBytes: ByteArray? = null; private set
     var passphrase by mutableStateOf(""); private set
 
-    /** Empreinte acceptée (SSH ou TLS) ; effacée si l'adresse change. */
+    /** Clé d'hôte du serveur SFTP enregistré, qu'on modifie ; null pour les autres et pour un nouveau stockage. */
+    private val savedPin = pinnedFingerprint.takeIf { type == StorageType.SFTP }
+
+    /** Empreinte acceptée (SSH ou TLS) ; effacée si l'adresse change ([hostChanged]). */
     var pinnedFingerprint by mutableStateOf(pinnedFingerprint)
     var test by mutableStateOf<TestState>(TestState.Idle)
 
@@ -109,8 +116,7 @@ internal class StorageForm(
             if (id != testId) return@launch
             test = when (result) {
                 is StorageTestResult.Ok -> TestState.Ok(result.freeBytes, result.encrypted)
-                StorageTestResult.RetypeSecret ->
-                    TestState.Failed(incomplete = false, error = com.allsync.storage.StorageError.SecretMissing)
+                StorageTestResult.RetypeSecret -> TestState.RetypeSecret
                 is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
                 is StorageTestResult.ConfirmFingerprint -> {
                     fingerprint = result
@@ -122,28 +128,40 @@ internal class StorageForm(
 
     /**
      * Il manque de quoi s'identifier, et le coffre ne peut pas l'avoir : nouveau stockage, ou passage du mot de passe à
-     * la clé SSH (ou l'inverse). Enregistré ainsi, il échouerait à chaque synchro.
+     * la clé SSH (ou l'inverse), ou autre serveur ([retypeSecret]). Enregistré ainsi, il échouerait à chaque synchro.
      */
     fun missingSecret(existing: Storage?): Boolean {
         val auth = toStorage(existing).auth
-        return auth != StorageAuth.None && secret() == null && existing?.auth != auth
+        return auth != StorageAuth.None && secret() == null && existing?.auth != auth || retypeSecret(existing)
+    }
+
+    /** Autre serveur ou connexion devenue non chiffrée : le secret du coffre ne le suit pas, il faut le retaper. */
+    fun retypeSecret(existing: Storage?): Boolean =
+        existing != null && secret() == null && toStorage(existing).needsSecretAgain(existing)
+
+    /**
+     * L'adresse a changé : l'empreinte acceptée ne vaut plus. Sauf celle déjà enregistrée d'un SFTP : le même serveur qui
+     * a seulement changé d'adresse a la même clé, et un autre serveur doit alerter au lieu de passer pour nouveau.
+     */
+    private fun hostChanged() {
+        pinnedFingerprint = savedPin.takeIf { type == StorageType.SFTP }
     }
 
     fun selectType(t: StorageType, defaultName: (StorageType) -> String) {
         if (t == type) return
         val oldDefault = defaultPort(type, ftp)
         type = t
-        pinnedFingerprint = null
+        hostChanged()
         if (!nameTouched) name = defaultName(t)
         if (port.isBlank() || port == oldDefault.toString()) port = defaultPort(t, ftp).toString()
         edited()
     }
 
     fun updateName(v: String) { name = v; nameTouched = true; edited() }
-    fun updateHost(v: String) { if (v.trim() != host) pinnedFingerprint = null; host = v.trim(); edited() }
+    fun updateHost(v: String) { if (v.trim() != host) hostChanged(); host = v.trim(); edited() }
     fun updatePort(v: String) { port = v.filter(Char::isDigit).take(5); edited() }
     fun updateShare(v: String) { share = v; edited() }
-    fun updateUrl(v: String) { if (v.trim() != url) pinnedFingerprint = null; url = v.trim(); edited() }
+    fun updateUrl(v: String) { if (v.trim() != url) hostChanged(); url = v.trim(); edited() }
     fun updateDomain(v: String) { domain = v.trim(); edited() }
     fun updatePassive(v: Boolean) { passive = v; edited() }
     fun updatePassphrase(v: String) { passphrase = v; edited() }
@@ -164,7 +182,7 @@ internal class StorageForm(
     fun applyDevice(d: DiscoveredDevice, defaultName: (StorageType) -> String) {
         selectType(d.type, defaultName)
         if (!nameTouched) name = d.name
-        pinnedFingerprint = null
+        hostChanged()
         if (d.type == StorageType.WEBDAV) {
             url = webDavUrl(d.host, d.port, d.path, d.secure || d.port == null)
         } else {

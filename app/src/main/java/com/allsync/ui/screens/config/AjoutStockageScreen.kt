@@ -163,6 +163,12 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             form.test = TestState.Failed(incomplete = true)
             return
         }
+        if (form.retypeSecret(existing)) {
+            // Rien à tester sans le secret : le dire tout de suite (le dépôt refuserait de toute façon celui du coffre).
+            form.test = TestState.RetypeSecret
+            secretMissing = true
+            return
+        }
         vm.testStorageForm(form, existing)
     }
 
@@ -250,9 +256,22 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 
     if (secretMissing) {
         val key = form.type == StorageType.SFTP && form.auth == StorageAuth.SshKey
+        val retype = form.retypeSecret(existing)
         InfoDialog(
-            title = stringResource(R.string.cfg_add_secret_missing_title),
-            text = stringResource(if (key) R.string.cfg_add_secret_missing_key else R.string.cfg_add_secret_missing_password),
+            title = stringResource(
+                when {
+                    !retype -> R.string.cfg_add_secret_missing_title
+                    key -> R.string.cfg_add_retype_key_title
+                    else -> R.string.cfg_add_retype_password_title
+                },
+            ),
+            text = stringResource(
+                when {
+                    retype -> if (key) R.string.cfg_add_retype_key else R.string.cfg_add_retype_password
+                    key -> R.string.cfg_add_secret_missing_key
+                    else -> R.string.cfg_add_secret_missing_password
+                },
+            ),
             onDismiss = { secretMissing = false },
         )
     }
@@ -563,6 +582,10 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
             state.error != null -> storageErrorText(state.error, form.name.ifBlank { target })
             else -> stringResource(R.string.cfg_add_test_failed_detail, target)
         }
+        TestState.RetypeSecret -> stringResource(
+            if (form.type == StorageType.SFTP && form.auth == StorageAuth.SshKey) R.string.cfg_add_retype_key
+            else R.string.cfg_add_retype_password,
+        )
         else -> null
     }
     AnimatedVisibility(text != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -586,7 +609,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
     val bg by animateColorAsState(
         when (state) {
             is TestState.Ok -> good.container
-            is TestState.Failed -> cs.errorContainer
+            is TestState.Failed, TestState.RetypeSecret -> cs.errorContainer
             else -> cs.primaryContainer
         },
         spec, label = "testBg",
@@ -594,7 +617,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
     val fg by animateColorAsState(
         when (state) {
             is TestState.Ok -> good.onContainer
-            is TestState.Failed -> cs.onErrorContainer
+            is TestState.Failed, TestState.RetypeSecret -> cs.onErrorContainer
             else -> cs.onPrimaryContainer
         },
         spec, label = "testFg",
@@ -618,7 +641,7 @@ private fun TestButton(state: TestState, onClick: () -> Unit, modifier: Modifier
                     TestState.Idle -> Unit
                     TestState.Testing -> CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
                     is TestState.Ok -> Symbol(Sym.Check, Modifier.pop(), size = 20.dp, tint = fg, description = null)
-                    is TestState.Failed -> Symbol(Sym.Error, Modifier.pop(), size = 20.dp, tint = fg, description = null)
+                    is TestState.Failed, TestState.RetypeSecret -> Symbol(Sym.Error, Modifier.pop(), size = 20.dp, tint = fg, description = null)
                 }
                 TestLabel(s, fg)
             }
@@ -634,7 +657,7 @@ private fun RowScope.TestLabel(state: TestState, color: Color) {
                 TestState.Idle -> R.string.cfg_add_test
                 TestState.Testing -> R.string.cfg_add_testing
                 is TestState.Ok -> R.string.cfg_add_test_ok
-                is TestState.Failed -> R.string.cfg_add_test_failed
+                is TestState.Failed, TestState.RetypeSecret -> R.string.cfg_add_test_failed
             },
         ),
         style = rf(15, 20, 600), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,

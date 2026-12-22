@@ -6,6 +6,8 @@ import androidx.compose.ui.res.stringResource
 import com.allsync.R
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.HistoryEntry
+import com.allsync.data.model.needsDeletionReview
+import com.allsync.nav.Screen
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.Storage
 import com.allsync.storage.StorageError
@@ -65,10 +67,7 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
             if (retry != null) stringResource(R.string.cfg_history_auth_retry, name(failure.storageId), retry)
             else stringResource(R.string.cfg_history_auth, name(failure.storageId))
         is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, de(failure.storageId))
-        is RunFailure.IdentityUnknown -> stringResource(
-            R.string.dash_error_fingerprint_unknown,
-            storages[failure.storageId]?.let { storageRef(it.name, NameForm.Capital) } ?: unknown,
-        )
+        is RunFailure.IdentityUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, de(failure.storageId))
         is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, plain(failure.storageId))
         is RunFailure.FolderEmptied ->
             stringResource(R.string.dash_failure_folder_emptied, failure.path, plain(failure.storageId))
@@ -88,6 +87,7 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
             RunFailure.Guard.NestedFolders -> stringResource(R.string.dash_failure_nested)
             null -> when (failure.message) {
                 RunFailure.TLS_SESSION_REUSE -> stringResource(R.string.dash_failure_tls_reuse)
+                RunFailure.TLS_UNSUPPORTED -> stringResource(R.string.dash_failure_tls_unsupported)
                 RunFailure.JOB_INVALID -> stringResource(R.string.dash_failure_job_invalid)
                 else -> stringResource(R.string.dash_failure_unexpected)
             }
@@ -95,6 +95,20 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
         null -> stringResource(R.string.cfg_history_failed)
     }
 }
+
+/**
+ * Où un échec se règle : l'Analyse pour des suppressions ou un dossier vidé à confirmer, la page du stockage (« Tester »)
+ * pour une identité jamais vérifiée ou changée. Null : nulle part en particulier.
+ */
+internal fun failureScreen(failure: RunFailure?, jobId: Long): Screen? = when {
+    failure.needsDeletionReview -> Screen.Analyse(jobId)
+    failure is RunFailure.IdentityUnknown -> Screen.AjoutStockage(editStorageId = failure.storageId)
+    failure is RunFailure.IdentityChanged -> Screen.AjoutStockage(editStorageId = failure.storageId)
+    else -> null
+}
+
+/** Un certificat peut couvrir des dizaines d'adresses : on n'en montre que les premières. */
+private const val MAX_CERTIFICATE_NAMES = 4
 
 /** « accès refusé », « fichier introuvable »… (après « 12 fichiers non copiés · »). */
 @Composable
@@ -134,13 +148,25 @@ internal fun storageErrorText(error: StorageError, name: String): String {
 private fun storageErrorText(error: StorageError, capital: String, plain: String, de: String): String = when (error) {
     is StorageError.Unreachable -> stringResource(R.string.dash_error_unreachable, capital)
     StorageError.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
-    StorageError.AuthFailed, is StorageError.KeyUnusable -> stringResource(R.string.dash_error_auth, capital)
+    StorageError.AuthFailed -> stringResource(R.string.dash_error_auth, capital)
+    is StorageError.KeyUnusable -> stringResource(
+        when (error.reason) {
+            StorageError.KeyUnusable.Reason.NotAPrivateKey -> R.string.dash_error_key_invalid
+            StorageError.KeyUnusable.Reason.PassphraseMissing -> R.string.dash_error_key_passphrase_missing
+            StorageError.KeyUnusable.Reason.PassphraseWrong -> R.string.dash_error_key_passphrase_wrong
+        },
+        de,
+    )
     StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, de)
-    is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, capital)
+    is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, de)
     is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, de)
-    is StorageError.TlsError ->
-        if (error.detail == StorageError.TlsError.SESSION_REUSE) stringResource(R.string.dash_error_tls_reuse, capital)
-        else stringResource(R.string.dash_error_tls, plain)
+    is StorageError.TlsError -> when {
+        error.names.isNotEmpty() ->
+            stringResource(R.string.dash_error_tls_names, de, error.names.take(MAX_CERTIFICATE_NAMES).joinToString(", "))
+        error.detail == StorageError.TlsError.SESSION_REUSE -> stringResource(R.string.dash_error_tls_reuse, capital)
+        error.detail == StorageError.TlsError.UNSUPPORTED -> stringResource(R.string.dash_error_tls_unsupported, capital)
+        else -> stringResource(R.string.dash_error_tls, plain)
+    }
     is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), plain)
     StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
     is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)

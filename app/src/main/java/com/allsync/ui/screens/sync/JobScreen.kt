@@ -34,6 +34,7 @@ import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
+import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.needsDeletionReview
@@ -193,12 +194,14 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     onClick = when (lastRun.outcome) {
                         RunOutcome.Success -> ({ nav.open(Screen.Termine(lastRun.runId)) })
                         RunOutcome.Conflicts -> ({ nav.open(Screen.Analyse(jobId)) })
-                        RunOutcome.Failed -> if (lastRun.failure.needsDeletionReview) ({ nav.open(Screen.Analyse(jobId)) }) else null
+                        RunOutcome.Failed -> failureScreen(lastRun.failure, jobId)?.let { target -> { nav.open(target) } }
                     },
                 )
                 if (lastRun.failure.needsDeletionReview) {
                     Text(
-                        stringResource(R.string.sync_deletions_hint),
+                        stringResource(
+                            if (lastRun.failure is RunFailure.FolderEmptied) R.string.sync_emptied_hint else R.string.sync_deletions_hint,
+                        ),
                         Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp),
                         style = rf(13, 18), color = cs.onSurfaceVariant,
                     )
@@ -331,7 +334,8 @@ private fun LastSyncCard(
 ) {
     val good = AllSyncTheme.storage.smb
     val (icon, bg, fg) = when (entry.outcome) {
-        RunOutcome.Success -> Triple(Sym.Check, good.accent, good.onAccent)
+        RunOutcome.Success -> if (entry.incomplete) AllSyncTheme.storage.warning.let { Triple(Sym.Warning, it.container, it.onContainer) }
+        else Triple(Sym.Check, good.accent, good.onAccent)
         RunOutcome.Conflicts -> Triple(Sym.Warning, cs.errorContainer, cs.onErrorContainer)
         RunOutcome.Failed -> Triple(Sym.Error, cs.error, cs.onError)
     }
@@ -343,17 +347,17 @@ private fun LastSyncCard(
     }
     val title = stringResource(
         when (entry.outcome) {
-            RunOutcome.Success -> R.string.sync_outcome_success
+            RunOutcome.Success -> if (entry.incomplete) R.string.sync_outcome_incomplete else R.string.sync_outcome_success
             RunOutcome.Conflicts -> R.string.sync_outcome_conflicts
             RunOutcome.Failed -> R.string.sync_outcome_failed
         },
         day,
     )
     val detail = failure ?: listOfNotNull(
+        notCopied,
         pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes)),
         if (entry.removed > 0) pluralStringResource(R.plurals.contenu_deleted, entry.removed, formatCount(entry.removed)) else null,
         durationText(entry.duration),
-        notCopied,
     ).joinToString(" · ")
     Row(
         modifier
