@@ -115,6 +115,7 @@
     <!-- Causes d'échec d'une synchro (les deux premières sont dans strings_config.xml) -->
     <string name="dash_failure_identity">L’identité %1$s a changé\u202F: rien n’a été transféré</string>
     <string name="dash_failure_folder">Dossier %1$s introuvable sur %2$s</string>
+    <string name="dash_failure_folder_emptied">Le dossier %1$s est maintenant vide sur %2$s, à confirmer</string>
     <string name="dash_failure_no_space">Plus de place sur %1$s</string>
     <string name="dash_failure_all_files">Accès à tous les fichiers retiré</string>
     <string name="dash_failure_local_network">Accès au réseau local refusé</string>

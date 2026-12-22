@@ -465,6 +465,7 @@ class RealRepository(
         toDeleteOnLocal = toDeleteOnLocal,
         toMove = toMove,
         createdAt = createdAt.toLocalDateTime(),
+        emptiedSides = emptiedSides,
     )
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
@@ -490,6 +491,11 @@ class RealRepository(
         val plan = plans.remove(jobId)?.takeIf { nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
             ?.let { if (fromAnalysis) it.copy(deletionsConfirmed = true) else it }
         dropAnalysis(jobId)
+        // Ce que l'écran montrait ne vaut plus : sans plan, la synchro ferait autre chose que ce qui a été confirmé.
+        if (fromAnalysis && plan == null) {
+            analyze(jobId)
+            return AllSyncRepository.ANALYSIS_EXPIRED
+        }
         launcher.start(jobId, RunTrigger.Manual, plan)
         return 0
     }

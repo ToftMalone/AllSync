@@ -5,6 +5,7 @@ import com.allsync.data.model.Conflict
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.Side
 import com.allsync.storage.RemoteEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -199,6 +200,11 @@ data class SyncPlan(
      */
     val sourceFolders: Map<String, String> = emptyMap(),
     val destinationFolders: Map<String, String> = emptyMap(),
+    /**
+     * Côtés vidés : leur dossier se lit, mais n'a plus aucun fichier alors que la dernière synchro en avait vu. Le plan ne
+     * s'exécute que confirmé depuis l'Analyse ([deletionsConfirmed]) ; sinon [RunFailure.FolderEmptied].
+     */
+    val emptiedSides: Set<Side> = emptySet(),
 ) {
     /** Fichiers à transférer (« À copier »), déplacements compris. */
     val toCopy: Int

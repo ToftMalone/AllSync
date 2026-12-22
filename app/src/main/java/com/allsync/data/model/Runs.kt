@@ -68,6 +68,12 @@ sealed interface RunFailure {
     /** Dossier du job introuvable d'un côté (supprimé, partage renommé, clé débranchée…). */
     data class FolderMissing(val storageId: Long, val path: String) : RunFailure
 
+    /**
+     * Le dossier du job est là et se lit, mais n'a plus aucun fichier alors que la dernière synchro en avait vu : rien
+     * n'a été touché. L'Analyse montre ce qui serait fait et permet de confirmer ([needsDeletionReview]).
+     */
+    data class FolderEmptied(val storageId: Long, val path: String) : RunFailure
+
     /** Plus de place sur le stockage. */
     data class NoSpace(val storageId: Long) : RunFailure
 
@@ -119,9 +125,10 @@ sealed interface RunFailure {
     }
 }
 
-/** L'échec vient du garde-fou de suppression massive : l'Analyse montre les suppressions et permet de les confirmer. */
+/** Suppression massive ou dossier vidé : l'Analyse montre ce qui serait fait et permet de le confirmer. */
 val RunFailure?.needsDeletionReview: Boolean
-    get() = (this as? RunFailure.Unexpected)?.guard is RunFailure.Guard.MassDeletion
+    get() = this is RunFailure.FolderEmptied ||
+        (this as? RunFailure.Unexpected)?.guard is RunFailure.Guard.MassDeletion
 
 /** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */
 enum class RunTrigger {

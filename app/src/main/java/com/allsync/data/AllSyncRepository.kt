@@ -108,7 +108,8 @@ interface AllSyncRepository {
     /**
      * Lance une synchro (sans effet si elle tourne déjà) ; renvoie l'id de l'exécution, ou 0 si pas encore connu.
      * [fromAnalysis] : lancée par « Synchroniser N fichiers » de l'Analyse, qui a montré les suppressions ; seule
-     * celle-là passe le garde-fou de suppression massive.
+     * celle-là passe les garde-fous « suppression massive » et « dossier vidé ». Si cette analyse n'est plus valable
+     * (plus de 10 min, réglages changés), rien n'est lancé : elle est refaite et [ANALYSIS_EXPIRED] est renvoyé.
      */
     fun startSync(jobId: Long, fromAnalysis: Boolean = false): Long
     fun pauseSync(jobId: Long)
@@ -144,4 +145,9 @@ interface AllSyncRepository {
 
     /** CSV de l'historique (filtre en cours : [entries]), `;`, UTF-8 avec BOM (Q51). */
     fun historyCsv(entries: List<HistoryEntry>): String
+
+    companion object {
+        /** [startSync] n'a rien lancé : l'analyse n'était plus valable, elle est en train d'être refaite. */
+        const val ANALYSIS_EXPIRED = -1L
+    }
 }

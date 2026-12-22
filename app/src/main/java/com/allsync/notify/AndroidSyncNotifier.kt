@@ -112,6 +112,7 @@ class AndroidSyncNotifier(
         is RunFailure.IdentityChanged -> context.getString(R.string.exec_fail_identity)
         // Le chemin relatif du job seulement (jamais d'hôte ni d'identifiant).
         is RunFailure.FolderMissing -> context.getString(R.string.exec_fail_folder, failure.path)
+        is RunFailure.FolderEmptied -> context.getString(R.string.exec_fail_folder_emptied, failure.path)
         is RunFailure.NoSpace -> context.getString(R.string.exec_fail_space)
         RunFailure.AllFilesAccessMissing -> context.getString(R.string.exec_fail_all_files)
         RunFailure.LocalNetworkDenied -> context.getString(R.string.exec_fail_local_network)

@@ -66,6 +66,8 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
             else stringResource(R.string.cfg_history_auth, name(failure.storageId))
         is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, de(failure.storageId))
         is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, plain(failure.storageId))
+        is RunFailure.FolderEmptied ->
+            stringResource(R.string.dash_failure_folder_emptied, failure.path, plain(failure.storageId))
         is RunFailure.NoSpace -> stringResource(R.string.dash_failure_no_space, plain(failure.storageId))
         RunFailure.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
         RunFailure.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)

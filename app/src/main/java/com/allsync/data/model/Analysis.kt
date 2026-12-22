@@ -75,6 +75,11 @@ data class Analysis(
     val toMove: Int = 0,
     /** Quand elle a été faite, null si inconnu (données fictives). */
     val createdAt: LocalDateTime? = null,
+    /**
+     * Côtés dont le dossier n'a plus aucun fichier alors que la dernière synchro en avait vu : à dire avant
+     * « Synchroniser », qui le confirme (possible même quand [filesToSync] vaut 0 : les deux côtés sont vides).
+     */
+    val emptiedSides: Set<Side> = emptySet(),
 ) {
     val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
 

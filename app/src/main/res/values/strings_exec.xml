@@ -88,6 +88,7 @@
     <string name="exec_fail_auth">Identifiants refusés par le stockage</string>
     <string name="exec_fail_identity">L’identité du serveur a changé\u202F: rien n’a été transféré</string>
     <string name="exec_fail_folder">Dossier introuvable\u202F: %1$s</string>
+    <string name="exec_fail_folder_emptied">Dossier maintenant vide\u202F: %1$s. Lance une analyse pour vérifier</string>
     <string name="exec_fail_space">Plus de place sur le stockage</string>
     <string name="exec_fail_all_files">L’accès à tous les fichiers a été retiré</string>
     <string name="exec_fail_local_network">L’accès au réseau local a été refusé</string>
