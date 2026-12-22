@@ -65,6 +65,10 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
             if (retry != null) stringResource(R.string.cfg_history_auth_retry, name(failure.storageId), retry)
             else stringResource(R.string.cfg_history_auth, name(failure.storageId))
         is RunFailure.IdentityChanged -> stringResource(R.string.dash_failure_identity, de(failure.storageId))
+        is RunFailure.IdentityUnknown -> stringResource(
+            R.string.dash_error_fingerprint_unknown,
+            storages[failure.storageId]?.let { storageRef(it.name, NameForm.Capital) } ?: unknown,
+        )
         is RunFailure.FolderMissing -> stringResource(R.string.dash_failure_folder, failure.path, plain(failure.storageId))
         is RunFailure.FolderEmptied ->
             stringResource(R.string.dash_failure_folder_emptied, failure.path, plain(failure.storageId))
@@ -130,7 +134,7 @@ internal fun storageErrorText(error: StorageError, name: String): String {
 private fun storageErrorText(error: StorageError, capital: String, plain: String, de: String): String = when (error) {
     is StorageError.Unreachable -> stringResource(R.string.dash_error_unreachable, capital)
     StorageError.LocalNetworkDenied -> stringResource(R.string.dash_failure_local_network)
-    StorageError.AuthFailed -> stringResource(R.string.dash_error_auth, capital)
+    StorageError.AuthFailed, is StorageError.KeyUnusable -> stringResource(R.string.dash_error_auth, capital)
     StorageError.SecretMissing -> stringResource(R.string.dash_error_secret_missing, de)
     is StorageError.FingerprintUnknown -> stringResource(R.string.dash_error_fingerprint_unknown, capital)
     is StorageError.FingerprintChanged -> stringResource(R.string.dash_failure_identity, de)

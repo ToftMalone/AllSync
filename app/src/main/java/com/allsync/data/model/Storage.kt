@@ -10,6 +10,9 @@ enum class StorageStatus {
 
     /** Joignable, mais identifiants refusés (« Erreur d'identification »). */
     AuthError,
+
+    /** Joignable, mais son identité (clé SSH, certificat) n'a jamais été acceptée : « Tester » la fait vérifier. */
+    IdentityUnknown,
 }
 
 /** Comment AllSync s'identifie auprès d'un stockage distant. */
@@ -75,3 +78,14 @@ data class Storage(
 
     val isPhone: Boolean get() = type == StorageType.PHONE
 }
+
+/**
+ * Vrai si le mot de passe ou la clé gardé pour [saved] ne doit pas servir au stockage modifié [this] sans être retapé :
+ * autre type, autre hôte, ou connexion chiffrée devenue claire. Le coffre n'est alors jamais lu, ni pour « Tester », ni
+ * pour « Enregistrer ». Le port, le partage, le compte ou le nom ne comptent pas : c'est toujours le même serveur.
+ */
+fun Storage.needsSecretAgain(saved: Storage): Boolean =
+    auth != StorageAuth.None && (
+        type != saved.type || !host.orEmpty().trim().equals(saved.host.orEmpty().trim(), ignoreCase = true) ||
+            saved.secure && !secure
+        )

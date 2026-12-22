@@ -65,6 +65,12 @@ sealed interface RunFailure {
     /** Clé d'hôte SSH ou certificat TLS différent de celui accepté : rien n'est transféré (sécurité). */
     data class IdentityChanged(val storageId: Long) : RunFailure
 
+    /**
+     * Clé d'hôte SSH ou certificat TLS jamais accepté (stockage importé, ou enregistré sans « Tester ») : rien n'est
+     * transféré tant que l'utilisateur ne l'a pas vérifié avec « Tester ». Ce n'est pas un changement d'identité.
+     */
+    data class IdentityUnknown(val storageId: Long) : RunFailure
+
     /** Dossier du job introuvable d'un côté (supprimé, partage renommé, clé débranchée…). */
     data class FolderMissing(val storageId: Long, val path: String) : RunFailure
 
@@ -116,6 +122,9 @@ sealed interface RunFailure {
 
         /** [Unexpected.message] d'un serveur FTPS qui exige la réutilisation de session TLS (texte dédié). */
         const val TLS_SESSION_REUSE = "ftps-session-reuse"
+
+        /** [Unexpected.message] d'un serveur FTP qui ne sait pas chiffrer alors que le stockage le demande. */
+        const val TLS_UNSUPPORTED = "ftps-unsupported"
 
         /**
          * [Unexpected.message] d'un job à recréer ([com.allsync.data.model.Job.invalidReason] : job v0.1 avec deux

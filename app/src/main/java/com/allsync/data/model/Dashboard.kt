@@ -143,6 +143,12 @@ sealed interface StorageTestResult {
      */
     data class ConfirmFingerprint(val fingerprint: String, val changed: Boolean) : StorageTestResult
 
+    /**
+     * Rien n'a été envoyé : l'adresse ou le type a changé (ou la connexion n'est plus chiffrée) et aucun mot de passe
+     * n'a été tapé. Celui du coffre n'est jamais donné à un autre serveur : il faut le retaper.
+     */
+    data object RetypeSecret : StorageTestResult
+
     /** Échec : [error] dit pourquoi (texte choisi par l'interface). */
     data class Failed(val error: com.allsync.storage.StorageError) : StorageTestResult
 }

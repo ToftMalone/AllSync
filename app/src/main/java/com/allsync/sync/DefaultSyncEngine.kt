@@ -224,7 +224,8 @@ class DefaultSyncEngine(
     private suspend fun markFailed(storage: Storage, error: StorageError) {
         val status = when (error) {
             is StorageError.Unreachable -> StorageStatus.Offline
-            StorageError.AuthFailed, StorageError.SecretMissing -> StorageStatus.AuthError
+            StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> StorageStatus.AuthError
+            is StorageError.FingerprintUnknown -> StorageStatus.IdentityUnknown
             else -> return
         }
         db.storages().markFailed(storage.id, clock(), status.name, error::class.simpleName)
@@ -2430,11 +2431,15 @@ class DefaultSyncEngine(
         internal fun failureOf(error: StorageError, storageId: Long, path: String?): RunFailure = when (error) {
             is StorageError.Unreachable -> RunFailure.StorageUnreachable(storageId)
             StorageError.LocalNetworkDenied -> RunFailure.LocalNetworkDenied
-            StorageError.AuthFailed, StorageError.SecretMissing -> RunFailure.AuthRejected(storageId)
+            StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> RunFailure.AuthRejected(storageId)
             is StorageError.TlsError ->
-                if (error.detail == StorageError.TlsError.SESSION_REUSE) RunFailure.Unexpected(RunFailure.TLS_SESSION_REUSE)
-                else RunFailure.IdentityChanged(storageId)
-            is StorageError.FingerprintUnknown, is StorageError.FingerprintChanged -> RunFailure.IdentityChanged(storageId)
+                when (error.detail) {
+                    StorageError.TlsError.SESSION_REUSE -> RunFailure.Unexpected(RunFailure.TLS_SESSION_REUSE)
+                    StorageError.TlsError.UNSUPPORTED -> RunFailure.Unexpected(RunFailure.TLS_UNSUPPORTED)
+                    else -> RunFailure.IdentityChanged(storageId)
+                }
+            is StorageError.FingerprintUnknown -> RunFailure.IdentityUnknown(storageId)
+            is StorageError.FingerprintChanged -> RunFailure.IdentityChanged(storageId)
             is StorageError.ShareNotFound -> RunFailure.FolderMissing(storageId, path ?: error.share.orEmpty())
             is StorageError.NotFound -> RunFailure.FolderMissing(storageId, path ?: error.path)
             is StorageError.NotADirectory -> RunFailure.FolderMissing(storageId, path ?: error.path)

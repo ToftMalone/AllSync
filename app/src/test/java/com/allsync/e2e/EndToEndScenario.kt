@@ -116,6 +116,7 @@ abstract class EndToEndScenario {
                 }
                 is StorageTestResult.Ok -> Unit
                 is StorageTestResult.Failed -> throw AssertionError("test du stockage : ${r.error}")
+                StorageTestResult.RetypeSecret -> throw AssertionError("test du stockage : secret redemandé")
             }
             remoteId = repo.saveStorage(s, secret)
         }

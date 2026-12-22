@@ -350,7 +350,8 @@ class RealRepository(
             throw e
         } catch (e: StorageException) {
             val status = when (e.error) {
-                StorageError.AuthFailed, StorageError.SecretMissing -> StorageStatus.AuthError
+                StorageError.AuthFailed, StorageError.SecretMissing, is StorageError.KeyUnusable -> StorageStatus.AuthError
+                is StorageError.FingerprintUnknown -> StorageStatus.IdentityUnknown
                 else -> StorageStatus.Offline
             }
             dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)

@@ -109,6 +109,8 @@ internal class StorageForm(
             if (id != testId) return@launch
             test = when (result) {
                 is StorageTestResult.Ok -> TestState.Ok(result.freeBytes, result.encrypted)
+                StorageTestResult.RetypeSecret ->
+                    TestState.Failed(incomplete = false, error = com.allsync.storage.StorageError.SecretMissing)
                 is StorageTestResult.Failed -> TestState.Failed(incomplete = false, error = result.error)
                 is StorageTestResult.ConfirmFingerprint -> {
                     fingerprint = result

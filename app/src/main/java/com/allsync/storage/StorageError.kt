@@ -29,6 +29,22 @@ sealed interface StorageError {
         override val connectionLevel get() = true
     }
 
+    /** La clé SSH du stockage ne peut pas servir, serveur mis à part : [reason] dit ce qu'il faut corriger. */
+    data class KeyUnusable(val reason: Reason) : StorageError {
+        override val connectionLevel get() = true
+
+        enum class Reason {
+            /** Le fichier n'est pas une clé privée lisible (clé publique « .pub », autre fichier, format inconnu). */
+            NotAPrivateKey,
+
+            /** La clé est protégée et aucune phrase secrète n'a été donnée. */
+            PassphraseMissing,
+
+            /** La phrase secrète donnée n'ouvre pas la clé. */
+            PassphraseWrong,
+        }
+    }
+
     /** Mot de passe ou clé introuvable dans le coffre (supprimé, coffre réinitialisé) : il faut le ressaisir. */
     data object SecretMissing : StorageError {
         override val connectionLevel get() = true
@@ -44,13 +60,19 @@ sealed interface StorageError {
         override val connectionLevel get() = true
     }
 
-    /** Certificat TLS invalide pour une autre raison (expiré, mauvais nom) et non épinglé. */
-    data class TlsError(val detail: String? = null) : StorageError {
+    /**
+     * Certificat TLS invalide pour une autre raison (expiré, mauvais nom) et non épinglé. [names] : certificat valide,
+     * mais fait pour ces adresses-là (« nas.exemple.fr ») et pas pour celle du stockage ; vide pour toute autre raison.
+     */
+    data class TlsError(val detail: String? = null, val names: List<String> = emptyList()) : StorageError {
         override val connectionLevel get() = true
 
         companion object {
             /** [detail] d'un serveur FTPS qui exige la réutilisation de session TLS (pas encore gérée, §12 Q14). */
             const val SESSION_REUSE = "session-reuse"
+
+            /** [detail] d'un serveur FTP qui refuse le chiffrement (`AUTH TLS`) : il ne sait pas faire de FTPS. */
+            const val UNSUPPORTED = "tls-unsupported"
         }
     }
 
