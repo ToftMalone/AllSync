@@ -27,6 +27,7 @@
     </plurals>
     <string name="csv_yes">oui</string>
     <string name="csv_no">non</string>
+    <string name="csv_outcome_incomplete">Incomplète</string>
     <string name="csv_outcome_success">Réussie</string>
     <string name="csv_outcome_conflicts">Conflits</string>
     <string name="csv_outcome_failed">Échec</string>

@@ -211,6 +211,9 @@ data class HistoryEntry(
      */
     val removed: Int get() = deleted + (moved - files).coerceAtLeast(0)
 
+    /** Finie, mais des fichiers n'ont pas été copiés : « Incomplète ». */
+    val incomplete: Boolean get() = outcome == RunOutcome.Success && errors > 0
+
     /** Volume transféré (« 408 Mo »). */
     val bytes: Long get() = sentBytes + receivedBytes
 }

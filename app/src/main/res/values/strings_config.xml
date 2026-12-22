@@ -59,6 +59,7 @@
     <string name="dash_unknown_storage_plain">le stockage</string>
     <string name="dash_unknown_storage_de">du stockage</string>
     <string name="cfg_history_success">Réussie</string>
+    <string name="cfg_history_incomplete">Incomplète</string>
     <string name="cfg_history_to_decide">À trancher</string>
     <string name="cfg_history_empty">Aucune synchro pour l’instant</string>
     <string name="cfg_history_empty_hint">Les synchros terminées s’afficheront ici.</string>
@@ -95,6 +96,8 @@
     <string name="cfg_storages_online">En ligne</string>
     <string name="cfg_storages_offline">Hors ligne</string>
     <string name="cfg_storages_unknown">Non vérifié</string>
+    <!-- Joint, mais son identité (clé SSH, certificat) n’a jamais été acceptée -->
+    <string name="cfg_storages_identity_unknown">À vérifier</string>
     <string name="cfg_storages_edit">Modifier %1$s</string>
     <string name="cfg_ago_now">à l’instant</string>
     <plurals name="cfg_ago_minutes">
@@ -164,6 +167,11 @@
     <string name="cfg_add_secret_missing_title">Il manque de quoi se connecter</string>
     <string name="cfg_add_secret_missing_password">Saisis le mot de passe de ce compte avant d’enregistrer.</string>
     <string name="cfg_add_secret_missing_key">Choisis la clé SSH de ce compte avant d’enregistrer.</string>
+    <!-- Adresse ou type changé, ou chiffrement retiré : ce qui est dans le coffre ne part pas ailleurs -->
+    <string name="cfg_add_retype_password_title">Retape le mot de passe</string>
+    <string name="cfg_add_retype_password">Le serveur ou son chiffrement a changé\u202F: retape le mot de passe. Celui déjà enregistré n’est envoyé qu’au serveur d’origine.</string>
+    <string name="cfg_add_retype_key_title">Choisis de nouveau la clé</string>
+    <string name="cfg_add_retype_key">Le serveur a changé\u202F: choisis de nouveau la clé SSH. Celle déjà enregistrée ne sert qu’au serveur d’origine.</string>
     <string name="cfg_add_save_failed_title">Enregistrement impossible</string>
     <string name="cfg_add_save_failed_text">Le stockage n’a pas été enregistré. Réessaie.</string>
     <string name="cfg_add_delete">Supprimer ce stockage</string>
@@ -234,7 +242,7 @@
     <string name="cfg_fp_title">Reconnaître ce serveur\u202F?</string>
     <string name="cfg_fp_text">%1$s se présente avec l’empreinte ci-dessous. Si c’est bien ton serveur, accepte-la\u202F: AllSync refusera ensuite toute autre identité.</string>
     <string name="cfg_fp_changed_title">L’identité du serveur a changé</string>
-    <string name="cfg_fp_changed_text">%1$s ne présente plus l’empreinte acceptée. Le serveur a peut-être été réinstallé, mais quelqu’un peut aussi se faire passer pour lui. N’accepte que si tu en es sûr.</string>
+    <string name="cfg_fp_changed_text">%1$s ne présente plus l’empreinte acceptée. Le serveur a peut-être été réinstallé, mais quelqu’un peut aussi se faire passer pour lui. Compare l’empreinte ci-dessous avec celle affichée sur le serveur lui-même, et n’accepte que si elles sont identiques.</string>
     <string name="cfg_fp_accept">Accepter</string>
 
     <!-- Réglages : configuration et mises à jour -->

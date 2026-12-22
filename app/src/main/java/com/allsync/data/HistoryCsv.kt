@@ -29,7 +29,7 @@ object HistoryCsv {
                 jobs[e.jobId]?.let { plainText(it.name) } ?: S(R.string.csv_deleted_job),
                 S(
                     when (e.outcome) {
-                        RunOutcome.Success -> R.string.csv_outcome_success
+                        RunOutcome.Success -> if (e.incomplete) R.string.csv_outcome_incomplete else R.string.csv_outcome_success
                         RunOutcome.Conflicts -> R.string.csv_outcome_conflicts
                         RunOutcome.Failed -> R.string.csv_outcome_failed
                     },

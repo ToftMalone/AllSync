@@ -88,9 +88,9 @@ private enum class HistoryFilter(val label: Int) {
 
     fun accepts(e: HistoryEntry) = when (this) {
         All -> true
-        Success -> e.outcome == RunOutcome.Success
+        Success -> e.outcome == RunOutcome.Success && !e.incomplete
         Conflicts -> e.outcome == RunOutcome.Conflicts
-        Errors -> e.outcome == RunOutcome.Failed
+        Errors -> e.outcome == RunOutcome.Failed || e.incomplete
     }
 }
 
@@ -207,7 +207,7 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String = when (day) {
 /**
  * Une ligne d'historique : 64 dp, padding 12, écart 12, `surfaceContainerLow`, coins 20/6 ; avatar rond de 40 aux
  * couleurs du stockage distant du job (SPEC 10.A Q4), titre « Job · HH:mm », détail, puis l'état : coche verte,
- * pastille « À trancher » ou icône d'erreur.
+ * pastille « Incomplète » (orange) ou « À trancher », ou icône d'erreur.
  */
 @Composable
 private fun HistoryRow(
@@ -266,7 +266,10 @@ private fun HistoryRow(
                 )
             }
             when (entry.outcome) {
-                RunOutcome.Success -> Symbol(
+                RunOutcome.Success -> if (entry.incomplete) StatusBadge(
+                    stringResource(R.string.cfg_history_incomplete), icon = Sym.Warning,
+                    bg = AllSyncTheme.storage.warning.container, fg = AllSyncTheme.storage.warning.onContainer,
+                ) else Symbol(
                     Sym.Check, size = 24.dp, tint = AllSyncTheme.storage.good,
                     description = stringResource(R.string.cfg_history_success),
                 )
@@ -285,7 +288,7 @@ private fun HistoryRow(
 
 /**
  * Le détail d'une ligne : « 296 fichiers · 408 Mo · 1 min 48 s » (ou « · automatique » pour une synchro planifiée),
- * « 2 conflits en attente », « NAS injoignable, nouvel essai à 09:12 ».
+ * les fichiers non copiés d'abord s'il y en a (« 12 non copiés · … »), « 2 conflits en attente », « NAS injoignable, nouvel essai à 09:12 ».
  */
 @Composable
 private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): String {
@@ -295,7 +298,7 @@ private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): St
             transferredText(entry),
             formatBytes(entry.bytes),
             if (entry.automatic) stringResource(R.string.cfg_history_automatic) else formatRunDuration(entry.duration),
-        ).let { if (entry.errors > 0) it + pluralStringResource(R.plurals.dash_not_copied_short, entry.errors, entry.errors) else it }
+        ).let { if (entry.errors > 0) listOf(pluralStringResource(R.plurals.dash_not_copied_short, entry.errors, entry.errors)) + it else it }
             .joinToString(sep)
         RunOutcome.Conflicts -> pluralStringResource(
             R.plurals.cfg_history_pending_conflicts, entry.conflicts, formatCount(entry.conflicts),
