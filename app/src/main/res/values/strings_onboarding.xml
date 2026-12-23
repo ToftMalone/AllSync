@@ -18,11 +18,8 @@
     <string name="onb_perm_background_sub">Recommandé · pour que les jobs planifiés tournent</string>
     <string name="onb_perm_local_network">Réseau local</string>
     <string name="onb_perm_local_network_sub">Recommandé · pour trouver et joindre ton NAS</string>
-    <string name="onb_perm_wifi">Nom du Wi-Fi</string>
-    <string name="onb_perm_wifi_sub">Facultatif · synchro seulement sur ton réseau (demande la position)</string>
     <string name="onb_perm_granted">Accordé</string>
     <string name="onb_perm_allow">Autoriser</string>
-    <string name="onb_perm_later">Plus tard</string>
     <string name="onb_perm_settings">Réglages</string>
     <string name="onb_continue">Continuer</string>
 

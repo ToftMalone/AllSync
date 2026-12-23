@@ -21,7 +21,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -87,13 +85,10 @@ private enum class Perm(val icon: String, val title: Int, val subtitle: Int) {
 
     /** `ACCESS_LOCAL_NETWORK`, à partir d'Android 17 seulement (Q10 c). */
     LocalNetwork(Sym.Lan, R.string.onb_perm_local_network, R.string.onb_perm_local_network_sub),
-
-    /** `ACCESS_FINE_LOCATION`, demandée plus tard, à l'activation de l'option qui en a besoin (Q10 d). */
-    WifiName(Sym.Wifi, R.string.onb_perm_wifi, R.string.onb_perm_wifi_sub),
 }
 
-/** Ce que montre une carte : accordée, à demander, refusée (→ Réglages), ou remise à plus tard (Nom du Wi-Fi). */
-private enum class PermState { Granted, Ask, Denied, Later }
+/** Ce que montre une carte : accordée, à demander ou refusée (→ Réglages). */
+private enum class PermState { Granted, Ask, Denied }
 
 /** `ACCESS_LOCAL_NETWORK` n'existe qu'à partir d'Android 17 (API 37). */
 private const val LOCAL_NETWORK_SDK = 37
@@ -114,7 +109,6 @@ fun PermissionsScreen(vm: MainViewModel, flow: OnboardingFlow) {
     val asked = rememberSaveable(
         saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() }),
     ) { mutableStateListOf() }
-    var wifiLater by rememberSaveable { mutableStateOf(false) }
 
     val perms = remember {
         Perm.entries.filter { it != Perm.LocalNetwork || Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK }
@@ -122,7 +116,6 @@ fun PermissionsScreen(vm: MainViewModel, flow: OnboardingFlow) {
     val granted = remember(refresh) { perms.associateWith { it.isGranted(context) } }
     fun state(p: Perm): PermState = when {
         granted[p] == true -> PermState.Granted
-        p == Perm.WifiName -> if (wifiLater) PermState.Later else PermState.Ask
         p.name in asked -> PermState.Denied
         else -> PermState.Ask
     }
@@ -145,7 +138,6 @@ fun PermissionsScreen(vm: MainViewModel, flow: OnboardingFlow) {
             Perm.Background -> screen.open(batteryRequestIntent(context), context)
             Perm.LocalNetwork ->
                 if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK) permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-            Perm.WifiName -> Unit
         }
     }
 
@@ -155,7 +147,7 @@ fun PermissionsScreen(vm: MainViewModel, flow: OnboardingFlow) {
             Perm.Files -> allFilesIntent(context)
             Perm.Notifications -> notificationSettingsIntent(context)
             Perm.Background -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            Perm.LocalNetwork, Perm.WifiName -> appDetailsIntent(context)
+            Perm.LocalNetwork -> appDetailsIntent(context)
         }
         screen.open(intent, context)
     }
@@ -172,10 +164,6 @@ fun PermissionsScreen(vm: MainViewModel, flow: OnboardingFlow) {
                         state = state(p),
                         onAllow = { request(p) },
                         onSettings = { openSettings(p) },
-                        onLater = {
-                            haptics.tick()
-                            wifiLater = true
-                        },
                         modifier = Modifier.rise(i, 60),
                     )
                 }
@@ -201,7 +189,6 @@ private fun PermCard(
     state: PermState,
     onAllow: () -> Unit,
     onSettings: () -> Unit,
-    onLater: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val good = AllSyncTheme.storage.smb
@@ -244,11 +231,8 @@ private fun PermCard(
             }
             when (state) {
                 PermState.Granted -> GrantedChip(good.accent)
-                PermState.Ask ->
-                    if (perm == Perm.WifiName) OutlinedSmallButton(stringResource(R.string.onb_perm_later), onLater)
-                    else FilledSmallButton(stringResource(R.string.onb_perm_allow), onAllow)
+                PermState.Ask -> FilledSmallButton(stringResource(R.string.onb_perm_allow), onAllow)
                 PermState.Denied -> FilledSmallButton(stringResource(R.string.onb_perm_settings), onSettings)
-                PermState.Later -> OutlinedSmallButton(stringResource(R.string.onb_perm_later), onLater, enabled = false)
             }
         }
     }
@@ -285,27 +269,6 @@ private fun FilledSmallButton(text: String, onClick: () -> Unit) {
     ) { Text(text, style = rf(13, 18, 600), color = cs.onPrimary, maxLines = 1) }
 }
 
-/** « Plus tard » : 40 dp, rayon 20, padding 0 14, bord 1 dp `outline`, 13/600 `onSurface`. */
-@Composable
-private fun OutlinedSmallButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(20.dp)
-    val border by animateColorAsState(
-        if (enabled) cs.outline else cs.onSurface.copy(alpha = 0.12f), tween(200, easing = Motion.Emphasized), label = "laterBorder",
-    )
-    val fg by animateColorAsState(
-        if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.38f), tween(200, easing = Motion.Emphasized), label = "laterFg",
-    )
-    Box(
-        Modifier
-            .height(40.dp)
-            .clip(shape)
-            .border(1.dp, border, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = rf(13, 18, 600), color = fg, maxLines = 1) }
-}
-
 // ———————————————————————————————————————— Système ————————————————————————————————————————
 
 private fun Context.has(permission: String) =
@@ -318,7 +281,6 @@ private fun Perm.isGranted(context: Context): Boolean = when (this) {
     Perm.Background -> context.getSystemService(PowerManager::class.java)
         ?.isIgnoringBatteryOptimizations(context.packageName) == true
     Perm.LocalNetwork -> Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK || context.has(Manifest.permission.ACCESS_LOCAL_NETWORK)
-    Perm.WifiName -> context.has(Manifest.permission.ACCESS_FINE_LOCATION)
 }
 
 private fun packageUri(context: Context): Uri = Uri.fromParts("package", context.packageName, null)
