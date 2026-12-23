@@ -13,21 +13,22 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
   (explicite ou implicite, mode passif ou actif), plus le stockage du téléphone.
 - **Recherche sur le réseau** : les NAS et serveurs du réseau local sont trouvés tout seuls (mDNS, sondage du
   sous-réseau, NetBIOS) et préremplissent le formulaire.
-- **Jobs** : un dossier source, un dossier destination et un mode :
-  - **Miroir** : la destination devient une copie exacte de la source, suppressions comprises ;
-  - **Bidirectionnel** : les changements vont dans les deux sens ;
-  - **Sauvegarde** : copie seulement, rien n'est jamais supprimé.
+- **Jobs** : un dossier distant, un dossier du téléphone et une méthode parmi sept :
+  - **À double sens** : les changements vont dans les deux sens ;
+  - **Envoyer uniquement** ou **Réception uniquement** : copie seulement, rien n'est jamais supprimé ;
+  - **Envoyer puis supprimer** ou **Réception puis suppression** : déplace les fichiers, une fois la copie vérifiée ;
+  - **Envoi miroir** ou **Réception miroir** : l'autre côté devient une copie exacte, suppressions comprises.
 - **Moteur** : il parcourt les deux côtés, compare avec l'état de la dernière synchro réussie (gardé dans la base),
   et classe chaque fichier : à copier, à supprimer, identique, filtré ou en conflit. Comparaison par date et taille,
   ou par empreinte SHA-256 en option. Filtres glob d'inclusion et d'exclusion.
 - **Sécurité des données** :
   - chaque fichier est écrit sous un nom temporaire, vérifié, puis renommé ;
-  - un fichier remplacé ou supprimé est d'abord déplacé dans `.allsync/versions` (0 à 10 versions, 5 par défaut) ;
+  - un fichier remplacé ou supprimé est d'abord déplacé dans `.allsync/versions` (0 à 10 versions, 5 par défaut, 30 jours au plus) ;
   - une suppression massive, un côté vide ou un dossier disparu arrêtent la synchro au lieu de tout effacer ;
   - un conflit n'écrase jamais rien : il attend ta décision, ou suit la règle choisie pour le job (le plus récent,
-    la source, la destination ou garder les deux).
+    le téléphone, le stockage ou garder les deux).
 - **Analyse** : voir ce qui va se passer avant de synchroniser, et trancher les conflits.
-- **Arrière-plan** : synchros planifiées (15 min à 1 jour, Wi-Fi seulement, en charge seulement), « à chaque
+- **Arrière-plan** : synchros planifiées (15 min à 30 jours, Wi-Fi seulement, en charge seulement), « à chaque
   nouvelle photo » pour les dossiers du téléphone, reprise d'une synchro interrompue là où elle s'était arrêtée,
   notification de progression avec Pause et Arrêter, nouveaux essais après une coupure réseau.
 - **Tableau de bord** : l'onglet Accueil dit si tout va bien ou ce qu'il faut vérifier (conflits, fichiers non
