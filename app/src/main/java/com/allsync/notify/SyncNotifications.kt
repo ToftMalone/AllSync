@@ -28,10 +28,10 @@ object SyncNotifications {
     const val CHANNEL_RESULTS = "sync_results"
     const val CHANNEL_UPDATES = "app_updates"
 
-    /** Intent de l'activité : ouvrir Synchro en cours (ou Synchro terminée) du job [EXTRA_JOB_ID]. Lu par le lot E. */
+    /** Intent de l'activité : ouvrir Synchro en cours (ou Synchro terminée) du job [EXTRA_JOB_ID]. */
     const val ACTION_OPEN_RUN = "com.allsync.action.OPEN_RUN"
 
-    /** Intent de l'activité : ouvrir le détail de l'exécution [EXTRA_RUN_ID] du job [EXTRA_JOB_ID]. Lu par le lot E. */
+    /** Intent de l'activité : ouvrir le détail de l'exécution [EXTRA_RUN_ID] du job [EXTRA_JOB_ID]. */
     const val ACTION_OPEN_RESULT = "com.allsync.action.OPEN_RESULT"
     const val EXTRA_JOB_ID = "com.allsync.extra.JOB_ID"
     const val EXTRA_RUN_ID = "com.allsync.extra.RUN_ID"

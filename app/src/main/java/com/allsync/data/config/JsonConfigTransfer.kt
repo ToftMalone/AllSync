@@ -27,7 +27,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 /**
- * Export / import JSON (lot E, format docs/spec/etape2.md §10.2). Signature du constructeur figée (AppContainer).
+ * Export / import JSON (format docs/spec/etape2.md §10.2). Signature du constructeur figée (AppContainer).
  *
  * L'export ne contient jamais de mot de passe, de clé, d'empreinte épinglée, d'historique ni d'état de synchro.
  * L'import ajoute (rien n'est remplacé ni supprimé) : un nom déjà pris reçoit « (2) », « (3) »…, la référence

@@ -54,7 +54,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Lot D (docs/spec/etape2.md §6) : exécutants des synchros. -->
+        <!-- Exécutants des synchros (docs/spec/etape2.md §6). -->
         <!-- « Synchroniser » sur Android 14+ : job de transfert lancé par l'utilisateur (UIDT). -->
         <service
             android:name=".exec.SyncTransferJobService"

@@ -93,7 +93,7 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
         }
 
         JobGrid(jobs, Modifier.padding(top = 20.dp)) { job, index, cellModifier ->
-            val type = storages[job.accentEndpoint(storages).storageId]?.type ?: return@JobGrid
+            val type = storages[job.accentEndpoint.storageId]?.type ?: return@JobGrid
             val roles = AllSyncTheme.storage[type]
             JobCard(
                 name = job.name,

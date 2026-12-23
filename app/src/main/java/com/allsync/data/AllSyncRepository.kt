@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Les données d'AllSync telles que l'interface les voit : stockages, jobs, historique, synchros en cours, tableau de
  * bord. Deux implémentations : [RealRepository] (Room + moteur + exécution en arrière-plan, l'app) et
- * [com.allsync.data.fake.FakeRepository] (valeurs des maquettes : banc de captures, aperçus, tests d'écran).
+ * `FakeRepository`, côté tests (valeurs des maquettes : banc de captures, aperçus, tests d'écran).
  *
  * Règles : les `StateFlow` sont lisibles depuis le fil principal ; les fonctions `suspend` font leurs entrées/sorties
  * elles-mêmes hors du fil principal ; les fonctions non suspendues ne bloquent jamais (elles lancent le travail dans la

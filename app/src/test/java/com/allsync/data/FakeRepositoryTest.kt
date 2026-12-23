@@ -69,7 +69,7 @@ class FakeRepositoryTest {
         repo.resolveConflict(FakeIds.JOB_PHOTOS, conflictId = 2, choice = ConflictChoice.Both)
         val analysis = repo.analyses.value.getValue(FakeIds.JOB_PHOTOS)
         assertEquals(130, analysis.filesToSync)
-        assertEquals(0, analysis.unresolvedConflicts)
+        assertEquals(0, analysis.conflicts.count { it.choice == null })
     }
 
     @Test

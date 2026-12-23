@@ -77,7 +77,6 @@ import com.allsync.ui.components.IconActionButton
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PasswordField
 import com.allsync.ui.components.PillButton
-import com.allsync.ui.components.PillStyle
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.TileGrid

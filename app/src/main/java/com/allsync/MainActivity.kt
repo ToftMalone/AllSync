@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        // Mêmes valeurs que SyncNotifications (lot D).
+        // Mêmes valeurs que SyncNotifications.
         const val ACTION_OPEN_RUN = "com.allsync.action.OPEN_RUN"
         const val ACTION_OPEN_RESULT = "com.allsync.action.OPEN_RESULT"
         const val EXTRA_JOB_ID = "com.allsync.extra.JOB_ID"

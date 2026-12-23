@@ -61,7 +61,7 @@ class WebDavScriptedTest {
         try {
             block()
         } catch (e: StorageException) {
-            if (e.error is E) return e.error as E
+            if (e.error is E) return e.error
             fail("Attendu ${E::class.simpleName}, reçu ${e.error}")
         }
         fail("Aucune erreur")
@@ -233,7 +233,7 @@ class WebDavScriptedTest {
         )
         val info = client().testConnection()
         assertEquals(1000L, info.space!!.freeBytes)
-        assertEquals(4000L, info.space!!.totalBytes)
+        assertEquals(4000L, info.space.totalBytes)
     }
 
     @Test
@@ -293,8 +293,6 @@ class WebDavScriptedTest {
 
     @Test
     fun nextcloudUrlHelpers() {
-        assertEquals("/remote.php/dav/files/thomas", WebDavUrl.nextcloudBasePath("thomas"))
-        assertEquals("/nextcloud/remote.php/dav/files/a b", WebDavUrl.nextcloudBasePath("a b", "/nextcloud"))
         val p = WebDavUrl.parse("cloud.maison.lan:8443/remote.php/dav/files/thom%C3%A1s/")!!
         assertEquals(WebDavUrl.Parts(true, "cloud.maison.lan", 8443, "/remote.php/dav/files/thomás"), p)
         assertEquals(WebDavUrl.Parts(false, "192.168.1.20", 80, "/"), WebDavUrl.parse("http://192.168.1.20"))

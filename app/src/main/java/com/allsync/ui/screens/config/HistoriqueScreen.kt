@@ -219,7 +219,7 @@ private fun HistoryRow(
     modifier: Modifier,
     onOpen: (Screen) -> Unit,
 ) {
-    val type = job?.let { storages[it.accentEndpoint(storages).storageId]?.type } ?: StorageType.PHONE
+    val type = job?.let { storages[it.accentEndpoint.storageId]?.type } ?: StorageType.PHONE
     val roles = AllSyncTheme.storage[type]
     val bg = cs.surfaceContainerLow
     val target: Screen? = job?.let {

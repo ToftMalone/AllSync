@@ -150,7 +150,6 @@ class WorkSyncScheduler(
             if (unchanged && db.jobs().get(job.id)?.nextRunAt != null) {
                 // Rien de changé (démarrage de l'app, job renommé) : l'horaire en place reste. Le reprogrammer avancerait la
                 // synchro, WorkManager comptant le délai depuis la première programmation.
-                Unit
             } else {
                 val request = PeriodicWorkRequestBuilder<SyncWorker>(minutes, TimeUnit.MINUTES)
                     .setConstraints(wanted)
@@ -336,7 +335,6 @@ class WorkSyncScheduler(
                 .addTag(TAG)
                 .build(),
         )
-        Unit
     }
 
     /**

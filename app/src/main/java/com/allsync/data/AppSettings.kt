@@ -11,8 +11,6 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
     /** Couleurs tirées du fond d'écran (Material You), activées par défaut. */
     val dynamicColor: Boolean = true,
-    /** Retours haptiques ; pas de réglage visible pour l'instant (absent de la maquette). */
-    val haptics: Boolean = true,
     val onboardingDone: Boolean = false,
     /** Synchronisation en arrière-plan (Réglages › Synchronisation). */
     val backgroundSync: Boolean = true,

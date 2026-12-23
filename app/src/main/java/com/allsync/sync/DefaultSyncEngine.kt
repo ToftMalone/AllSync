@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Le moteur de l'app (lot C, docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier après une
+ * Le moteur de l'app (docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier après une
  * erreur passagère) et [maxOpenPauseMs] n'existent que pour les tests.
  *
  * @param db jobs, stockages, état de la dernière synchro, exécutions, conflits.
@@ -1329,7 +1329,7 @@ class DefaultSyncEngine(
                 expected?.modifiedAt != null && FileComparator.sameTime(old.expectedModified, expected.modifiedAt, tolerance)
             return RunItemEntity(
                 runId = run.id, seq = seq, path = a.path, action = a.type.name, size = size,
-                tempPath = if (sameSource) old?.tempPath else null,
+                tempPath = if (sameSource) old.tempPath else null,
                 expectedModified = expected?.modifiedAt, updatedAt = clock(),
             )
         }

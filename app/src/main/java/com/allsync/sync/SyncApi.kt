@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 
 /**
- * Le moteur de synchro (lot C, docs/spec/etape2.md §5). Il lit le job et l'état de la dernière synchro dans Room,
+ * Le moteur de synchro (docs/spec/etape2.md §5). Il lit le job et l'état de la dernière synchro dans Room,
  * parcourt les deux côtés, classe chaque chemin, puis applique le plan en écrivant l'historique, les conflits et le
  * nouvel état au fil de l'eau. Il ne connaît ni Android (services, notifications) ni l'interface.
  */

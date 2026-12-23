@@ -109,9 +109,6 @@ enum class Tab(val root: Screen) {
 val Screen.isWizard: Boolean
     get() = this is Screen.Nouveau1 || this is Screen.Nouveau2 || this is Screen.Nouveau3 || this is Screen.Dossier
 
-/** Racine d'onglet ? */
-val Screen.isTabRoot: Boolean get() = Tab.entries.any { it.root == this }
-
 /**
  * Comment la feuille de page s'ouvre au-dessus des onglets (SPEC 10.A, Q12) : transformation de conteneur depuis la
  * carte touchée, ou glissé « Réglages » d'ART (25 % de la largeur + fondu).

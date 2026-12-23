@@ -48,7 +48,7 @@ class SyncRunner(
     }
 }
 
-/** Notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs). Lot D. */
+/** Notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs). */
 fun interface SyncNotifier {
     /** Appelé après chaque exécution, même réussie : à l'implémentation de décider selon le job et les réglages. */
     suspend fun onFinished(outcome: SyncOutcome)

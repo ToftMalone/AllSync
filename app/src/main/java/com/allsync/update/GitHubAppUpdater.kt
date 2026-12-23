@@ -9,12 +9,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import com.allsync.AllSyncApplication
 import com.allsync.R
 import java.io.File
@@ -85,7 +83,7 @@ fun parseRelease(json: String, repo: String, currentVersion: String): UpdateInfo
 /**
  * Mise à jour dans l'app depuis les releases GitHub de ToftMalone/AllSync (docs/spec/etape2.md §10.1), comme All Radio
  * Tools : « Vérifier » → [check] ; « Mettre à jour » → [download] (SHA-256 vérifié), qui enchaîne sur [install] ;
- * après avoir autorisé l'installation d'apps ([installPermissionIntent]), rappeler [install].
+ * après avoir autorisé l'installation d'apps, rappeler [install].
  */
 class GitHubAppUpdater(
     private val context: Context,
@@ -296,11 +294,6 @@ class GitHubAppUpdater(
     }
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
-
-    /** L'écran système où l'utilisateur autorise AllSync à installer des apps. */
-    fun installPermissionIntent(): Intent =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     override suspend fun install(info: UpdateInfo) {
         val file = downloadedFile(info) ?: run {

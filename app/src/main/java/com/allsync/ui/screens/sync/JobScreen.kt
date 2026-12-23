@@ -56,13 +56,11 @@ import com.allsync.ui.components.TextPillButton
 import androidx.compose.foundation.layout.offset
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.pairDirection
-import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
-import com.allsync.util.NameForm
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.LocalDateTime

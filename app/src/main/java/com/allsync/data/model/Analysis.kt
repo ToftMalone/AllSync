@@ -103,6 +103,4 @@ data class Analysis(
 
     /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à supprimer, conflits tranchés. */
     val filesToSync: Int get() = toCopy + toDelete + conflicts.count { it.choice != null }
-
-    val unresolvedConflicts: Int get() = conflicts.count { it.choice == null }
 }

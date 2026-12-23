@@ -154,8 +154,6 @@ class DeviceBook {
 
     fun nameOf(host: String): String? = names[host]?.first
 
-    fun nameSourceOf(host: String): NameSource? = names[host]?.second
-
     fun rename(host: String) {
         val n = names[host]?.first ?: return
         devices.entries.filter { it.key.first == host }.forEach { it.setValue(it.value.copy(name = n)) }

@@ -135,6 +135,3 @@ sealed interface StorageError {
 /** L'exception unique des clients de stockage. */
 class StorageException(val error: StorageError, cause: Throwable? = null) :
     IOException(error.toString(), cause)
-
-/** Raccourci : `throw storageError(StorageError.NoSpace, e)`. */
-fun storageError(error: StorageError, cause: Throwable? = null) = StorageException(error, cause)

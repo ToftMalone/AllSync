@@ -43,9 +43,6 @@ internal class Scanner(
     private val aliases = ConcurrentHashMap<String, String>()
     private val seen = AtomicInteger()
 
-    /** Les sous-dossiers qui n'ont pas pu être lus (chemins relatifs). */
-    val unreadableDirs: List<String> get() = unreadable.toList()
-
     suspend fun scan(): SideScan {
         walk("", isRoot = true)
         val items = HashMap<String, ScanItem>()

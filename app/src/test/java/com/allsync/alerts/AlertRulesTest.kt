@@ -45,7 +45,7 @@ class AlertRulesTest {
     fun `tout va bien`() {
         val jobs = listOf(job(1, nas, lastRunId = 10, next = now.plusMinutes(40)))
         val s = AlertRules.summary(now, jobs, listOf(phone, nas), listOf(run(10, 1, RunOutcome.Success)), PermissionState())
-        assertTrue(s.allGood)
+        assertTrue(s.alerts.isEmpty())
         assertEquals(1, s.jobsUpToDate)
         assertEquals(DashboardState.Ok, s.state)
     }

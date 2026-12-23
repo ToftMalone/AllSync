@@ -28,7 +28,7 @@ sealed interface UpdateState {
 }
 
 /**
- * Mise à jour dans l'app depuis les releases GitHub de ToftMalone/AllSync (lot D : portage de
+ * Mise à jour dans l'app depuis les releases GitHub de ToftMalone/AllSync (portage de
  * `ART/update/AppUpdater.kt`, docs/spec/etape2.md §10).
  */
 interface AppUpdater {

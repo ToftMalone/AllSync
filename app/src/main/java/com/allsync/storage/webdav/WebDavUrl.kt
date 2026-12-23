@@ -10,10 +10,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 object WebDavUrl {
     data class Parts(val secure: Boolean, val host: String, val port: Int, val basePath: String)
 
-    /** Chemin WebDAV des fichiers d'un utilisateur Nextcloud (et ownCloud ≥ 10) : `/remote.php/dav/files/<user>`. */
-    fun nextcloudBasePath(user: String, prefix: String = "/"): String =
-        StoragePaths.join(prefix, "remote.php/dav/files/${user.trim()}")
-
     /** Vrai si [basePath] est une adresse WebDAV Nextcloud / ownCloud (dates fixables par PROPPATCH). */
     fun isNextcloud(basePath: String?): Boolean = basePath?.contains("/remote.php/") == true
 

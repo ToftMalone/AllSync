@@ -56,7 +56,6 @@ class SettingsRepository(private val context: Context) {
     private object K {
         val theme = stringPreferencesKey("theme")
         val dynamicColor = booleanPreferencesKey("dynamic_color")
-        val haptics = booleanPreferencesKey("haptics")
         val onboarding = booleanPreferencesKey("onboarding_done")
         val backgroundSync = BackgroundSyncKey
         val mobileData = stringPreferencesKey("mobile_data")
@@ -68,7 +67,6 @@ class SettingsRepository(private val context: Context) {
         AppSettings(
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             dynamicColor = p[K.dynamicColor] ?: d.dynamicColor,
-            haptics = p[K.haptics] ?: d.haptics,
             onboardingDone = p[K.onboarding] ?: d.onboardingDone,
             backgroundSync = p[K.backgroundSync] ?: d.backgroundSync,
             mobileData = p[K.mobileData]?.let { runCatching { MobileDataUse.valueOf(it) }.getOrNull() } ?: d.mobileData,
@@ -78,7 +76,6 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTheme(v: ThemeMode) = context.store.edit { it[K.theme] = v.name }
     suspend fun setDynamicColor(v: Boolean) = context.store.edit { it[K.dynamicColor] = v }
-    suspend fun setHaptics(v: Boolean) = context.store.edit { it[K.haptics] = v }
     suspend fun setOnboardingDone(done: Boolean = true) = context.store.edit { it[K.onboarding] = done }
     suspend fun setBackgroundSync(v: Boolean) = context.store.edit { it[K.backgroundSync] = v }
     suspend fun setMobileData(v: MobileDataUse) = context.store.edit { it[K.mobileData] = v.name }

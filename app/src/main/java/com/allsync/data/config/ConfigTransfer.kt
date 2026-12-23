@@ -2,7 +2,7 @@ package com.allsync.data.config
 
 /**
  * Export / import de la configuration en JSON (Réglages, Bienvenue « Importer une configuration ») : stockages sans
- * secret, jobs, réglages. Lot E, format dans docs/spec/etape2.md §10.2.
+ * secret, jobs, réglages. Format dans docs/spec/etape2.md §10.2.
  */
 interface ConfigTransfer {
     /** Le JSON complet (UTF-8), sans mot de passe, clé, empreinte ni historique. */

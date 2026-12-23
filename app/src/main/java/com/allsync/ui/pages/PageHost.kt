@@ -181,7 +181,7 @@ private fun pageAccentType(vm: MainViewModel, screen: Screen): StorageType? {
     } ?: return null
     val byId = storages.associateBy { it.id }
     val job = jobs.firstOrNull { it.id == jobId } ?: return null
-    return byId[job.accentEndpoint(byId).storageId]?.type
+    return byId[job.accentEndpoint.storageId]?.type
 }
 
 /** L'écran à dessiner pour [screen] (hors parcours d'accueil, qui a son propre hôte). */

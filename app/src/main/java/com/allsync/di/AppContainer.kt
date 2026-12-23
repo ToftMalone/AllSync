@@ -60,15 +60,7 @@ interface AppContainer {
     val configTransfer: ConfigTransfer
 }
 
-/**
- * Le conteneur de l'app. Chaque lot remplace ici l'implémentation provisoire de SA ligne par la sienne (une ligne
- * par lot, pour éviter les conflits) :
- * - lot D : [secrets] (TinkSecretStore), [launcher] (AndroidSyncLauncher), [scheduler] (WorkSyncScheduler),
- *   [notifier], [discovery] (LanDiscovery), [updater] (GitHubAppUpdater) ;
- * - lots A/B : rien (les clients sont choisis par [DefaultStorageClientFactory]) ;
- * - lot C : rien ([DefaultSyncEngine]) ;
- * - lot E : rien ([JsonConfigTransfer]).
- */
+/** Le conteneur de l'app : les vraies implémentations, créées au premier usage. */
 open class DefaultAppContainer(
     private val context: Context,
     private val appScope: CoroutineScope,
@@ -76,7 +68,7 @@ open class DefaultAppContainer(
     override val settings by lazy { SettingsRepository(context) }
     override val database by lazy { AllSyncDatabase.create(context) }
 
-    // Lot D : coffre Tink + Android Keystore (docs/spec/etape2.md §8).
+    // Coffre Tink + Android Keystore (docs/spec/etape2.md §8).
     override val secrets: SecretStore by lazy { TinkSecretStore.create(context) }
 
     override val systemStatus: SystemStatus by lazy { AndroidSystemStatus(context) }
@@ -98,17 +90,17 @@ open class DefaultAppContainer(
 
     override val registry by lazy { RunRegistry() }
 
-    // Lot D : notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs).
+    // Notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs).
     override val notifier: SyncNotifier by lazy { AndroidSyncNotifier(context, database, settings.settings) }
 
     override val runner by lazy { SyncRunner(engine, registry, notifier) }
 
-    // Lot D : job UIDT (Android 14+) / service dataSync / WorkManager en dernier recours.
+    // Job UIDT (Android 14+) / service dataSync / WorkManager en dernier recours.
     override val launcher: SyncLauncher by lazy {
         AndroidSyncLauncher(context, appScope, database, registry) { workScheduler }
     }
 
-    // Lot D : WorkManager (périodique, « nouveau fichier », reprises, maintenance) ; démarre l'arrière-plan.
+    // WorkManager (périodique, « nouveau fichier », reprises, maintenance) ; démarre l'arrière-plan.
     private val workScheduler by lazy {
         WorkSyncScheduler(context, database, settings.settings).also {
             ExecBootstrap.start(context, appScope, settings.settings, it, registry)
@@ -116,10 +108,10 @@ open class DefaultAppContainer(
     }
     override val scheduler: SyncScheduler get() = workScheduler
 
-    // Lot D : mDNS + sous-réseau + NetBIOS.
+    // mDNS + sous-réseau + NetBIOS.
     override val discovery: DeviceDiscovery by lazy { LanDiscovery(context) }
 
-    // Lot D : releases GitHub de ToftMalone/AllSync.
+    // Releases GitHub de ToftMalone/AllSync.
     override val updater: AppUpdater by lazy { GitHubAppUpdater(context, BuildConfig.VERSION_NAME) }
 
     override val configTransfer: ConfigTransfer by lazy { JsonConfigTransfer(database, settings) }

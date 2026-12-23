@@ -64,15 +64,14 @@ val AllSyncShapes = Shapes(
  * Créer le job, Mettre en pause) ; [segment] choisit une option (version d'un conflit, mode, interrupteur) ; [tick] pour
  * les onglets du dock, le bouton Accueil, les puces de filtre et le FAB ; [threshold] au seuil du retour prédictif.
  */
-class Haptics(private val view: View, private val enabled: Boolean) {
+class Haptics(private val view: View) {
     private fun perform(constant: Int) {
-        if (enabled) view.performHapticFeedback(constant)
+        view.performHapticFeedback(constant)
     }
 
     fun tick() = perform(HapticFeedbackConstants.CLOCK_TICK)
     fun segment() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
     fun confirm() = perform(HapticFeedbackConstants.CONFIRM)
-    fun longPress() = perform(HapticFeedbackConstants.LONG_PRESS)
     fun threshold() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.CLOCK_TICK)
 }
 
@@ -129,7 +128,7 @@ fun AllSyncTheme(settings: AppSettings, content: @Composable () -> Unit) {
         else if (dark) StorageColorsDark else StorageColorsLight
     }
     val view = LocalView.current
-    val haptics = remember(view, settings.haptics) { Haptics(view, settings.haptics) }
+    val haptics = remember(view) { Haptics(view) }
     val reduceMotion = rememberReduceMotion()
     MaterialExpressiveTheme(
         colorScheme = scheme.animated(),

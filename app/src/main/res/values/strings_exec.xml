@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Textes de l'arrière-plan (lot D, docs/spec/etape2.md §6, §9, §10.1) : notifications, mise à jour. -->
+<!-- Textes de l'arrière-plan (docs/spec/etape2.md §6, §9, §10.1) : notifications, mise à jour. -->
 <resources>
     <!-- Canaux de notification (Réglages système de l'app). -->
     <string name="exec_channel_progress">Synchro en cours</string>

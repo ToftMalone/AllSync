@@ -96,10 +96,6 @@ internal enum class Situation {
     Gone,
     ;
 
-    val isConflict: Boolean
-        get() = this == ModifiedBoth || this == DeletedSourceModifiedDestination ||
-            this == DeletedDestinationModifiedSource || this == TypeMismatch
-
     val conflictReason: ConflictReason
         get() = if (this == DeletedSourceModifiedDestination || this == DeletedDestinationModifiedSource) {
             ConflictReason.DeletedOnOneSide

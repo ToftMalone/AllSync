@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
 /**
- * Recherche des NAS et serveurs du réseau local (lot D, `LanDiscovery` : mDNS + sondage borné du sous-réseau +
+ * Recherche des NAS et serveurs du réseau local (`LanDiscovery` : mDNS + sondage borné du sous-réseau +
  * NetBIOS, docs/spec/etape2.md §9).
  */
 fun interface DeviceDiscovery {

@@ -95,7 +95,7 @@ data class JobEntity(
     @ColumnInfo(name = "last_run_at") val lastRunAt: Long? = null,
     /** Fin de la dernière synchro réussie (avec ou sans conflits) : base des alertes « planification manquée ». */
     @ColumnInfo(name = "last_success_at") val lastSuccessAt: Long? = null,
-    /** Prochaine synchro planifiée, calculée par le planificateur (lot D). */
+    /** Prochaine synchro planifiée, calculée par le planificateur. */
     @ColumnInfo(name = "next_run_at") val nextRunAt: Long? = null,
     /** [com.allsync.data.model.JobInvalidReason] : job v0.1 à recréer (désactivé, ne tourne plus), sinon null. */
     @ColumnInfo(name = "invalid_reason") val invalidReason: String? = null,

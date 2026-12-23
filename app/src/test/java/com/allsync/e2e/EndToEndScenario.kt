@@ -183,7 +183,7 @@ abstract class EndToEndScenario {
             while (true) {
                 val job = db.jobs().get(jobId)!!
                 if (job.lastRunId != null && job.lastRunId != before && !registry.isRunning(jobId)) {
-                    val run = db.runs().get(job.lastRunId!!)!!
+                    val run = db.runs().get(job.lastRunId)!!
                     return@withTimeout run.runState() to run.id
                 }
                 delay(50)

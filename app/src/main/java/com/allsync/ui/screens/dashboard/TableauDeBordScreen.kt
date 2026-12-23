@@ -426,7 +426,7 @@ private fun AlertRow(
     val neutral = AccentRoles(cs.onSurfaceVariant, cs.surface, cs.surfaceContainerHigh, cs.onSurfaceVariant)
     fun jobRoles(id: Long): Pair<AccentRoles, String> {
         val job = jobs[id]
-        val type = job?.let { storages[it.accentEndpoint(storages).storageId]?.type } ?: StorageType.PHONE
+        val type = job?.let { storages[it.accentEndpoint.storageId]?.type } ?: StorageType.PHONE
         return colors[type] to type.shapeSpec().icon
     }
     val open: (Screen) -> Unit = { screen -> then { nav.open(screen) } }

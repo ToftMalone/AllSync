@@ -62,9 +62,6 @@ enum class SyncMethod(
     /** Vrai si la méthode peut supprimer quelque chose (miroir, double sens, ou après un transfert vérifié). */
     val canDelete: Boolean get() = isMirror || deletesAfterTransfer || direction == SyncDirection.TwoWay
 
-    /** Copie seulement, jamais de suppression (« Envoyer uniquement », « Réception uniquement »). */
-    val copyOnly: Boolean get() = !canDelete
-
     companion object {
         /** Méthode d'un nouveau job. */
         val Default = SendOnly
@@ -284,9 +281,6 @@ data class Job(
 ) {
     fun endpoint(side: Side): Endpoint = if (side == Side.Local) local else remote
 
-    /** Les deux stockages du job (distant d'abord). */
-    val storageIds: List<Long> get() = listOf(remote.storageId, local.storageId)
-
     fun uses(storageId: Long): Boolean = remote.storageId == storageId || local.storageId == storageId
 
     /** Le job peut tourner (pas un job v0.1 à recréer). */
@@ -299,7 +293,7 @@ data class Job(
     val receiver: Endpoint get() = if (method.direction == SyncDirection.Receive) local else remote
 
     /** Le côté qui donne sa couleur, sa forme et son icône au job (SPEC 10.A, Q4) : le dossier distant. */
-    fun accentEndpoint(@Suppress("UNUSED_PARAMETER") storages: Map<Long, Storage> = emptyMap()): Endpoint = remote
+    val accentEndpoint: Endpoint get() = remote
 }
 
 /**

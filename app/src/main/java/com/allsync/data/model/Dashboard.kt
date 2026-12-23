@@ -127,9 +127,7 @@ data class DashboardSummary(
     val alerts: List<Alert> = emptyList(),
     val state: DashboardState = DashboardState.Ok,
     val lastSyncAt: LocalDateTime? = null,
-) {
-    val allGood: Boolean get() = alerts.isEmpty()
-}
+)
 
 /** Résultat de « Tester » dans Ajouter un stockage. */
 sealed interface StorageTestResult {

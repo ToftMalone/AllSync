@@ -7,7 +7,6 @@ import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
 import com.allsync.data.db.targetDiffers
-import com.allsync.data.db.runState
 import com.allsync.data.db.toEntity
 import com.allsync.data.db.toEpochMs
 import com.allsync.data.db.toFileError
@@ -48,7 +47,6 @@ import com.allsync.storage.StoragePaths
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.webdav.DigestMemory
 import com.allsync.sync.DefaultSyncEngine
-import com.allsync.sync.RunState
 import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncPlan
 import com.allsync.system.SystemStatus
@@ -275,10 +273,8 @@ class RealRepository(
             // Coffre indisponible (Keystore en panne) : le stockage est gardé, le mot de passe sera redemandé.
             secret != null -> try {
                 secrets.put(id, secret)
-            } catch (e: GeneralSecurityException) {
-                Unit
-            } catch (e: IOException) {
-                Unit
+            } catch (_: GeneralSecurityException) {
+            } catch (_: IOException) {
             }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
@@ -588,7 +584,4 @@ class RealRepository(
 
     override fun historyCsv(entries: List<HistoryEntry>): String =
         HistoryCsv.build(entries, jobs.value.associateBy { it.id })
-
-    /** Exécutions restées « en cours » : vrai s'il y en a (le lot D les relance au démarrage, docs §6.5). */
-    suspend fun hasUnfinishedRuns(): Boolean = db.runs().unfinished().any { it.runState() != RunState.Cancelled }
 }

@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 /*
  * DAO d'AllSync (docs/spec/etape2.md §3). Ownership : StorageDao/JobDao → dépôt (RealRepository) ; FileStateDao,
- * RunDao, ConflictDao → moteur (lot C) en écriture, dépôt en lecture. Ajouter une requête est permis (sans changer le
+ * RunDao, ConflictDao → moteur en écriture, dépôt en lecture. Ajouter une requête est permis (sans changer le
  * schéma) ; en changer une existante demande l'accord des autres lots.
  */
 
@@ -61,9 +61,6 @@ interface StorageDao {
     @Query("UPDATE storages SET alert_ignored_at = :at WHERE id = :id")
     suspend fun setAlertIgnored(id: Long, at: Long?)
 
-    @Query("UPDATE storages SET pinned_fingerprint = :fingerprint WHERE id = :id")
-    suspend fun setPinnedFingerprint(id: Long, fingerprint: String?)
-
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM storages")
     suspend fun nextPosition(): Int
 }
@@ -98,7 +95,7 @@ interface JobDao {
     )
     suspend fun setLastRun(id: Long, runId: Long, at: Long, successAt: Long?)
 
-    /** Écrit par le planificateur (lot D). */
+    /** Écrit par le planificateur. */
     @Query("UPDATE jobs SET next_run_at = :at WHERE id = :id")
     suspend fun setNextRunAt(id: Long, at: Long?)
 
@@ -175,7 +172,7 @@ interface RunDao {
     @Query("UPDATE runs SET state = :state WHERE id = :id")
     suspend fun setState(id: Long, state: String)
 
-    /** Nouvel essai automatique prévu après un échec passager (écrit par le lot D, `SyncWorker`). */
+    /** Nouvel essai automatique prévu après un échec passager (écrit par `SyncWorker`). */
     @Query("UPDATE runs SET retry_at = :at WHERE id = :id")
     suspend fun setRetryAt(id: Long, at: Long?)
 
@@ -190,9 +187,6 @@ interface RunDao {
 
     @Query("SELECT * FROM run_items WHERE run_id = :runId ORDER BY seq")
     suspend fun items(runId: Long): List<RunItemEntity>
-
-    @Query("SELECT * FROM run_items WHERE run_id = :runId AND status = 'Pending' ORDER BY seq")
-    suspend fun pendingItems(runId: Long): List<RunItemEntity>
 
     @Query("SELECT * FROM run_items WHERE run_id = :runId AND status = 'Failed' ORDER BY seq")
     suspend fun failedItems(runId: Long): List<RunItemEntity>
@@ -211,7 +205,7 @@ interface RunDao {
         at: Long,
     )
 
-    /** Reprise : l'ancien plan est remplacé par celui de la nouvelle comparaison (lot C). */
+    /** Reprise : l'ancien plan est remplacé par celui de la nouvelle comparaison. */
     @Query("DELETE FROM run_items WHERE run_id = :runId")
     suspend fun deleteItems(runId: Long)
 

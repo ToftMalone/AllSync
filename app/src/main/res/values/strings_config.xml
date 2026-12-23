@@ -220,7 +220,6 @@
     <string name="cfg_settings_notify_sub">Pas de notification si tout va bien</string>
     <string name="cfg_settings_about">À propos</string>
     <string name="cfg_settings_version">AllSync %1$s</string>
-    <string name="cfg_settings_up_to_date">À jour · mises à jour via GitHub</string>
     <!-- Rien vérifié depuis l’ouverture ; puis « … · vérifié il y a 3 heures » -->
     <string name="cfg_settings_updates">Mises à jour via GitHub</string>
     <string name="cfg_settings_updates_checked">Mises à jour via GitHub · vérifié %1$s</string>
