@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Icône thématique (Android 13+) : seulement les flèches de synchro, la teinte vient du système. -->
+<!-- Icône thématique (Android 13+) : seulement les flèches de synchro, la teinte vient du système. 39 sur 108 de haut,
+    comme le biscuit de l'icône d'All Radio Tools. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="36" android:translateY="36" android:scaleX="1.5" android:scaleY="1.5">
+    <group android:translateX="31.2" android:translateY="31.2" android:scaleX="1.9" android:scaleY="1.9">
         <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
             android:strokeLineCap="round" android:strokeLineJoin="round"
             android:pathData="M20,12 A8,8 0 0 1 6,17.3 M4,12 A8,8 0 0 1 18,6.7 M18,3 V7 H14 M6,21 V17 H10" />
