@@ -1,5 +1,6 @@
 package com.allsync.bench
 
+import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -495,6 +496,24 @@ class ScreenBench {
     @Test fun ajoutStockage() = shell("AjoutStockage") {
         selectTab(Tab.Storages)
         open(Screen.AjoutStockage(preset = StorageType.SMB, host = "192.168.1.20"))
+    }
+
+    /** Une adresse illisible : la raison sous le champ, « Enregistrer » grisé. */
+    @Test fun ajoutStockageAdresse() = shell(
+        "AjoutStockage-adresse",
+        interact = {
+            rule.onNodeWithText("192.168.1.20").performTextReplacement("nas local")
+            pass(1_000)
+        },
+    ) { open(Screen.AjoutStockage(preset = StorageType.SMB, host = "192.168.1.20")) }
+
+    /** « Conflits et erreurs » allumé alors qu'Android bloque les notifications. */
+    @Test fun reglagesNotificationsRefusees() {
+        shadowOf(rule.activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        shell("Reglages-notifications", interact = {
+            rule.onRoot().performTouchInput { swipeUp() }
+            pass(1_000)
+        }) { open(Screen.Reglages) }
     }
 
     @Test fun reglages() {
