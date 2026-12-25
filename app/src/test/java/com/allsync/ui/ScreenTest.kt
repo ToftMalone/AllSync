@@ -19,9 +19,11 @@ import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.util.AppClock
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -37,7 +39,18 @@ import java.time.LocalDateTime
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "fr-rFR-w390dp-h844dp-notnight-mdpi", application = BenchApplication::class)
 abstract class ScreenTest(private val scenario: FakeScenario = FakeScenario.Step1) {
-    @get:Rule
+    /**
+     * Les tests du vrai dépôt ferment la base alors que ses flux tournent encore : ces erreurs-là attendent dans
+     * kotlinx-coroutines-test, qui les reprocherait au premier test d'écran venu. On les vide avant de commencer.
+     */
+    @get:Rule(order = 0)
+    val leftovers = object : ExternalResource() {
+        override fun before() {
+            runCatching { runTest {} }
+        }
+    }
+
+    @get:Rule(order = 1)
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     protected var settings = AppSettings(dynamicColor = false, onboardingDone = true)
