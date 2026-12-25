@@ -518,8 +518,9 @@ class RealRepository(
 
     override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {
         runs.value[jobId]?.let { return it.runId }
-        val plan = plans.remove(jobId)?.takeIf { nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
-            ?.let { if (fromAnalysis) it.copy(deletionsConfirmed = true) else it }
+        // Seulement depuis l'Analyse : ailleurs, le plan d'avant oublierait les fichiers ajoutés ou modifiés depuis.
+        val plan = plans.remove(jobId)?.takeIf { fromAnalysis && nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
+            ?.copy(deletionsConfirmed = true)
         dropAnalysis(jobId)
         // Ce que l'écran montrait ne vaut plus : sans plan, la synchro ferait autre chose que ce qui a été confirmé.
         if (fromAnalysis && plan == null) {

@@ -92,7 +92,11 @@ class RealRepositoryTest {
     private var analysisGate: CompletableDeferred<Unit>? = null
     private var runGate: CompletableDeferred<Unit>? = null
     private val analyses = AtomicInteger()
+
+    /** Date du plan rendu par une analyse retenue ; 1970 par défaut, trop vieux pour servir. */
+    @Volatile private var analysedAt = 0L
     @Volatile private var runStarted = false
+    @Volatile private var lastRequest: SyncRequest? = null
     @Volatile private var endError: Throwable? = null
 
     private inner class GatedEngine(private val real: SyncEngine) : SyncEngine {
@@ -100,10 +104,11 @@ class RealRepositoryTest {
             analyses.incrementAndGet()
             val gate = analysisGate ?: return real.analyze(jobId, listener)
             withContext(NonCancellable) { gate.await() }
-            return SyncPlan(jobId, 0, 0, emptyList(), emptyList(), 0, 0, 0, 0, 0, 0, "sig")
+            return SyncPlan(jobId, analysedAt, 0, emptyList(), emptyList(), 0, 0, 0, 0, 0, 0, "sig")
         }
 
         override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
+            lastRequest = request
             val gate = runGate ?: return real.run(request, control, listener)
             val run = RunEntity(jobId = request.jobId, trigger = "Manual", state = "Running", startedAt = 1)
                 .let { it.copy(id = db.runs().insert(it)) }
@@ -284,6 +289,25 @@ class RealRepositoryTest {
         waitUntil { analyses.get() == 2 && jobId in repo.analyses.value }
         delay(200)
         assertFalse(runStarted)
+    }
+
+    @Test
+    fun `synchroniser hors de l'analyse ne rejoue pas son plan`() = runBlocking {
+        val (_, jobId) = nasJob()
+        analysisGate = CompletableDeferred(Unit)
+        analysedAt = now.toEpochMs()
+        runGate = CompletableDeferred(Unit)
+        suspend fun planUsed(fromAnalysis: Boolean): SyncPlan? {
+            repo.analyze(jobId)
+            waitUntil { jobId in repo.analyses.value }
+            lastRequest = null
+            repo.startSync(jobId, fromAnalysis)
+            waitUntil { lastRequest != null && !registry.isRunning(jobId) }
+            waitUntil { jobId !in repo.analyses.value }
+            return lastRequest!!.plan
+        }
+        assertEquals(true, planUsed(fromAnalysis = true)?.deletionsConfirmed)
+        assertNull(planUsed(fromAnalysis = false))
     }
 
     @Test

@@ -927,7 +927,8 @@ Corrections après la relecture contradictoire (fin de l'étape 2) :
 - **`SyncApi.kt`** (figé) a reçu des champs à valeur par défaut, sans rien casser : `SyncPlan.pendingRecovery`,
   `deletionsConfirmed`, `destinationFiles`, `firstSync`, `toDeleteOnDestination`, `toDeleteOnSource` ; et
   `AllSyncRepository.startSync(jobId, fromAnalysis)`. Seule une synchro lancée depuis l'écran Analyse (qui montre les
-  suppressions) lève le garde-fou de suppression massive.
+  suppressions) reprend le plan de l'Analyse et lève le garde-fou de suppression massive ; « Synchroniser » ailleurs relit
+  toujours les deux dossiers, sinon les fichiers ajoutés depuis l'analyse seraient oubliés.
 - **Écriture sûre (§5.7)** : l'ancien fichier passe d'abord par l'échange, puis va dans `.allsync/versions/` ; un
   échange retrouvé au parcours suivant est remis en place (ou rangé dans les versions), et un plan qui en dépend
   n'est pas réutilisé. Les versions sont triées par horodatage.
