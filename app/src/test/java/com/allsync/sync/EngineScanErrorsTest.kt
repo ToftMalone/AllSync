@@ -1,6 +1,7 @@
 package com.allsync.sync
 
 import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.RunFailure
 import com.allsync.data.model.SyncMethod
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
@@ -85,6 +86,25 @@ class EngineScanErrorsTest : EngineTestBase() {
         hooks.list = null
         assertEquals(RunState.Success, sync(id).state)
         assertNull(src.read("/Photos/d/b.txt"))
+    }
+
+    @Test
+    fun `racine du job disparue pendant le parcours - echec, pas une reussite qui n'a rien vu`() {
+        for (reached in listOf("/Backup/d", "/Backup/d/e")) {
+            tearDownBase()
+            setUpBase()
+            src.write("/Photos/d/e/c.txt", "C", t1)
+            val id = synced(SyncMethod.TwoWay)
+            hooks.list = {
+                if (it == reached) {
+                    dst.files.clear()
+                    dst.dirs.removeAll { d -> d != "/" }
+                }
+            }
+            assertEquals(reached, RunFailure.FolderMissing(2, "/Backup"), sync(id).failure)
+            assertEquals("C", src.read("/Photos/d/e/c.txt"))
+            assertTrue(states(id).any { it.key == "d/e/c.txt" })
+        }
     }
 
     @Test

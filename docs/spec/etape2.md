@@ -345,8 +345,9 @@ le téléphone) est refusé sans créer d'exécution.
    pas absent** : lui et tout ce qui est dessous sont laissés de côté des deux côtés, l'état est gardé, et un dossier qui
    en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Un sous-dossier qui ne se
    lit pas (après les nouveaux essais du §5.8) est inconnu de la même façon, et signalé avec sa vraie raison (`kindOf`) ;
-   supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé. Pareil,
-   sur le téléphone seulement, pour `/Android/data` et `/Android/obb`, qu'Android 11 et plus ferme à toutes les apps : un
+   supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé ; si la
+   racine du job a disparu aussi, la synchro échoue (`FolderMissing`). Inconnus sans être signalés non plus, sur le téléphone
+   seulement : `/Android/data` et `/Android/obb`, qu'Android 11 et plus ferme à toutes les apps ; un
    job sur la racine du téléphone ne les sauvegarde pas et n'y touche pas en face. Chaque entrée : clé
    `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
    Deux noms d'un même côté qui ont la même clé (« Photo.jpg » et « photo.jpg » sur un NAS sous Linux) : un seul est

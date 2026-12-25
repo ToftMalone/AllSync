@@ -143,13 +143,23 @@ internal class Scanner(
         }
     }
 
-    /** Le dossier parent montre encore le dossier [rel] : il existe, c'est le serveur qui ne sait pas l'ouvrir. */
-    private suspend fun stillListed(rel: String): Boolean = try {
+    /**
+     * Le dossier parent montre encore le dossier [rel] : il existe, c'est le serveur qui ne sait pas l'ouvrir. Parent
+     * introuvable aussi : on remonte ; jusqu'à la racine du job, tout s'arrête (son disque a pu être débranché).
+     */
+    private suspend fun stillListed(rel: String): Boolean {
         val name = rel.substringAfterLast('/')
-        listing(StoragePaths.join(root, rel.substringBeforeLast('/', ""))).any { it.isDirectory && nameOf(it) == name }
-    } catch (e: StorageException) {
-        if (e.error.connectionLevel) throw e
-        e.error !is StorageError.NotFound
+        val parent = rel.substringBeforeLast('/', "")
+        return try {
+            listing(StoragePaths.join(root, parent)).any { it.isDirectory && nameOf(it) == name }
+        } catch (e: StorageException) {
+            when {
+                e.error.connectionLevel -> throw e
+                e.error !is StorageError.NotFound -> true
+                parent.isEmpty() -> throw e
+                else -> stillListed(parent)
+            }
+        }
     }
 
     /** Le chemin que le serveur montrait pour [rel], tous ses dossiers compris. */
