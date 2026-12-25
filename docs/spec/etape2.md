@@ -901,6 +901,8 @@ Cette section décrit l'état réel du code là où il s'écarte des sections pr
 - **FTP** : tolérance de date de 2 s dès que le serveur a MDTM (même sans MLSD), 60 s sinon ; quand MLSD masque les
   fichiers cachés, le client les récupère par `LIST -a`. Les capacités FTP ne sont exactes qu'après la connexion
   (FEAT) : le moteur les lit après `testConnection()`.
+  Envoi : un serveur qui ne lit plus rien pendant 60 s est injoignable (une écriture attend sinon sans limite), et un
+  arrêt demandé coupe en 5 s une écriture bloquée ; ni la lecture de la source ni la pause ne comptent.
 - **SFTP** : `atomicReplace = false` (le moteur fait l'échange en trois renommages) ; `share` peut servir de dossier
   de base. `*`, `?` et `\` sont échappés avant chaque appel à jsch (qui les lit comme des motifs). **SMB** : `share`
   accepte `partage/sous/dossier` ; chiffrement demandé, repli sans chiffrement mais avec signature exigée, jamais

@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.ServerWatch
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities

@@ -10,6 +10,10 @@ import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.tls.PinningTrustManager
 import com.allsync.storage.tls.TestCertificates
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -25,6 +29,10 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
@@ -52,16 +60,25 @@ class FtpFaultsTest {
         var data: (String) -> ByteArray? = { null }
         var reply: (String) -> String? = { null }
 
+        /** Joue un envoi : reçoit la connexion de données, rend la réponse finale ; null : [data] et [reply] répondent. */
+        @Volatile var store: ((Socket) -> String)? = null
+
+        /** Non nul : accepte `AUTH TLS`, puis chiffre aussi les données. */
+        var tls: SSLContext? = null
+
+        private fun encrypted(s: Socket): Socket = (tls!!.socketFactory.createSocket(s, null, s.port, true) as SSLSocket)
+            .apply { useClientMode = false; startHandshake() }
+
         init {
             thread(isDaemon = true) { runCatching { while (true) socket.accept().let { s -> thread(isDaemon = true) { runCatching { serve(s) } } } } }
         }
 
         private fun serve(s: Socket) = s.use {
-            val out = s.getOutputStream()
+            var out = s.getOutputStream()
             fun say(line: String) = out.write((line + "\r\n").toByteArray()).also { out.flush() }
             var passive: ServerSocket? = null
             say("220 script")
-            val input = s.getInputStream().bufferedReader(Charsets.UTF_8)
+            var input = s.getInputStream().bufferedReader(Charsets.UTF_8)
             while (true) {
                 val cmd = input.readLine() ?: return
                 commands += cmd
@@ -71,7 +88,20 @@ class FtpFaultsTest {
                     say(scripted)
                     continue
                 }
+                val store = store
+                if (store != null && verb in setOf("STOR", "APPE")) {
+                    say("150 ok")
+                    say(passive!!.accept().use { store(if (tls == null) it else encrypted(it)) })
+                    continue
+                }
                 when (verb) {
+                    "AUTH" -> {
+                        say("234 ok")
+                        val secured = encrypted(s)
+                        out = secured.getOutputStream()
+                        input = secured.getInputStream().bufferedReader(Charsets.UTF_8)
+                    }
+                    "PBSZ", "PROT" -> say("200 ok")
                     "USER" -> say("331 mot de passe")
                     "PASS", "TYPE", "OPTS", "CWD" -> say("250 ok")
                     "FEAT" -> say("211-Features\r\n" + features.joinToString("") { " $it\r\n" } + "211 End")
@@ -105,8 +135,11 @@ class FtpFaultsTest {
         StorageSecret.Password("p".toCharArray()),
     )
 
+    private val release = CountDownLatch(1)
+
     @After
     fun stop() {
+        release.countDown()
         client.close()
         script.close()
     }
@@ -254,6 +287,68 @@ class FtpFaultsTest {
         val tail = runBlocking { client.openRead("/f", 150_000).use { it.readBytes() } }
         assertArrayEquals(content.copyOfRange(150_000, content.size), tail)
         assertTrue(expectFtp { client.openRead("/f", 300_000).use { it.readBytes() } } is StorageError.Io)
+    }
+
+    // -- envoi --
+
+    /** [test] en FTP, puis en FTPS (où fermer la prise TLS ne débloquerait rien). */
+    private fun clearThenTls(test: (FtpStorageClient) -> Unit) {
+        test(client)
+        script.tls = TestCertificates.serverContext()
+        FtpStorageClient(
+            Storage(
+                id = 1, type = StorageType.FTP, name = "FTP", host = "127.0.0.1", port = script.port, username = "u", secure = true,
+                auth = StorageAuth.Password, pinnedFingerprint = TestCertificates.fingerprint(),
+            ),
+            StorageSecret.Password("p".toCharArray()),
+        ).use(test)
+    }
+
+    /** Plus que ce que les tampons des prises peuvent avaler. */
+    private fun big() = ByteArrayInputStream(ByteArray(64 shl 20))
+
+    @Test(timeout = 60_000)
+    fun `envoi - un serveur qui ne lit plus est injoignable, pas une attente sans fin`() = clearThenTls { c ->
+        script.store = { release.await(); "226 ok" }
+        c.stallMs = 1_000
+        assertTrue(expectFtp { c.upload("/f", big()) } is StorageError.Unreachable)
+        // La connexion suivante est neuve.
+        script.store = { it.getInputStream().readBytes(); "226 ok" }
+        runBlocking { c.upload("/g", ByteArrayInputStream(ByteArray(10))) }
+    }
+
+    @Test(timeout = 60_000)
+    fun `envoi - l'arret demande est pris en compte meme si le serveur ne lit plus`() = clearThenTls { c ->
+        script.store = { release.await(); "226 ok" }
+        c.stopGraceMs = 300
+        runBlocking {
+            val sent = AtomicLong()
+            val up = async(Dispatchers.IO) { c.upload("/f", big()) { sent.set(it) } }
+            var before = -1L
+            while (sent.get() == 0L || sent.get() != before) { // jusqu'à ce que plus rien ne parte
+                before = sent.get()
+                delay(300)
+            }
+            val t0 = System.nanoTime()
+            up.cancelAndJoin()
+            assertTrue(up.isCancelled)
+            assertTrue("arrêt trop long", System.nanoTime() - t0 < 10_000_000_000)
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `envoi - le temps de la source ne compte pas`() = clearThenTls { c ->
+        var received = 0
+        script.store = { received = it.getInputStream().readBytes().size; "226 ok" }
+        c.stallMs = 300
+        val slow = object : ByteArrayInputStream(ByteArray(600_000)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos in 1 until count) Thread.sleep(1_500)
+                return super.read(b, off, len)
+            }
+        }
+        runBlocking { c.upload("/f", slow) }
+        assertEquals(600_000, received)
     }
 
     @Test

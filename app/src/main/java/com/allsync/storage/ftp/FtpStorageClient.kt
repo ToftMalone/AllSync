@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.ServerWatch
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
@@ -41,6 +42,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -58,6 +60,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * - **Un seul canal** : pendant qu'un flux de [openRead] est ouvert, toute autre opération lance
  *   [StorageError.Busy] ; sa fermeture termine le transfert (`completePendingCommand`).
  * - `/` = dossier de connexion (celui donné par `PWD` après l'identification).
+ * - Un envoi est surveillé ([ServerWatch]) : une écriture attend sans limite un serveur qui ne lit plus.
  *
  * Les [capabilities] sont exactes après la première opération (connexion et `FEAT`) ; avant, ce sont les plus prudentes
  * (tolérance 60 s, pas de MFMT).
@@ -101,6 +104,10 @@ class FtpStorageClient(
     /** MLSD montre-t-il les fichiers cachés ? null tant qu'on ne sait pas. */
     private var mlsdShowsDotfiles: Boolean? = null
     private var serverInfo: String? = null
+
+    /** Délais de [ServerWatch] pendant un envoi, réduits par les tests. */
+    internal var stallMs = 60_000L
+    internal var stopGraceMs = 5_000L
 
     @Volatile
     private var streamOpen = false
@@ -155,14 +162,21 @@ class FtpStorageClient(
         }
     }
 
-    override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) =
+    override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) {
+        val job = currentCoroutineContext()[Job]
         withFtp("upload", path, retry = false) { c ->
             val p = StoragePaths.normalize(path)
             val counting = CountingStream(source, onProgress)
+            val watch = ServerWatch(job, stallMs, stopGraceMs) { (c as Cuttable).sockets.cut() }
             val ok = try {
-                if (append) c.appendFile(abs(p), counting) else c.storeFile(abs(p), counting)
+                watch.use { store(c, p, append, counting, it) }
             } catch (e: IOException) {
                 drop() // la réponse du serveur n'a pas été lue : le canal de commande n'est plus fiable
+                when (watch.cut) {
+                    ServerWatch.Cut.Stopped -> throw CancellationException("arrêt")
+                    ServerWatch.Cut.Timeout -> throw StorageException(StorageError.Unreachable("le serveur FTP ne lit plus l'envoi"), e)
+                    null -> {}
+                }
                 // Tout est parti mais la réponse finale n'est jamais venue (box qui oublie le canal de commande, muet
                 // pendant un long envoi) : le fichier est peut-être entier. On se reconnecte une fois pour le vérifier.
                 if (!append && counting.ended && isConnectionLoss(e)) {
@@ -190,6 +204,47 @@ class FtpStorageClient(
             }
             onProgress(counting.count)
         }
+    }
+
+    /**
+     * `storeFile` et `appendFile` de commons-net, avec [watch] autour de chaque écriture. Une écriture ou une fermeture
+     * ratée sort en [CopyStreamException], comme là-bas : la connexion de données coupée ne dit pas que le serveur est
+     * injoignable. Faux si le serveur a refusé l'envoi ou répondu par une erreur à la fin.
+     */
+    private fun store(c: FTPClient, p: String, append: Boolean, source: InputStream, watch: ServerWatch): Boolean {
+        val out = (if (append) c.appendFileStream(abs(p)) else c.storeFileStream(abs(p))) ?: return false
+        var sent = 0L
+        var closed = false
+        try {
+            val buf = ByteArray(DATA_BUFFER)
+            while (true) {
+                val n = source.read(buf) // non surveillée : source lente ou pause
+                if (n < 0) break
+                var at = 0
+                while (at < n) {
+                    // Par morceaux : un réseau très lent qui avance n'est pas un serveur figé.
+                    val k = minOf(SEND_CHUNK, n - at)
+                    watch.waiting()
+                    out.write(buf, at, k)
+                    at += k
+                }
+                watch.idle()
+                sent += n
+            }
+            watch.waiting()
+            out.close()
+            closed = true
+        } catch (e: IOException) {
+            throw CopyStreamException("envoi interrompu", sent, e)
+        } finally {
+            if (!closed) {
+                watch.waiting() // en FTPS, la fermeture écrit encore
+                runCatching { out.close() }
+            }
+            watch.idle()
+        }
+        return c.completePendingCommand()
+    }
 
     override suspend fun mkdirs(path: String) = withFtp("mkdirs", path) { c ->
         val p = StoragePaths.normalize(path)
@@ -535,13 +590,13 @@ class FtpStorageClient(
         if (host.isEmpty()) throw StorageException(StorageError.Unreachable("Adresse vide"))
         val trust = trust
         val c: FTPClient = if (trust != null) {
-            VerifiedFtpsClient(storage.implicitTls).apply {
+            VerifiedFtpsClient(storage.implicitTls, trust.socketFactory()).apply {
                 setTrustManager(trust)
                 setHostnameVerifier(trust.hostnameVerifier(TlsDefaults.hostnameVerifier))
                 isEndpointCheckingEnabled = false // le nom d'hôte est vérifié par le vérificateur ci-dessus
             }
         } else {
-            FTPClient()
+            PlainFtpClient()
         }
         // Garder les lignes de LIST/MLSD illisibles (au lieu de les faire disparaître) pour pouvoir les refuser.
         c.configure(FTPClientConfig("").apply { unparseableEntries = true })
@@ -566,6 +621,9 @@ class FtpStorageClient(
             if (c is FTPSClient) {
                 c.execPBSZ(0)
                 c.execPROT("P")
+                // Connexions de données ordinaires, sur lesquelles VerifiedFtpsClient ouvre lui-même le TLS.
+                c.setSocketFactory(null)
+                c.setServerSocketFactory(null)
             }
             if (!c.setFileType(FTP.BINARY_FILE_TYPE)) throw StorageException(replyError(c.replyCode, "/", "TYPE I", c.replyString))
             // Copie et envoi par blocs de 256 Kio (8 Kio par défaut), tampons des sockets de données à l'avenant.
@@ -631,16 +689,53 @@ class FtpStorageClient(
         else -> StorageError.Protocol("$op $path : ${reply?.trim() ?: code}")
     }
 
+    /** Les prises TCP d'une connexion, que [ServerWatch] ferme depuis un autre fil : seul moyen de débloquer une écriture. */
+    private class RawSockets {
+        @Volatile var control: Socket? = null
+        @Volatile var data: Socket? = null
+
+        fun cut() {
+            runCatching { data?.close() }
+            runCatching { control?.close() }
+        }
+    }
+
+    private interface Cuttable {
+        val sockets: RawSockets
+    }
+
+    private class PlainFtpClient : FTPClient(), Cuttable {
+        override val sockets = RawSockets()
+
+        override fun _connectAction_() {
+            sockets.control = _socket_
+            super._connectAction_()
+        }
+
+        override fun _openDataConnection_(command: String?, arg: String?): Socket? =
+            super._openDataConnection_(command, arg)?.also { sockets.data = it }
+    }
+
     /**
      * FTPSClient ne vérifie l'identité du serveur que sur le canal de commande : une connexion de données accepterait
      * n'importe quel certificat reconnu par le système, donc celui d'un autre domaine présenté par un intermédiaire. Ici,
      * chaque connexion de données doit présenter le certificat du canal de commande ou, à défaut, un certificat qui
      * passerait la même vérification (empreinte acceptée ou nom du serveur). Aucun octet de fichier n'est échangé avant.
+     *
+     * Le TLS des données ([dataTls]) est ouvert ici, par-dessus une prise ordinaire gardée dans [sockets], et non par la
+     * fabrique de commons-net : fermer une prise TLS dont l'écriture est bloquée attendrait cette écriture.
      */
-    private class VerifiedFtpsClient(implicit: Boolean) : FTPSClient("TLS", implicit) {
+    private class VerifiedFtpsClient(implicit: Boolean, private val dataTls: SSLSocketFactory) : FTPSClient("TLS", implicit), Cuttable {
+        override val sockets = RawSockets()
+
         /** Empreinte du certificat présenté sur le canal de commande. */
         var controlLeaf: String? = null
             private set
+
+        override fun _connectAction_() {
+            sockets.control = _socket_ // avant le TLS
+            super._connectAction_()
+        }
 
         override fun sslNegotiation() {
             super.sslNegotiation()
@@ -648,8 +743,15 @@ class FtpStorageClient(
         }
 
         override fun _openDataConnection_(command: String?, arg: String?): Socket? {
-            val socket = super._openDataConnection_(command, arg) ?: return null
-            val session = (socket as? SSLSocket)?.session
+            val plain = super._openDataConnection_(command, arg) ?: return null
+            sockets.data = plain
+            val socket = try {
+                encrypted(plain)
+            } catch (e: Throwable) {
+                runCatching { plain.close() }
+                throw e
+            }
+            val session = socket.session
             val leaf = runCatching { PinningTrustManager.sessionFingerprint(session) }.getOrNull()
             val ok = leaf != null && (leaf == controlLeaf || hostnameVerifier?.verify(_hostname_, session) == true)
             if (ok) return socket
@@ -657,6 +759,13 @@ class FtpStorageClient(
             runCatching { disconnect() }
             throw StorageException(StorageError.TlsError("certificat différent sur la connexion de données"))
         }
+
+        private fun encrypted(plain: Socket): SSLSocket =
+            (dataTls.createSocket(plain, plain.inetAddress.hostAddress, plain.port, true) as SSLSocket).apply {
+                soTimeout = plain.soTimeout
+                useClientMode = true
+                startHandshake()
+            }
     }
 
     /** Élément qui n'est ni un fichier, ni un dossier, ni un lien (tube, périphérique…). */
@@ -758,6 +867,9 @@ class FtpStorageClient(
 
     companion object {
         private const val DATA_BUFFER = 256 * 1024
+
+        /** Taille d'une écriture surveillée : la moindre avancée compte. */
+        private const val SEND_CHUNK = 32 * 1024
 
         /** Refuse avant tout envoi un chemin qui injecterait une commande (`\r`, `\n`, NUL) sur le canal de contrôle. */
         internal fun checkName(path: String) {

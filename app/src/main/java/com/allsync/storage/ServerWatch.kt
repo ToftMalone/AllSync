@@ -1,4 +1,4 @@
-package com.allsync.storage.sftp
+package com.allsync.storage
 
 import kotlinx.coroutines.Job
 import java.util.concurrent.ScheduledFuture
@@ -7,10 +7,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Surveille une opération SFTP (ou un flux de lecture). jsch attend les réponses du serveur sans délai : un serveur dont
- * le démon SSH répond encore aux keep-alive mais dont le processus SFTP est figé (disque en panne) bloquerait le fil pour
- * toujours, et l'arrêt demandé par l'utilisateur n'y ferait rien. [kill] coupe alors la connexion depuis un autre fil,
- * ce qui débloque l'appel.
+ * Surveille un appel bloquant qui attend le serveur sans délai, où l'arrêt demandé par l'utilisateur ne ferait rien :
+ *
+ * - SFTP (opération ou flux de lecture) : jsch attend les réponses pour toujours, même celles d'un serveur dont le démon
+ *   SSH répond encore aux keep-alive mais dont le processus SFTP est figé (disque en panne) ;
+ * - envoi FTP : une écriture attend sans limite un serveur qui ne lit plus.
+ *
+ * [kill] coupe alors la connexion depuis un autre fil, ce qui débloque l'appel.
  *
  * Seul le temps passé à attendre **le serveur, sans aucun progrès** compte : [idle] pendant qu'un envoi lit sa source
  * (fichier local lent, pause), [waiting] à chaque progrès.
@@ -64,7 +67,7 @@ internal class ServerWatch(
         armed = false
         ticker.cancel(false)
         // Sur un fil à part : fermer une session peut elle-même attendre le réseau.
-        thread(isDaemon = true, name = "allsync-sftp-coupure") { runCatching(kill) }
+        thread(isDaemon = true, name = "allsync-coupure") { runCatching(kill) }
     }
 
     override fun close() {
@@ -76,7 +79,7 @@ internal class ServerWatch(
         const val TICK_MS = 1_000L
 
         /** Un seul fil pour toutes les connexions, au repos quand rien n'est en cours. */
-        val timer = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "allsync-sftp-veille").apply { isDaemon = true } }
+        val timer = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "allsync-veille").apply { isDaemon = true } }
             .apply { removeOnCancelPolicy = true }
     }
 }
