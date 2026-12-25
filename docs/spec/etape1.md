@@ -285,6 +285,7 @@ Accueil : tune→Reglages ; hero→EnCours ; tuile OK→Job ; tuile en cours→E
 Job : Retour/home→Accueil ; lignes réglages→Nouveau2,Nouveau2,Nouveau3 ; Dernière synchro→Termine ; Analyser→Analyse ; Synchroniser→EnCours
 Analyse : Retour→Job ; Synchroniser N→EnCours        EnCours : Retour/home→Accueil ; carte progression→Termine (proto) ; schedule→Historique
 Termine : Fermer/Terminé→onglet d’origine (Accueil ou Historique) ; Voir le journal→Historique
+  (page ouverte par une notification pendant une saisie : Fermer, Terminé, home et Historique ramènent à la saisie)
 Nouveau1 ↔ Nouveau2 ↔ Nouveau3 → (Créer le job) Job ; X/Annuler→Accueil ; Parcourir→Dossier→(Retour|Choisir)→Nouveau1 ; Ajouter un stockage→AjoutStockage
 Historique : ligne→Termine | Job | Analyse        Stockages : Ajouter→AjoutStockage→(Retour|Enregistrer)→Stockages        Reglages : Retour→Accueil
 ```

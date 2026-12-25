@@ -204,6 +204,9 @@ class MainViewModelTest {
         assertSame("une page par-dessus aussi", first, form())
         vm.nav.home()
         settle()
+        assertSame("le bouton maison de cette page ramène au formulaire", first, form())
+        vm.nav.home()
+        settle()
         assertNotSame("page fermée : formulaire oublié", first, form())
         app.container.database.close()
     }

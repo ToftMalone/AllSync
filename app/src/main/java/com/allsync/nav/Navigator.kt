@@ -23,10 +23,20 @@ data class NavState(
     val pageOpen: Boolean get() = stack.isNotEmpty()
 
     /** Un assistant de job ou un formulaire de stockage est ouvert : ce qui y est saisi ne doit pas être jeté sans question. */
-    val hasUnsavedWork: Boolean get() = stack.any { it.isWizard || it is Screen.AjoutStockage }
+    val hasUnsavedWork: Boolean get() = stack.any { it.holdsInput }
 
     /** Le retour referme la feuille et ramène aux onglets (retour prédictif « vers l'Accueil »). */
     val backClosesPages: Boolean get() = stack.size == 1 && stack[0].parentPage == null
+
+    /**
+     * L'état où l'on revient à la saisie recouverte par une notification touchée ([Navigator.push]) : le haut de la pile
+     * est la dernière page de saisie. Null quand il n'y a pas de saisie, ou quand elle est la page affichée (la fermer
+     * est alors ce qu'on demande).
+     */
+    internal fun backToInput(): NavState? {
+        val i = stack.indexOfLast { it.holdsInput }
+        return if (i in 0 until stack.lastIndex) copy(stack = stack.take(i + 1)) else null
+    }
 }
 
 /**
@@ -101,14 +111,16 @@ class Navigator(initial: NavState = NavState()) {
     /**
      * Ferme toutes les pages ouvertes et reste sur l'onglet courant, celui d'où elles ont été ouvertes (les pages
      * s'ouvrent par-dessus un onglet, et changer d'onglet les ferme) : « Fermer » et « Terminé » de Synchro terminée.
+     * Comme [home] et [selectTab], ramène d'abord à une saisie que ces pages recouvrent : seule elle demande s'il faut
+     * l'abandonner.
      */
-    fun closePages() = _state.update { it.copy(stack = emptyList()) }
+    fun closePages() = _state.update { it.backToInput() ?: it.copy(stack = emptyList()) }
 
     /** Bouton Accueil (maison des barres d'actions) : onglet Accueil, le tableau de bord, sans page ouverte. */
-    fun home() = _state.update { it.copy(tab = Tab.Home, stack = emptyList()) }
+    fun home() = _state.update { it.backToInput() ?: it.copy(tab = Tab.Home, stack = emptyList()) }
 
-    /** Onglet du dock ; ferme les pages ouvertes. */
-    fun selectTab(tab: Tab) = _state.update { it.copy(tab = tab, stack = emptyList()) }
+    /** Onglet du dock, ou « Voir le journal » d'une page ; ferme les pages ouvertes. */
+    fun selectTab(tab: Tab) = _state.update { it.backToInput() ?: it.copy(tab = tab, stack = emptyList()) }
 
     /** Ferme l'assistant « Nouveau job » (X, Annuler) : retire ses étapes et le choix de dossier du haut de la pile. */
     fun closeWizard() = _state.update { s -> s.copy(stack = s.stack.dropLastWhile { it.isWizard }) }

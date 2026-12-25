@@ -65,6 +65,35 @@ class NavigatorTest {
     }
 
     @Test
+    fun `terminer une page ouverte par une notification ramene a la saisie qu elle recouvre`() {
+        val input = listOf(Screen.Nouveau1(), Screen.Nouveau2())
+        fun covered(): Navigator = Navigator().apply {
+            selectTab(Tab.Jobs)
+            input.forEach { open(it) }
+            push(Screen.EnCours(1))
+            onSyncFinished(jobId = 1, runId = 8)
+            open(Screen.Analyse(1))
+        }
+        // « Terminé » et ✕, le bouton maison, « Voir le journal ».
+        listOf<Navigator.() -> Unit>({ closePages() }, { home() }, { open(Screen.Historique) }).forEach { leave ->
+            val nav = covered().apply(leave)
+            assertEquals(input, nav.state.value.stack)
+            assertEquals(Tab.Jobs, nav.state.value.tab)
+        }
+        // Une fois revenu à la saisie, la fermer est ce qu'on demande.
+        assertTrue(covered().apply { closePages(); closePages() }.state.value.stack.isEmpty())
+    }
+
+    @Test
+    fun `terminer une page ouverte par une notification ramene au formulaire de stockage`() {
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.AjoutStockage())
+        nav.push(Screen.Termine(8))
+        nav.closePages()
+        assertEquals(listOf(Screen.Nouveau1(), Screen.AjoutStockage()), stack)
+    }
+
+    @Test
     fun `une racine d onglet change d onglet et ferme les pages`() {
         nav.open(Screen.EnCours(2))
         nav.open(Screen.Historique)
