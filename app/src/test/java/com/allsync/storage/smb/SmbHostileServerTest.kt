@@ -3,6 +3,7 @@ package com.allsync.storage.smb
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
+import com.allsync.storage.HostConnect
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
@@ -17,6 +18,8 @@ import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.net.ConnectException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -126,6 +129,30 @@ class SmbHostileServerTest {
             w.socketFactory.createSocket("127.0.0.1", s.localPort).use {
                 assertNull(runCatching { w.socketFactory.createSocket("127.0.0.1", s.localPort) }.getOrNull())
             }
+        }
+    }
+
+    @Test
+    fun `nom a deux adresses - la deuxieme sert, puis plus aucune socket`() {
+        val resolve = HostConnect.resolve
+        HostConnect.resolve = { listOf("127.0.0.2", "127.0.0.1").map(InetAddress::getByName) }
+        try {
+            ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { s ->
+                val w = SmbWire()
+                w.socketFactory.createSocket("nas.test", s.localPort).use {
+                    assertEquals("127.0.0.1", it.inetAddress.hostAddress)
+                    assertNull(runCatching { w.socketFactory.createSocket("autre.test", s.localPort) }.getOrNull())
+                }
+            }
+            // Aucune ne répond : la place de la dernière reste prise, pas de nouvelle connexion avec ce mot de passe.
+            val w = SmbWire()
+            val closed = ServerSocket(0).use { it.localPort }
+            assertTrue(runCatching { w.socketFactory.createSocket("nas.test", closed) }.exceptionOrNull() is ConnectException)
+            ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { s ->
+                assertNull(runCatching { w.socketFactory.createSocket("nas.test", s.localPort) }.getOrNull())
+            }
+        } finally {
+            HostConnect.resolve = resolve
         }
     }
 

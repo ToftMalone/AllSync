@@ -3,6 +3,7 @@ package com.allsync.storage.ftp
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
+import com.allsync.storage.HostConnect
 import com.allsync.storage.RemoteEntry
 import com.allsync.storage.ServerWatch
 import com.allsync.storage.SkippedEntry
@@ -22,6 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.apache.commons.net.DefaultSocketFactory
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPClientConfig
@@ -34,6 +36,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.Socket
+import java.net.SocketAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.time.Duration
@@ -614,12 +617,18 @@ class FtpStorageClient(
         // Garder les lignes de LIST/MLSD illisibles (au lieu de les faire disparaître) pour pouvoir les refuser.
         c.configure(FTPClientConfig("").apply { unparseableEntries = true })
         c.controlEncoding = "UTF-8"
-        c.connectTimeout = 30_000
+        c.connectTimeout = CONNECT_TIMEOUT_MS
         c.defaultTimeout = 60_000
         c.setDataTimeout(Duration.ofSeconds(60))
         c.isRemoteVerificationEnabled = true
+        val port = storage.port ?: if (storage.secure && storage.implicitTls) 990 else 21
         try {
-            c.connect(host, storage.port ?: if (storage.secure && storage.implicitTls) 990 else 21)
+            // commons-net ne connaîtrait que la première adresse du nom : la prise lui est donnée déjà connectée.
+            c.setSocketFactory(object : DefaultSocketFactory() {
+                override fun createSocket(): Socket = HostConnect.connect(host, port, CONNECT_TIMEOUT_MS) { _ -> ControlSocket() }
+            })
+            c.connect(host, port)
+            c.setSocketFactory(null)
             if (!FTPReply.isPositiveCompletion(c.replyCode)) {
                 throw StorageException(StorageError.Unreachable("Refusé par le serveur : ${c.replyString?.trim()}"))
             }
@@ -700,6 +709,13 @@ class FtpStorageClient(
         550 -> StorageError.AccessDenied(path)
         500, 501, 502, 504 -> StorageError.Unsupported("$op ($code)")
         else -> StorageError.Protocol("$op $path : ${reply?.trim() ?: code}")
+    }
+
+    /** Prise du canal de commande, déjà connectée par [HostConnect] quand commons-net la connecte à son tour. */
+    private class ControlSocket : Socket() {
+        override fun connect(endpoint: SocketAddress?, timeout: Int) {
+            if (!isConnected) super.connect(endpoint, timeout)
+        }
     }
 
     /** Les prises TCP d'une connexion, que [ServerWatch] ferme depuis un autre fil : seul moyen de débloquer une écriture. */
@@ -890,6 +906,7 @@ class FtpStorageClient(
     }
 
     companion object {
+        private const val CONNECT_TIMEOUT_MS = 30_000
         private const val DATA_BUFFER = 256 * 1024
 
         /** Taille d'une écriture surveillée : la moindre avancée compte. */

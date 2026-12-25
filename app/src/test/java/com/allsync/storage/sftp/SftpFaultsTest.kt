@@ -3,10 +3,12 @@ package com.allsync.storage.sftp
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
+import com.allsync.storage.HostConnect
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -47,6 +49,9 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -126,10 +131,10 @@ class SftpFaultsTest {
         server.stop(true)
     }
 
-    private fun client(password: String = "p"): SftpStorageClient {
+    private fun client(password: String = "p", host: String = "127.0.0.1"): SftpStorageClient {
         val key = server.keyPairProvider.loadKeys(null).first().public
         val storage = Storage(
-            id = 1, type = StorageType.SFTP, name = "NAS", host = "127.0.0.1", port = server.port, username = "u",
+            id = 1, type = StorageType.SFTP, name = "NAS", host = host, port = server.port, username = "u",
             auth = StorageAuth.Password, pinnedFingerprint = KeyUtils.getFingerPrint(BuiltinDigests.sha256, key),
         )
         return SftpStorageClient(storage, StorageSecret.Password(password.toCharArray())).also { clients += it }
@@ -170,6 +175,46 @@ class SftpFaultsTest {
         assertTrue(expectError { send() } is StorageError.Protocol)
         freeBytes = null
         assertTrue(expectError { send() } is StorageError.Protocol)
+    }
+
+    /** Un nom dont les adresses sont [addresses], le temps de [block]. */
+    private fun named(vararg addresses: String, block: suspend () -> Unit) {
+        val resolve = HostConnect.resolve
+        HostConnect.resolve = { addresses.map(InetAddress::getByName) }
+        try {
+            runBlocking { block() }
+        } finally {
+            HostConnect.resolve = resolve
+        }
+    }
+
+    @Test
+    fun `nom a deux adresses - la deuxieme sert si la premiere refuse`() = named("127.0.0.2", "127.0.0.1") {
+        client(host = "nas.test").testConnection()
+    }
+
+    @Test(timeout = 30_000)
+    fun `nom a deux adresses - l'arret demande n'essaie pas la suivante`() {
+        // File d'attente pleine : le noyau ne répond plus aux demandes de connexion, comme un pare-feu.
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.2")).use { deaf ->
+            val fill = List(4) { Socket() }
+            fill.forEach { s -> runCatching { s.connect(deaf.localSocketAddress, 200) } }
+            named("127.0.0.2", "127.0.0.2", "127.0.0.2") {
+                val c = SftpStorageClient(
+                    Storage(
+                        id = 1, type = StorageType.SFTP, name = "NAS", host = "nas.test", port = deaf.localPort, username = "u",
+                        auth = StorageAuth.Password,
+                    ),
+                    StorageSecret.Password("p".toCharArray()),
+                ).also { clients += it }
+                c.stopGraceMs = 200
+                val test = CoroutineScope(Dispatchers.IO).launch { c.testConnection() }
+                delay(500)
+                assertTrue("la connexion devrait attendre", test.isActive)
+                withTimeout(5_000) { test.cancelAndJoin() }
+            }
+            fill.forEach { runCatching { it.close() } }
+        }
     }
 
     @Test

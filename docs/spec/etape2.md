@@ -276,6 +276,9 @@ réessayer plus tard peut marcher. Correspondances à appliquer :
 
 ### 4.4 Spécificités par client (constructeurs figés, appelés par `DefaultStorageClientFactory`)
 
+- **Nom à plusieurs adresses** (IPv6 et IPv4) : toutes sont essayées, dans l'ordre du système. OkHttp le fait pour
+  WebDAV, `HostConnect` pour les trois autres : 30 s s'il n'y a qu'une adresse, sinon 10 s chacune, et le reste des 30 s
+  pour la dernière.
 - `SmbStorageClient(storage, secret)` — smbj, `SmbConfig` avec `BCSecurityProvider()` (pas de `Security.addProvider`),
   dialectes 3.1.1→2.1, chiffrement demandé avec repli, signature non exigée, délais 30 s / 60 s. `storage.share` =
   partage (obligatoire), `domain` facultatif, `auth = None` → `AuthenticationContext.guest()`. Espace : `DiskShare.getShareInformation()`.

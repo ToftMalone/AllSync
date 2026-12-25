@@ -84,6 +84,16 @@ open class FtpStorageClientTest : StorageClientContract() {
     }
 
     @Test
+    fun activeModeTransfers(): Unit = runBlocking {
+        val pin = if (tls == TestFtpServer.Tls.None) null else TestCertificates.fingerprint()
+        FtpStorageClient(ftpStorage(server, pin).copy(passiveMode = false), password()).use { c ->
+            c.upload("/actif.txt", "photo".byteInputStream())
+            assertEquals(listOf("/actif.txt"), c.list("/").map { it.path })
+            assertEquals("photo", c.openRead("/actif.txt").use { it.readBytes().decodeToString() })
+        }
+    }
+
+    @Test
     fun serverInfoIsTheBanner(): Unit = runBlocking {
         assertNotNull(client.testConnection().serverInfo)
     }

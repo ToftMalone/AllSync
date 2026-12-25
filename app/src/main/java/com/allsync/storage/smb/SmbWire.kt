@@ -1,5 +1,6 @@
 package com.allsync.storage.smb
 
+import com.allsync.storage.HostConnect
 import com.hierynomus.mssmb2.SMB2MessageCommandCode
 import com.hierynomus.mssmb2.SMB2MessageFlag
 import com.hierynomus.mssmb2.SMB2PacketData
@@ -152,13 +153,17 @@ internal class SmbWire {
      * écriture attendait alors l'accusé retardé du serveur (jusqu'à ~40 ms par requête).
      *
      * Une seule socket : un serveur peut répondre par un lien vers une autre machine, à laquelle smbj se connecterait
-     * avec le mot de passe et sans [protect].
+     * avec le mot de passe et sans [protect]. Seule exception, les adresses d'un même nom ([HostConnect]) : la place d'un
+     * essai raté passe au suivant.
      */
     val socketFactory: SocketFactory = object : SocketFactory() {
-        override fun createSocket(): Socket {
+        override fun createSocket(): Socket = newSocket(null)
+
+        /** [failed] : la socket fermée d'un essai raté, dont celle-ci prend la place. */
+        private fun newSocket(failed: Socket?): Socket {
             val s = WatchedSocket()
             synchronized(this@SmbWire) {
-                if (socket != null || aborted) {
+                if (socket !== failed || aborted) {
                     s.close()
                     throw IOException("Connexion SMB supplémentaire refusée")
                 }
@@ -182,9 +187,12 @@ internal class SmbWire {
             return s
         }
 
-        override fun createSocket(host: String, port: Int): Socket = open(InetSocketAddress(host, port), null)
+        override fun createSocket(host: String, port: Int): Socket =
+            HostConnect.connect(host, port, SmbStorageClient.CONNECT_TIMEOUT_MS, ::newSocket)
         override fun createSocket(host: String, port: Int, localHost: InetAddress?, localPort: Int): Socket =
-            open(InetSocketAddress(host, port), InetSocketAddress(localHost, localPort))
+            HostConnect.connect(host, port, SmbStorageClient.CONNECT_TIMEOUT_MS) { failed ->
+                newSocket(failed).apply { bind(InetSocketAddress(localHost, localPort)) }
+            }
         override fun createSocket(host: InetAddress, port: Int): Socket = open(InetSocketAddress(host, port), null)
         override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
             open(InetSocketAddress(address, port), InetSocketAddress(localAddress, localPort))

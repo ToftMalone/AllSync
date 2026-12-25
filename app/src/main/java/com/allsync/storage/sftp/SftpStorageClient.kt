@@ -3,6 +3,7 @@ package com.allsync.storage.sftp
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
+import com.allsync.storage.HostConnect
 import com.allsync.storage.RemoteEntry
 import com.allsync.storage.ServerWatch
 import com.allsync.storage.SkippedEntry
@@ -32,8 +33,8 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -916,18 +917,21 @@ class SftpStorageClient(
     /** La prise de la session, comme celle que jsch ouvrirait lui-même, gardée pour pouvoir la fermer d'un autre fil. */
     private class TrackedSocket : SocketFactory {
         @Volatile private var socket: Socket? = null
+        @Volatile private var cut = false
         override fun createSocket(host: String, port: Int): Socket =
-            Socket().also { socket = it }.apply {
-                try {
-                    connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-                } catch (e: IOException) {
-                    close()
-                    throw e
+            HostConnect.connect(host, port, CONNECT_TIMEOUT_MS) { _ ->
+                Socket().also {
+                    socket = it
+                    if (cut) { // pendant l'essai d'une adresse : ne pas passer à la suivante
+                        it.close()
+                        throw SocketException("connexion coupée")
+                    }
                 }
             }
         override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
         override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
         fun closeSocket() {
+            cut = true
             runCatching { socket?.close() }
         }
     }
