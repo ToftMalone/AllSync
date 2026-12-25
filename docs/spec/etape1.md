@@ -284,7 +284,7 @@ Pret → (idée | Créer un job vide) Nouveau1 ; Aller à l'accueil → Accueil
 Accueil : tune→Reglages ; hero→EnCours ; tuile OK→Job ; tuile en cours→EnCours ; tuile conflits→Analyse ; FAB→Nouveau1 ; dock→Historique/Stockages
 Job : Retour/home→Accueil ; lignes réglages→Nouveau2,Nouveau2,Nouveau3 ; Dernière synchro→Termine ; Analyser→Analyse ; Synchroniser→EnCours
 Analyse : Retour→Job ; Synchroniser N→EnCours        EnCours : Retour/home→Accueil ; carte progression→Termine (proto) ; schedule→Historique
-Termine : Fermer/Terminé→onglet d’origine (Accueil ou Historique) ; Voir le journal→Historique
+Termine : Fermer/Terminé→onglet d’origine (Accueil ou Historique) ; Voir le journal→Historique de ce job (puce « Job : X » à retirer)
   (page ouverte par une notification pendant une saisie : Fermer, Terminé, home et Historique ramènent à la saisie)
 Nouveau1 ↔ Nouveau2 ↔ Nouveau3 → (Créer le job) Job ; X/Annuler→Accueil ; Parcourir→Dossier→(Retour|Choisir)→Nouveau1 ; Ajouter un stockage→AjoutStockage
 Historique : ligne→Termine | Job | Analyse        Stockages : Ajouter→AjoutStockage→(Retour|Enregistrer)→Stockages        Reglages : Retour→Accueil
@@ -508,7 +508,7 @@ Variantes maquette : conteneur r28 p4 gap2 + lignes blanches 24/8 (Réglages h56
 35. **AjoutStockage par type** : SMB → ajouter le champ **Partage** (absent de la maquette) et domaine optionnel ; SFTP → mot de passe ou clé (import fichier), empreinte d'hôte à confirmer au premier contact ; WebDAV → URL complète ; FTP → explicite/implicite, passif ; port auto (445/22/443/21/990). « Tester » : résultat dans le bouton (chargement → coche verte / message d'erreur sous le formulaire) ; « Enregistrer » possible sans test ? reco oui. « Chercher sur le réseau local » : feuille avec les appareils mDNS/NetBIOS.
 36. **Stockages** : toucher une carte → édition (formulaire d'ajout pré-rempli + Supprimer) ; barre de capacité quand le serveur donne l'espace libre ; états « Hors ligne » / « Erreur d'identification » à dessiner ; fréquence du test de joignabilité (reco à l'ouverture de l'onglet).
 37. **Historique** : filtres à choix unique (reco oui) ; regroupement Aujourd'hui / Hier / date ; conservation 90 jours ; export CSV = toutes les lignes du filtre courant via le sélecteur « Enregistrer sous ».
-38. **Synchro terminée** : variantes avec erreurs / conflits restants / annulée (reco tuile 3 en `errorContainer`, badge `warning`, titre « Synchro terminée avec des erreurs ») ; « Voir le journal » → Historique filtré sur ce job ; sans planification → masquer la carte « Prochaine synchro » ; job à sens unique → tuile « reçus » remplacée par « supprimés ».
+38. **Synchro terminée** : variantes avec erreurs / conflits restants / annulée (reco tuile 3 en `errorContainer`, badge `warning`, titre « Synchro terminée avec des erreurs ») ; « Voir le journal » → Historique filtré sur ce job ; sans planification → masquer la carte « Prochaine synchro » ; job à sens unique → tuile « reçus » remplacée par « supprimés ». Précisé ensuite : une synchro incomplète est orange (`warning`), icône et tuile « non copiés », comme dans l’Historique ; un échec dû au stockage (mot de passe refusé, identité) propose « Ouvrir le stockage ».
 39. **Mise à jour in-app** : flux ART complet (bannière, dialogue, téléchargement vérifié SHA-256, installation) ; version affichée = versionName (0.1).
 40. **Import/export de configuration** (lié à Q11) : format JSON sans mots de passe ? reco oui.
 
