@@ -78,4 +78,29 @@ class HistoriqueScreenTest : ScreenTest() {
         tapRow("Photos · ")
         assertEquals(Screen.Job(FakeIds.JOB_PHOTOS), vm.nav.current)
     }
+
+    /** « Voir le journal » : les synchros de ce job seulement, jusqu'à retirer la puce ou quitter l'onglet. */
+    @Test
+    fun the_journal_shows_one_job() {
+        history.value = listOf(
+            entry(5, FakeIds.JOB_PHOTOS, RunOutcome.Success), entry(6, FakeIds.JOB_MUSIQUE, RunOutcome.Success),
+        )
+        vm.nav.open(Screen.Termine(5))
+        showShell()
+        tapRow("Voir le journal")
+        assertEquals(Tab.History, vm.nav.state.value.tab)
+        rule.onNodeWithText("Photos · ", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Musique · ", substring = true).assertDoesNotExist()
+
+        rule.onNodeWithContentDescription("Retirer Job\u202F: Photos").performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        rule.onNodeWithText("Musique · ", substring = true).assertIsDisplayed()
+
+        vm.openJournal(FakeIds.JOB_PHOTOS)
+        vm.nav.selectTab(Tab.Jobs)
+        pass()
+        vm.nav.selectTab(Tab.History)
+        pass(1_000)
+        rule.onNodeWithText("Musique · ", substring = true).assertIsDisplayed()
+    }
 }

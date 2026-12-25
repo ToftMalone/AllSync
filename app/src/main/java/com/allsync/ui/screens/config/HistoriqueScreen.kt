@@ -52,6 +52,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.AllSyncFilterChip
+import com.allsync.ui.components.AllSyncInputChip
 import com.allsync.ui.components.IconCircleButton
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.PageHeader
@@ -101,7 +102,7 @@ private val DayYearFmt = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Fr)
 
 /**
  * Historique, onglet (maquette `Historique.dc.html`) : en-tête avec le nombre de synchros du mois et l'export CSV,
- * filtres à choix unique, puis les synchros regroupées par jour (Aujourd’hui, Hier, puis la date). Règle de toucher
+ * filtres à choix unique (précédés de « Job : X », à retirer, après « Voir le journal »), puis les synchros regroupées par jour (Aujourd’hui, Hier, puis la date). Règle de toucher
  * (SPEC 10.A Q17) : réussie → Synchro terminée ; la dernière synchro d'un job, avec conflits à trancher → Analyse, en
  * échec → Détail du job ; les plus anciennes → Synchro terminée, qui dit leur résultat en entier. Toutes les lignes sont
  * cliquables et la page grandit depuis la ligne touchée.
@@ -116,7 +117,12 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
 
     val jobsById = remember(jobs) { jobs.associateBy { it.id } }
     val storagesById = remember(storages) { storages.associateBy { it.id } }
-    val visible = remember(history, filter) { history.filter(filter::accepts) }
+    // Supprimé entre-temps, le job ne filtre plus rien.
+    val journalId by vm.historyJob.collectAsStateWithLifecycle()
+    val journal = journalId?.let { jobsById[it] }
+    val visible = remember(history, filter, journal?.id) {
+        history.filter { filter.accepts(it) && (journal == null || it.jobId == journal.id) }
+    }
     val today = AppClock.now().toLocalDate()
     val groups = remember(visible, today) { visible.groupBy { it.at.toLocalDate() }.toList() }
 
@@ -137,7 +143,7 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
     }
     val fileName = stringResource(R.string.cfg_history_export_file, today.toString())
 
-    val entrance = rememberListEntrance(filter)
+    val entrance = rememberListEntrance(filter to journal?.id)
     PageLazyColumn {
         item(key = "header") {
             PageHeader.Tab(
@@ -163,6 +169,9 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
                 Modifier.padding(top = 16.dp).horizontalScroll(rememberScrollState()).selectableGroup().semantics { contentDescription = filtersLabel },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (journal != null) {
+                    AllSyncInputChip(stringResource(R.string.cfg_history_job, journal.name), onRemove = vm::clearHistoryJob, selected = true)
+                }
                 HistoryFilter.entries.forEach { f ->
                     AllSyncFilterChip(stringResource(f.label), selected = f == filter, onClick = { filter = f })
                 }

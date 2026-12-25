@@ -104,27 +104,31 @@ private fun SelectableChip(
 
 /**
  * Puce d'un motif (Nouveau job 3) : 36 dp, rayon 10, `surfaceContainerLowest`, 13/600, padding 12 / 6, suivie à 2 dp
- * de son bouton « Retirer » (rond de 28, `close` 16 `onSurfaceVariant`).
+ * de son bouton « Retirer » (rond de 28, `close` 16 `onSurfaceVariant`). [selected] : un filtre en cours (« Job : X » de
+ * l'Historique), aux couleurs d'une [AllSyncFilterChip] allumée.
  */
 @Composable
-fun AllSyncInputChip(text: String, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+fun AllSyncInputChip(text: String, onRemove: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
     val haptics = AllSyncTheme.haptics
     Row(
         modifier
             .height(36.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(cs.surfaceContainerLowest)
+            .background(if (selected) cs.primaryContainer else cs.surfaceContainerLowest)
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(text, style = rf(13, 18, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text, style = rf(13, 18, 600), color = if (selected) cs.onPrimaryContainer else cs.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         Box(
             Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { haptics.tick(); onRemove() },
             contentAlignment = Alignment.Center,
         ) {
             Symbol(
-                Sym.Close, size = 16.dp, tint = cs.onSurfaceVariant,
+                Sym.Close, size = 16.dp, tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                 description = stringResource(R.string.chrome_remove_item, text),
             )
         }

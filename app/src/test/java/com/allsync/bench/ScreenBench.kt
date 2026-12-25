@@ -438,6 +438,12 @@ class ScreenBench {
 
     @Test fun jobIncomplete() = shell("Job-incomplete") { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
 
+    /** « Voir le journal » d'une synchro : la puce « Job : X ». */
+    @Test fun historiqueJob() {
+        vm.openJournal(FakeIds.JOB_PHOTOS)
+        shell("Historique-job")
+    }
+
     /** Un très grand texte système : les en-têtes et les lignes s'agrandissent, les puces défilent. */
     @Test fun historiqueGrandTexte() = shell("Historique-grand-texte", fontScale = 2f) { selectTab(Tab.History) }
 

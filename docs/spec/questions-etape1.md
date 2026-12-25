@@ -39,6 +39,7 @@
 3. Retour depuis Job, EnCours ou Réglages : il revient à la page précédente, alors que la maquette (prototype) va toujours à l'Accueil. *Reco : page précédente.*
 4. Le message court se place à 100 dp au-dessus du bas sur les pages, à 108 dp au-dessus du dock. D'accord ?
 5. « Voir le journal » ouvre l'Historique sans filtre. Faut-il un filtre par job, non dessiné ? *Reco : oui, plus tard, avec une puce « Job : X ».*
+   ✅ **Fait** : « Voir le journal » ouvre l’Historique sur ce job, avec une puce « Job : X » à retirer ; l’export CSV la suit, et quitter l’onglet l’enlève.
 
 **Premier lancement**
 6. « Plus tard » (Nom du Wi-Fi) : le bouton se grise et rien d'autre ne change. *Reco : garder, ou n'afficher qu'une mention.*

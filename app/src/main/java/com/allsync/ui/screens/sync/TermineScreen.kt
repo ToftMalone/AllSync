@@ -61,7 +61,7 @@ import java.time.LocalDateTime
 /**
  * Synchro terminée, exécution [runId] (maquette `Termine.dc.html`) : étoile verte qui arrive en « pop » et tourne,
  * compteurs 2 × 2, carte « Prochaine synchro » (masquée sans planification). Fermer / Terminé referment les pages
- * (retour à l'onglet d'où elles ont été ouvertes) ; Voir le journal → Historique.
+ * (retour à l'onglet d'où elles ont été ouvertes) ; Voir le journal → Historique de ce job.
  */
 @Composable
 fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
@@ -165,7 +165,7 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
 
         BottomActions(Modifier.align(Alignment.BottomCenter)) {
             PillButton(
-                stringResource(R.string.sync_see_log), onClick = { nav.open(Screen.Historique) },
+                stringResource(R.string.sync_see_log), onClick = { vm.openJournal(entry.jobId) },
                 style = PillStyle.Tonal, modifier = Modifier.weight(1f),
             )
             PillButton(stringResource(R.string.action_done), onClick = close, modifier = Modifier.weight(1f))

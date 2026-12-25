@@ -22,7 +22,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import com.allsync.notify.UpdateNotifier
@@ -257,6 +259,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val found = withTimeoutOrNull(JOB_LOAD_TIMEOUT_MS) { repository.jobs.first { list -> list.any { it.id == jobId } } }
             if (found != null) open()
+        }
+    }
+
+    // ---- Historique d'un job -----------------------------------------------------------------------------------------
+
+    private val _historyJob = MutableStateFlow<Long?>(null)
+
+    /** Le job que montre seul l'Historique (puce « Job : X »), null pour tous. */
+    val historyJob: StateFlow<Long?> = _historyJob.asStateFlow()
+
+    /** « Voir le journal » de Synchro terminée : l'Historique, sur les synchros de [jobId]. */
+    fun openJournal(jobId: Long) {
+        _historyJob.value = jobId
+        nav.open(Screen.Historique)
+    }
+
+    fun clearHistoryJob() { _historyJob.value = null }
+
+    init {
+        // Ouvert depuis le dock, l'Historique montre tout : le job choisi ne vaut que tant qu'on reste sur l'onglet.
+        viewModelScope.launch {
+            nav.state.map { it.tab }.distinctUntilChanged().collect { if (it != Tab.History) clearHistoryJob() }
         }
     }
 

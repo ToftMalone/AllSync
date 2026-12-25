@@ -18,6 +18,8 @@
     <string name="cfg_history_export_failed">L’export a échoué</string>
     <string name="cfg_history_export_file">allsync-historique-%1$s.csv</string>
     <string name="cfg_history_filters">Filtrer</string>
+    <!-- Puce à retirer, après « Voir le journal » d’une synchro -->
+    <string name="cfg_history_job">Job\u202F: %1$s</string>
     <string name="cfg_history_filter_all">Tous</string>
     <string name="cfg_history_filter_success">Réussies</string>
     <string name="cfg_history_filter_conflicts">Conflits</string>
