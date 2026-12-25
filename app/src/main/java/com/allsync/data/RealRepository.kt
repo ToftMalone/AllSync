@@ -278,12 +278,15 @@ class RealRepository(
             dao.upsert(entity)
         }
         val id = existing?.let { entity.id } ?: dao.insert(entity.copy(id = 0))
+        // Coffre indisponible (Keystore en panne, mémoire pleine) : le stockage est gardé, mais on le dit à la fin.
+        var notSaved: Exception? = null
         when {
-            // Coffre indisponible (Keystore en panne) : le stockage est gardé, le mot de passe sera redemandé.
             secret != null -> try {
                 secrets.put(id, secret)
-            } catch (_: GeneralSecurityException) {
-            } catch (_: IOException) {
+            } catch (e: GeneralSecurityException) {
+                notSaved = e
+            } catch (e: IOException) {
+                notSaved = e
             }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
@@ -291,6 +294,7 @@ class RealRepository(
         if (storage.type != StorageType.PHONE) {
             scope.launch(Dispatchers.IO) { dao.get(id)?.let { checkReachability(it.toModel()) } }
         }
+        notSaved?.let { throw SecretNotSavedException(id, it) }
         return id
     }
 

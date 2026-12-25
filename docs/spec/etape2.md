@@ -717,6 +717,8 @@ Recalcul à chaque changement + toutes les minutes. Autorisations relues par `Sy
   `"allsync-secret:<id>"` pour empêcher l'échange de fichiers), contenu = type + valeur. Écriture atomique (tmp + rename).
 - Déchiffrement impossible (`GeneralSecurityException`, clé perdue après restauration) → `get` renvoie null →
   `SecretMissing` → l'interface redemande le mot de passe.
+- Écriture impossible (Keystore en panne, mémoire pleine) : le stockage est gardé et `saveStorage` lève
+  `SecretNotSavedException` avec son id. Le formulaire reste ouvert, le dit, et « Enregistrer » reprend ce même stockage.
 - Un secret n'est jamais donné à un autre serveur (`Storage.needsSecretAgain` : autre type, autre hôte, ou connexion
   chiffrée devenue claire) : sans nouveau secret tapé, « Tester » renvoie `StorageTestResult.RetypeSecret` sans rien
   envoyer, et « Enregistrer » efface l'ancien avant d'écrire la nouvelle adresse.

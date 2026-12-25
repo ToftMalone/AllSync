@@ -390,6 +390,28 @@ class RealRepositoryTest {
     }
 
     @Test
+    fun `un mot de passe que le coffre refuse est signale, et reessayer n'ajoute pas un second stockage`() = runBlocking {
+        val nas = Storage(0, StorageType.FTP, "NAS", host = "nas", username = "moi", auth = StorageAuth.Password)
+        val typed = StorageSecret.Password("mdp".toCharArray())
+        suspend fun refused(s: Storage) = runCatching { repo.saveStorage(s, typed) }.exceptionOrNull() as? SecretNotSavedException
+
+        secrets.broken = true
+        val id = refused(nas)!!.storageId
+        assertEquals("le stockage est gardé", "nas", db.storages().get(id)!!.host)
+        assertEquals(id, refused(nas.copy(id = id))!!.storageId)
+        secrets.broken = false
+        assertEquals(id, repo.saveStorage(nas.copy(id = id), typed))
+        assertEquals(typed, secrets.get(id))
+        assertEquals(1, db.storages().all().count { it.type == "FTP" })
+
+        // Autre serveur, coffre en panne : l'ancien mot de passe ne revient pas à côté de la nouvelle adresse.
+        secrets.broken = true
+        assertEquals(id, refused(nas.copy(id = id, host = "autre"))!!.storageId)
+        assertEquals("autre", db.storages().get(id)!!.host)
+        assertNull(secrets.get(id))
+    }
+
+    @Test
     fun `une synchro attend que les choix soient ecrits, dans l'ordre ou ils ont ete faits`() = runBlocking {
         val (_, jobId) = nasJob()
         val ids = listOf("a", "b", "c").map { db.conflicts().upsert(ConflictEntity(jobId = jobId, path = it, key = it, reason = "ModifiedBothSides", detectedAt = 1)) }

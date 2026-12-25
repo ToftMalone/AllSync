@@ -68,7 +68,8 @@ interface AllSyncRepository {
 
     /**
      * Ajoute (id 0) ou remplace un stockage ; renvoie son id. [secret] non nul remplace le mot de passe ou la clé dans
-     * le coffre ; null garde celui déjà enregistré.
+     * le coffre ; null garde celui déjà enregistré. Lève [SecretNotSavedException] si le stockage est enregistré mais que
+     * le coffre a refusé le secret : réessayer avec l'id donné, sinon le stockage serait ajouté deux fois.
      */
     suspend fun saveStorage(storage: Storage, secret: StorageSecret? = null): Long
 
@@ -153,3 +154,6 @@ interface AllSyncRepository {
         const val ANALYSIS_EXPIRED = -1L
     }
 }
+
+/** Le stockage [storageId] est enregistré, mais pas son mot de passe ni sa clé : le coffre chiffré ne répond pas. */
+class SecretNotSavedException(val storageId: Long, cause: Throwable) : Exception("secret non enregistré", cause)
