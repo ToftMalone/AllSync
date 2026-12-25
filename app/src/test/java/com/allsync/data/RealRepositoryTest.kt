@@ -137,6 +137,10 @@ class RealRepositoryTest {
     /** Toute connexion à un stockage échoue ainsi. */
     @Volatile private var connectError: StorageError? = null
 
+    /** Retient une connexion à ce stockage (serveur lent à répondre). */
+    @Volatile private var connectGate: suspend (Storage) -> Unit = {}
+    private val connecting = AtomicInteger()
+
     private suspend fun waitUntil(check: suspend () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
 
     private suspend fun sync(jobId: Long, trigger: RunTrigger = RunTrigger.Scheduled) =
@@ -156,6 +160,8 @@ class RealRepositoryTest {
         val memory = MemoryStorageClientFactory(mapOf(1L to phoneFiles, 2L to nasFiles))
         val clients = object : StorageClientFactory {
             override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
+                connecting.incrementAndGet()
+                connectGate(storage)
                 connectError?.let { throw StorageException(it) }
                 return memory.create(storage, secret)
             }
@@ -184,6 +190,33 @@ class RealRepositoryTest {
         val storages = await { repo.storages.first { it.isNotEmpty() } }
         assertEquals(listOf(StorageType.PHONE), storages.map { it.type })
         assertEquals("Téléphone", storages[0].name)
+    }
+
+    @Test
+    fun `un stockage enregistre est verifie tout de suite`() = runBlocking {
+        await { repo.storages.first { it.isNotEmpty() } } // le téléphone d'abord : le NAS doit avoir l'id 2
+        connectError = StorageError.AuthFailed
+        val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas", username = "moi", auth = StorageAuth.Password))
+        waitUntil { db.storages().get(nasId)!!.status == "AuthError" }
+        // Le bon mot de passe enregistré : l'alerte part sans attendre la prochaine vérification.
+        connectError = null
+        repo.saveStorage(db.storages().get(nasId)!!.toModel(), StorageSecret.Password("bon".toCharArray()))
+        waitUntil { db.storages().get(nasId)!!.status == "Online" }
+    }
+
+    @Test
+    fun `une verification finie apres un changement de serveur est oubliee`() = runBlocking {
+        await { repo.storages.first { it.isNotEmpty() } }
+        val gate = CompletableDeferred<Unit>()
+        connectGate = { if (it.host == "ancien") gate.await() }
+        val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "ancien"))
+        waitUntil { connecting.get() == 1 }
+        repo.saveStorage(db.storages().get(nasId)!!.toModel().copy(host = "nouveau"))
+        waitUntil { db.storages().get(nasId)!!.status == "Online" }
+        connectError = StorageError.Unreachable("ancien serveur")
+        gate.complete(Unit)
+        delay(200)
+        assertEquals("Online", db.storages().get(nasId)!!.status)
     }
 
     @Test
@@ -294,17 +327,17 @@ class RealRepositoryTest {
 
     @Test
     fun `synchroniser hors de l'analyse ne rejoue pas son plan`() = runBlocking {
-        val (_, jobId) = nasJob()
         analysisGate = CompletableDeferred(Unit)
         analysedAt = now.toEpochMs()
         runGate = CompletableDeferred(Unit)
+        // Un job par essai : la fin d'une synchro oublie, un peu après, l'analyse de son job.
         suspend fun planUsed(fromAnalysis: Boolean): SyncPlan? {
+            val (_, jobId) = nasJob("Photos $fromAnalysis")
             repo.analyze(jobId)
             waitUntil { jobId in repo.analyses.value }
             lastRequest = null
             repo.startSync(jobId, fromAnalysis)
             waitUntil { lastRequest != null && !registry.isRunning(jobId) }
-            waitUntil { jobId !in repo.analyses.value }
             return lastRequest!!.plan
         }
         assertEquals(true, planUsed(fromAnalysis = true)?.deletionsConfirmed)
@@ -702,6 +735,7 @@ class RealRepositoryTest {
     fun `tester une modification pas enregistree ne remet pas le stockage en ligne`() = runBlocking {
         await { repo.storages.first { it.isNotEmpty() } } // le téléphone d'abord : le NAS doit avoir l'id 2
         val nasId = repo.saveStorage(Storage(0, StorageType.SMB, "NAS", host = "nas"))
+        waitUntil { db.storages().get(nasId)!!.status == "Online" } // la vérification faite à l'enregistrement
         db.storages().markFailed(nasId, 1, "Offline", "Unreachable")
         val saved = db.storages().get(nasId)!!.toModel()
         repo.testStorage(saved.copy(host = "autre-nas"), null)

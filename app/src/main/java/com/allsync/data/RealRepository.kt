@@ -279,6 +279,10 @@ class RealRepository(
             }
             storage.auth == StorageAuth.None -> secrets.delete(id)
         }
+        // Son état (hors ligne, mot de passe refusé…) date d'avant : revérifié tout de suite, sans retenir l'enregistrement.
+        if (storage.type != StorageType.PHONE) {
+            scope.launch(Dispatchers.IO) { dao.get(id)?.let { checkReachability(it.toModel()) } }
+        }
         return id
     }
 
@@ -325,10 +329,7 @@ class RealRepository(
                     val info = c.testConnection()
                     // Seulement si c'est bien le stockage enregistré qui a été testé (pas une modification pas encore
                     // enregistrée : autre adresse, nouveau mot de passe), sinon ses alertes disparaîtraient à tort.
-                    val saved = if (storage.id != 0L && secret == null) db.storages().get(storage.id) else null
-                    if (saved != null && !saved.targetDiffers(storage.toEntity(saved, saved.position, nowMs())) &&
-                        saved.secure == storage.secure && saved.implicitTls == storage.implicitTls
-                    ) {
+                    if (secret == null && isStillSaved(storage)) {
                         db.storages().markOnline(storage.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
                         if (info.encrypted == false) db.storages().markUnencrypted(storage.id)
                     }
@@ -346,6 +347,13 @@ class RealRepository(
                 StorageTestResult.Failed(StorageError.Io(e.message))
             }
         }
+
+    /** Vrai si [storage] vise encore le serveur enregistré sous son id (pas modifié depuis, ni en cours de modification). */
+    private suspend fun isStillSaved(storage: Storage): Boolean {
+        val saved = db.storages().get(storage.id) ?: return false
+        return !saved.targetDiffers(storage.toEntity(saved, saved.position, nowMs())) &&
+            saved.secure == storage.secure && saved.implicitTls == storage.implicitTls
+    }
 
     private val refreshing = Mutex()
 
@@ -367,6 +375,7 @@ class RealRepository(
         try {
             clients.create(s).use { c ->
                 val info = c.testConnection()
+                if (!isStillSaved(s)) return // modifié pendant l'essai : ce serveur n'est plus le sien
                 dao.markOnline(s.id, nowMs(), info.space?.freeBytes, info.space?.totalBytes)
                 if (info.encrypted == false) dao.markUnencrypted(s.id)
             }
@@ -381,9 +390,9 @@ class RealRepository(
                     if (error.names.isEmpty()) StorageStatus.Offline else StorageStatus.IdentityUnknown
                 else -> StorageStatus.Offline
             }
-            dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)
+            if (isStillSaved(s)) dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)
         } catch (e: Exception) {
-            dao.markFailed(s.id, nowMs(), StorageStatus.Offline.name, e::class.simpleName)
+            if (isStillSaved(s)) dao.markFailed(s.id, nowMs(), StorageStatus.Offline.name, e::class.simpleName)
         }
     }
 
