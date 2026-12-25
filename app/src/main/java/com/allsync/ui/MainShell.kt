@@ -59,8 +59,9 @@ import kotlinx.coroutines.launch
  * la feuille des pages ouvertes.
  *
  * La feuille s'ouvre en transformation de conteneur depuis la carte touchée (`Modifier.navOrigin`) : elle grandit de la
- * carte à l'écran entier en 520 ms et s'y referme en 380 ms ; Réglages, Nouveau job et Ajouter un stockage glissent
- * depuis la droite comme les Réglages d'ART. Le retour prédictif rapetisse la page quand il ramène aux onglets.
+ * carte à l'écran entier en 520 ms et s'y referme en 380 ms ; Réglages, Nouveau job, Ajouter un stockage et toute page
+ * ouverte sans carte (alerte, notification) glissent depuis la droite comme les Réglages d'ART. Le retour prédictif
+ * rapetisse la page quand il ramène aux onglets.
  */
 @Composable
 fun MainShell(vm: MainViewModel) {
@@ -75,6 +76,9 @@ fun MainShell(vm: MainViewModel) {
     val contentAlpha = remember { Animatable(0f) }
     val back = remember { Animatable(0f) }
     var shown by remember { mutableStateOf<NavState?>(null) }
+    // Glissée, ou grandie depuis sa carte : choisi à l'ouverture et gardé jusqu'à la fermeture, même si une carte
+    // apparaît ou disparaît dessous entre-temps.
+    var slides by remember { mutableStateOf(false) }
     // Survit à une rotation : une page déjà ouverte réapparaît telle quelle, sans rejouer son ouverture.
     var settled by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -83,6 +87,7 @@ fun MainShell(vm: MainViewModel) {
         if (pageOpen) {
             if (settled && shown == null) {
                 shown = vm.nav.state.value
+                slides = vm.nav.state.value.slidesIn(origins)
                 progress.snapTo(1f)
                 contentAlpha.snapTo(1f)
                 return@LaunchedEffect
@@ -92,6 +97,7 @@ fun MainShell(vm: MainViewModel) {
             shown = vm.nav.state.value
             back.snapTo(0f)
             if (!closing) {
+                slides = vm.nav.state.value.slidesIn(origins)
                 progress.snapTo(0f)
                 contentAlpha.snapTo(0f)
             }
@@ -111,7 +117,12 @@ fun MainShell(vm: MainViewModel) {
             shown = null
         }
     }
-    LaunchedEffect(nav) { if (nav.pageOpen) shown = nav }
+    LaunchedEffect(nav) {
+        if (!nav.pageOpen) return@LaunchedEffect
+        shown = nav
+        // Remplacée par une page venue d'ailleurs (notification touchée) : plus de carte où se refermer.
+        if (nav.cardIn(origins) == null) slides = true
+    }
 
     val toolBack = remember { ToolBackStack() }
     val toolSteps = toolBack.entries.isNotEmpty()
@@ -144,8 +155,8 @@ fun MainShell(vm: MainViewModel) {
 
             shown?.let { s ->
                 PageSheet(
-                    state = s,
-                    origin = s.origin?.let { origins.entries[it] },
+                    origin = if (slides) null else s.cardIn(origins),
+                    slide = slides,
                     rootSize = rootSize,
                     progress = progress.value,
                     back = back.value,
@@ -172,11 +183,18 @@ fun MainShell(vm: MainViewModel) {
     }
 }
 
-/** La feuille d'une page : grandit depuis sa carte d'origine (ou glisse depuis la droite) selon [progress]. */
+/** La carte d'où la première page de la pile a été ouverte, à sa dernière place connue à l'écran ; null s'il n'y en a pas. */
+private fun NavState.cardIn(origins: NavOrigins): NavOrigin? = origin?.let { origins.entries[it] }
+
+/** La page s'ouvre en glissant : c'est son entrée (Réglages…), ou elle n'a pas de carte d'où grandir. */
+private fun NavState.slidesIn(origins: NavOrigins): Boolean =
+    stack.firstOrNull()?.sheetEntrance == SheetEntrance.Slide || cardIn(origins) == null
+
+/** La feuille d'une page : grandit depuis sa carte d'[origin], ou glisse depuis la droite ([slide]), selon [progress]. */
 @Composable
 private fun PageSheet(
-    state: NavState,
     origin: NavOrigin?,
+    slide: Boolean,
     rootSize: IntSize,
     progress: Float,
     back: Float,
@@ -184,14 +202,13 @@ private fun PageSheet(
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
-    val slide = state.stack.firstOrNull()?.sheetEntrance == SheetEntrance.Slide
     val full = Rect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
-    val from = origin?.bounds?.takeIf { it != Rect.Zero && !slide } ?: full
+    val from = origin?.bounds ?: full
     val rect = lerpRect(from, full, progress)
     val maxCorner = with(density) { 28.dp.toPx() }
     val originCorner = with(density) { (origin?.radius ?: 28.dp).toPx() }
     val radius = if (slide) maxCorner * back else maxOf(originCorner * (1f - progress), maxCorner * back)
-    val startBg = if (slide) cs.surface else origin?.color ?: cs.surface
+    val startBg = origin?.color ?: cs.surface
     Box(
         Modifier
             .fillMaxSize()

@@ -7,13 +7,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
@@ -29,6 +34,7 @@ import com.allsync.ui.screens.dashboard.Greetings
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.cs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -138,5 +144,47 @@ class MainShellTest {
         rule.onNodeWithText("Voir").assertExists() // l'Accueil se voit encore sous la page qui grandit
         pass()
         rule.onNodeWithText("Voir").assertDoesNotExist()
+    }
+
+    /** La moitié haute de l'écran est vide : une seule couleur. */
+    private fun blank(): Boolean {
+        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        val first = bitmap.getPixel(2, 2)
+        for (y in 2 until bitmap.height / 2 step 2) for (x in 2 until bitmap.width - 2 step 2) {
+            if (bitmap.getPixel(x, y) != first) return false
+        }
+        return true
+    }
+
+    @Test
+    fun `une page ouverte sans carte ne passe pas par un ecran vide`() {
+        rule.setContent { Shell(vm) }
+        pass()
+        // Une alerte ou une notification touchée : aucune carte d'où grandir.
+        rule.runOnUiThread { vm.nav.open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+        pass(80)
+        assertFalse("ouverture", blank())
+        pass()
+        rule.runOnUiThread { vm.nav.back() }
+        pass(300)
+        assertFalse("fermeture", blank())
+    }
+
+    @Test
+    fun `une page ouverte depuis sa carte s y referme`() {
+        rule.setContent { Shell(vm) }
+        nav { selectTab(Tab.Jobs) }
+        rule.onNodeWithText("Photos").performClick()
+        pass()
+        rule.runOnUiThread { vm.nav.back() }
+        pass(360)
+        // La page n'est plus qu'un morceau de l'écran : le titre de l'onglet se lit sans voile au-dessus d'elle.
+        val shrinking = rule.onRoot().captureToImage().asAndroidBitmap()
+        pass()
+        val tabs = rule.onRoot().captureToImage().asAndroidBitmap()
+        val title = rule.onNode(hasText("Jobs") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNode().boundsInRoot
+        for (y in title.top.toInt() until title.bottom.toInt()) for (x in title.left.toInt() until title.right.toInt()) {
+            assertEquals(tabs.getPixel(x, y), shrinking.getPixel(x, y))
+        }
     }
 }

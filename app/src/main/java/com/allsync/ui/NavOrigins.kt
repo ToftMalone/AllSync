@@ -30,5 +30,9 @@ val LocalNavOrigins = staticCompositionLocalOf { NavOrigins() }
 @Composable
 fun Modifier.navOrigin(key: Any, color: Color, radius: Dp = 28.dp): Modifier {
     val origins = LocalNavOrigins.current
-    return onGloballyPositioned { origins.entries[key] = NavOrigin(it.boundsInRoot(), color, radius) }
+    return onGloballyPositioned {
+        val bounds = it.boundsInRoot()
+        // Vide quand la carte est sortie de l'écran en défilant : sa dernière place reste la bonne.
+        if (!bounds.isEmpty) origins.entries[key] = NavOrigin(bounds, color, radius)
+    }
 }
