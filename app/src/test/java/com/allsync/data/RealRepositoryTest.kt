@@ -6,6 +6,7 @@ import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageAuth
 import org.robolectric.RuntimeEnvironment
 import android.app.Application
+import androidx.room3.withWriteTransaction
 import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
@@ -102,6 +103,7 @@ class RealRepositoryTest {
     @Volatile private var analysedAt = 0L
     @Volatile private var runStarted = false
     @Volatile private var lastRequest: SyncRequest? = null
+    @Volatile private var choicesAtStart: List<String?> = emptyList()
     @Volatile private var endError: Throwable? = null
 
     private inner class GatedEngine(private val real: SyncEngine) : SyncEngine {
@@ -113,6 +115,7 @@ class RealRepositoryTest {
         }
 
         override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
+            choicesAtStart = db.conflicts().forJob(request.jobId).map { it.choice }
             lastRequest = request
             val gate = runGate ?: return real.run(request, control, listener)
             val run = RunEntity(jobId = request.jobId, trigger = "Manual", state = "Running", startedAt = 1)
@@ -384,6 +387,41 @@ class RealRepositoryTest {
         db.conflicts().clear(jobId)
         await { repo.dashboard.first { it.alerts.isEmpty() } }
         Unit
+    }
+
+    @Test
+    fun `une synchro attend que les choix soient ecrits, dans l'ordre ou ils ont ete faits`() = runBlocking {
+        val (_, jobId) = nasJob()
+        val ids = listOf("a", "b", "c").map { db.conflicts().upsert(ConflictEntity(jobId = jobId, path = it, key = it, reason = "ModifiedBothSides", detectedAt = 1)) }
+        runGate = CompletableDeferred(Unit)
+        /** Garde la base occupée pendant [touches]. */
+        suspend fun whileBusy(touches: suspend () -> Unit) {
+            val held = CompletableDeferred<Unit>()
+            val free = CompletableDeferred<Unit>()
+            val busy = scope.launch { db.withWriteTransaction { held.complete(Unit); free.await() } }
+            held.await()
+            touches()
+            delay(200)
+            assertNull(lastRequest)
+            free.complete(Unit)
+            busy.join()
+        }
+        whileBusy {
+            repo.resolveAllConflicts(jobId, ConflictChoice.Local)
+            repo.resolveConflict(jobId, ids[1], ConflictChoice.Remote)
+            repo.startSync(jobId, fromAnalysis = false)
+            repo.stopSync(jobId) // arrêtée avant d'avoir commencé
+        }
+        waitUntil { db.conflicts().forJob(jobId).map { it.choice } == listOf("Local", "Remote", "Local") }
+        delay(100)
+        assertNull(lastRequest)
+        whileBusy {
+            ids.forEach { repo.resolveConflict(jobId, it, null) }
+            repo.resolveAllConflicts(jobId, ConflictChoice.Both)
+            repo.startSync(jobId, fromAnalysis = false)
+        }
+        waitUntil { lastRequest != null }
+        assertEquals(listOf("Both", "Both", "Both"), choicesAtStart)
     }
 
     @Test

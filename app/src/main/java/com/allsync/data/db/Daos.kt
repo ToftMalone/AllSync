@@ -246,6 +246,10 @@ interface ConflictDao {
     @Query("UPDATE conflicts SET choice = :choice WHERE id = :id")
     suspend fun setChoice(id: Long, choice: String?)
 
+    /** « Règle pour tous » : [choice] à tous les conflits du job encore à trancher, d'un seul coup. */
+    @Query("UPDATE conflicts SET choice = :choice WHERE job_id = :jobId AND choice IS NULL")
+    suspend fun setChoiceForPending(jobId: Long, choice: String)
+
     @Query("DELETE FROM conflicts WHERE id = :id")
     suspend fun delete(id: Long)
 

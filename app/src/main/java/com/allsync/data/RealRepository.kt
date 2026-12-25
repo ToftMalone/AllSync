@@ -4,6 +4,7 @@ import com.allsync.alerts.AlertRules
 import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.ConflictDao
 import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
@@ -524,7 +525,7 @@ class RealRepository(
             val a = all[jobId] ?: return@update all
             all + (jobId to a.copy(conflicts = a.conflicts.map { if (it.id == conflictId) it.copy(choice = choice) else it }))
         }
-        scope.launch { db.conflicts().setChoice(conflictId, choice?.name) }
+        writeChoice { setChoice(conflictId, choice?.name) }
     }
 
     override fun resolveAllConflicts(jobId: Long, choice: ConflictChoice) {
@@ -532,8 +533,34 @@ class RealRepository(
             val a = all[jobId] ?: return@update all
             all + (jobId to a.copy(conflicts = a.conflicts.map { if (it.choice == null) it.copy(choice = choice) else it }))
         }
+        writeChoice { setChoiceForPending(jobId, choice.name) }
+    }
+
+    /** La dernière écriture d'un choix : la suivante l'attend (l'ordre des touches compte), et une synchro aussi. */
+    private var choiceWrite: CoroutineJob? = null
+    private val choiceLock = Any()
+
+    /** Synchros demandées pendant qu'un choix s'écrit ; « Arrêter » les retire. */
+    private val awaitingChoices = ConcurrentHashMap.newKeySet<Long>()
+
+    private fun writeChoice(write: suspend ConflictDao.() -> Unit) = synchronized(choiceLock) {
+        val previous = choiceWrite
+        choiceWrite = scope.launch {
+            previous?.join()
+            db.conflicts().write()
+        }
+    }
+
+    /**
+     * Lance [start] une fois les choix écrits : le moteur les lit une seule fois, un choix en retard laisserait son
+     * conflit de côté alors que la synchro paraîtrait complète.
+     */
+    private fun afterChoices(jobIds: List<Long>, start: (List<Long>) -> Unit) {
+        val write = synchronized(choiceLock) { choiceWrite?.takeIf { it.isActive } } ?: return start(jobIds)
+        awaitingChoices += jobIds
         scope.launch {
-            db.conflicts().forJob(jobId).filter { it.choice == null }.forEach { db.conflicts().setChoice(it.id, choice.name) }
+            write.join()
+            start(jobIds.filter { awaitingChoices.remove(it) })
         }
     }
 
@@ -548,17 +575,20 @@ class RealRepository(
             analyze(jobId)
             return AllSyncRepository.ANALYSIS_EXPIRED
         }
-        launcher.start(jobId, RunTrigger.Manual, plan)
+        afterChoices(listOf(jobId)) { ids -> ids.forEach { launcher.start(it, RunTrigger.Manual, plan) } }
         return 0
     }
 
     override fun pauseSync(jobId: Long) = launcher.pause(jobId)
     override fun resumeSync(jobId: Long) = launcher.resume(jobId)
-    override fun stopSync(jobId: Long) = launcher.stop(jobId)
+    override fun stopSync(jobId: Long) {
+        awaitingChoices.remove(jobId)
+        launcher.stop(jobId)
+    }
 
     override fun startAll() {
         val running = runs.value.keys
-        launcher.startAll(jobs.value.filter { it.enabled && it.isValid && it.id !in running }.map { it.id })
+        afterChoices(jobs.value.filter { it.enabled && it.isValid && it.id !in running }.map { it.id }, launcher::startAll)
     }
 
     override suspend fun fileErrors(runId: Long): List<FileError> =
