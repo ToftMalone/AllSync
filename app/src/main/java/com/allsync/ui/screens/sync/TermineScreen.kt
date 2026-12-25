@@ -146,10 +146,11 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
                 Modifier.padding(top = 24.dp), size = StatTileSize.Medium,
             )
 
-            val next = entry.nextRunAt
-            if (next != null && job != null && job.triggers.scheduled) {
-                NextSyncCard(job, next, now, Modifier.padding(top = 12.dp))
+            // La date vient du job (le planificateur la tient à jour) : seulement sous sa dernière synchro, si elle est à venir.
+            val next = job?.nextRunAt?.takeIf {
+                job.enabled && job.triggers.scheduled && job.lastRunId == entry.runId && it.isAfter(now)
             }
+            if (next != null) NextSyncCard(job, next, now, Modifier.padding(top = 12.dp))
 
             if (entry.errors > 0) {
                 FileErrorSection(repo, entry.runId, entry.errors, Modifier.padding(top = 20.dp))

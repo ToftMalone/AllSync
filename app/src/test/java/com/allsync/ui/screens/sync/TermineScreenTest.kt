@@ -54,4 +54,16 @@ class TermineScreenTest : ScreenTest() {
         rule.onNodeWithText("Synchro échouée").assertExists()
         rule.onNodeWithText("Ouvrir le stockage").assertDoesNotExist()
     }
+
+    /** « Prochaine synchro » vient du job : sous sa dernière synchro seulement, et si la date est à venir. */
+    @Test
+    fun the_next_sync_is_read_from_the_job() {
+        val job = checkNotNull(repo.job(FakeIds.JOB_PHOTOS))
+        history.value = listOf(entry(checkNotNull(job.lastRunId)), entry(5))
+        open(job.lastRunId!!)
+        rule.onNodeWithText("Prochaine synchro", substring = true).assertExists()
+        vm.nav.replaceTop(Screen.Termine(5))
+        pass(1_000)
+        rule.onNodeWithText("Prochaine synchro", substring = true).assertDoesNotExist()
+    }
 }

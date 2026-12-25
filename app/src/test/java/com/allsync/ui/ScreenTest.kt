@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.allsync.MainViewModel
 import com.allsync.bench.BenchApplication
+import com.allsync.bench.benchClock
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
 import com.allsync.data.fake.FakeRepository
@@ -17,6 +18,7 @@ import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.util.AppClock
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -24,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.time.LocalDateTime
 
 /**
  * Base des tests d'écran : l'app avec les données fictives ([scenario]), sans animations, dans la coquille
@@ -47,10 +50,17 @@ abstract class ScreenTest(private val scenario: FakeScenario = FakeScenario.Step
     @Before
     fun setUpScreen() {
         rule.mainClock.autoAdvance = false
+        benchClock = LocalDateTime.of(2026, 12, 19, 21, 30)
+        AppClock.now = { benchClock }
         BenchApplication.scenario = scenario
         BenchApplication.wrap = ::repository
         Settings.Global.putFloat(rule.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         vm = MainViewModel(rule.activity.application)
+    }
+
+    @After
+    fun restoreClock() {
+        AppClock.now = LocalDateTime::now
     }
 
     protected fun showShell() = show { MainShell(vm) }

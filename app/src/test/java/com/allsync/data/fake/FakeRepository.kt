@@ -352,7 +352,6 @@ class FakeRepository(
 
     private fun finish(run: SyncRun, plan: RunPlan) {
         val now = clock()
-        val job = job(run.jobId)
         val entry = HistoryEntry(
             runId = run.runId,
             jobId = run.jobId,
@@ -365,7 +364,6 @@ class FakeRepository(
             receivedBytes = run.receivedFiles * plan.receivedFileBytes,
             conflicts = run.conflicts,
             unchanged = plan.unchanged,
-            nextRunAt = job?.triggers?.takeIf { it.scheduled }?.let { now.plusMinutes(it.interval.minutes) },
         )
         _history.update { listOf(entry) + it }
         _runsThisMonth.update { it + 1 }
@@ -380,7 +378,7 @@ class FakeRepository(
                 pendingConflicts = run.conflicts,
                 lastRunAt = now,
                 lastRunId = run.runId,
-                nextRunAt = entry.nextRunAt,
+                nextRunAt = it.triggers.takeIf { t -> t.scheduled }?.let { t -> now.plusMinutes(t.interval.minutes) },
             )
         }
         _finishedRuns.tryEmit(FinishedRun(run.jobId, run.runId))

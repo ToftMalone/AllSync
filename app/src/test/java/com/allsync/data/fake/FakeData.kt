@@ -149,12 +149,11 @@ internal object FakeData {
             HistoryEntry(
                 FakeIds.RUN_DOCUMENTS, FakeIds.JOB_DOCUMENTS, today.atTime(21, 24), Duration.ofSeconds(108),
                 RunOutcome.Success, sent = 152, sentBytes = 312 * MO, received = 144, receivedBytes = 96 * MO,
-                unchanged = 952, nextRunAt = today.atTime(22, 24),
+                unchanged = 952,
             ),
             HistoryEntry(
                 FakeIds.RUN_PHOTOS, FakeIds.JOB_PHOTOS, today.atTime(21, 12), Duration.ofSeconds(72),
                 RunOutcome.Success, automatic = true, sent = 38, sentBytes = 214 * MO, unchanged = 4_010,
-                nextRunAt = today.atTime(22, 12),
             ),
             HistoryEntry(
                 FakeIds.RUN_SAUVEGARDES, FakeIds.JOB_SAUVEGARDES, today.atTime(18, 40), Duration.ofSeconds(41),
