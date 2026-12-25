@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -85,7 +86,7 @@ fun Snackbar(toaster: Toaster, modifier: Modifier = Modifier, bottom: Dp = 108.d
     if (y.value >= 1f && msg == null) return
     Row(
         modifier
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(SideInsets))
             .padding(start = 16.dp, end = 16.dp, bottom = bottom)
             .fillMaxWidth()
             .graphicsLayer {

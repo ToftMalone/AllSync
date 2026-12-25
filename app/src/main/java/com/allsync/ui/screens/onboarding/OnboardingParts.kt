@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -21,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.allsync.ui.components.SideInsets
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.gs
 import com.allsync.ui.theme.rf
@@ -50,6 +52,7 @@ internal fun OnboardingColumn(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(SideInsets)
             .padding(start = horizontal, end = horizontal, top = status + top, bottom = nav + bottomSpace),
         verticalArrangement = Arrangement.Top,
         horizontalAlignment = horizontalAlignment,

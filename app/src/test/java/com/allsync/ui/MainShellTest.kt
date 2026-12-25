@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -22,6 +23,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.allsync.MainViewModel
 import com.allsync.bench.BenchApplication
 import com.allsync.data.AppSettings
@@ -185,6 +190,42 @@ class MainShellTest {
         val title = rule.onNode(hasText("Jobs") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNode().boundsInRoot
         for (y in title.top.toInt() until title.bottom.toInt()) for (x in title.left.toInt() until title.right.toInt()) {
             assertEquals(tabs.getPixel(x, y), shrinking.getPixel(x, y))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "fr-rFR-w844dp-h390dp-land-notnight-mdpi")
+    fun `en paysage, la barre a 3 boutons et l encoche ne recouvrent rien`() {
+        rule.setContent { Shell(vm) }
+        rule.runOnUiThread {
+            val window = rule.activity.window
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            ViewCompat.dispatchApplyWindowInsets(
+                window.decorView,
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 48, 0))
+                    .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(40, 0, 0, 0))
+                    .build(),
+            )
+        }
+        pass()
+        fun bounds(matcher: SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().map { it.boundsInRoot }.filterNot { it.isEmpty }
+        fun check(name: String) {
+            val touchable = bounds(hasClickAction())
+            assertTrue(name, touchable.isNotEmpty())
+            touchable.forEach {
+                assertTrue("$name, encoche : $it", it.left >= 40f)
+                assertTrue("$name, barre : $it", it.right <= 844f - 48f)
+            }
+        }
+        check("Accueil")
+        listOf(Tab.Jobs, Tab.History, Tab.Storages).forEach { tab ->
+            nav { selectTab(tab) }
+            check(tab.name)
+        }
+        listOf(Screen.Job(FakeIds.JOB_PHOTOS), Screen.Reglages, Screen.Nouveau1()).forEach { page ->
+            nav { open(page) }
+            check(page.toString())
         }
     }
 }

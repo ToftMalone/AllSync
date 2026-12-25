@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +84,7 @@ import com.allsync.ui.components.IconCircleButton
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PillButton
 import com.allsync.ui.components.PillStyle
+import com.allsync.ui.components.SideInsets
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.groupShape
 import com.allsync.ui.components.pop
@@ -152,7 +154,9 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
     val status = WindowInsets.statusBars.asPaddingValues()
     val navBar = WindowInsets.navigationBars.asPaddingValues()
 
-    Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = status.calculateTopPadding())) {
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(SideInsets).padding(start = 16.dp, end = 16.dp, top = status.calculateTopPadding()),
+    ) {
         PageHeader.Tab(
             title = stringResource(R.string.brand_name),
             subtitle = Greetings.ofThisLaunch(),

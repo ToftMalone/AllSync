@@ -226,7 +226,7 @@ internal fun BottomLayer(
                         }
                     },
                 )
-                .windowInsetsPadding(insets)
+                .windowInsetsPadding(insets.union(SideInsets))
                 .padding(bottom = 24.dp),
             contentAlignment = Alignment.BottomCenter,
         ) { content { offset.value } }

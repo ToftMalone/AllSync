@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -34,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +45,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.nav.Screen
 import com.allsync.nav.Tab
 import com.allsync.ui.components.LocalCardEntrance
+import com.allsync.ui.components.SideInsets
 import com.allsync.ui.screens.config.AjoutStockageScreen
 import com.allsync.ui.screens.config.HistoriqueScreen
 import com.allsync.ui.screens.config.ReglagesScreen
@@ -129,13 +133,18 @@ fun PageLazyColumn(
     }
 }
 
-/** Marges d'un corps d'écran : 16 dp des bords, sous la barre d'état, [bottomSpace] au-dessus de la barre de navigation. */
+/**
+ * Marges d'un corps d'écran : 16 dp des bords (et de ce qui les occupe en paysage, [SideInsets]), sous la barre d'état,
+ * [bottomSpace] au-dessus de la barre de navigation.
+ */
 @Composable
 private fun pagePadding(bottomSpace: Dp): PaddingValues {
     val nav = WindowInsets.navigationBars.asPaddingValues()
     val status = WindowInsets.statusBars.asPaddingValues()
+    val sides = SideInsets.asPaddingValues()
+    val direction = LocalLayoutDirection.current
     return PaddingValues(
-        start = 16.dp, end = 16.dp,
+        start = 16.dp + sides.calculateStartPadding(direction), end = 16.dp + sides.calculateEndPadding(direction),
         top = status.calculateTopPadding(),
         bottom = bottomSpace + nav.calculateBottomPadding(),
     )
