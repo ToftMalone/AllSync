@@ -664,6 +664,7 @@ class WebDavStorageClient(
             405, 501 -> StorageError.Unsupported("$method ($code)")
             400, 414 -> StorageError.NameNotAllowed(path)
             412 -> StorageError.AlreadyExists(path)
+            413 -> StorageError.TooLarge(path)
             423 -> StorageError.Busy(path)
             507 -> StorageError.NoSpace
             502, 503, 504 -> StorageError.Unreachable("HTTP $code")

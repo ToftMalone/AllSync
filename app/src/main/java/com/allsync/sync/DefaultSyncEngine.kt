@@ -2604,6 +2604,7 @@ class DefaultSyncEngine(
             is StorageError.AccessDenied -> FileErrorKind.AccessDenied
             is StorageError.NotFound -> FileErrorKind.NotFound
             StorageError.NoSpace -> FileErrorKind.NoSpace
+            is StorageError.TooLarge -> FileErrorKind.TooLarge
             is StorageError.NameNotAllowed -> FileErrorKind.NameNotAllowed
             is StorageError.Io, is StorageError.Protocol, is StorageError.Unreachable -> FileErrorKind.Network
             else -> FileErrorKind.Other

@@ -177,6 +177,7 @@ private fun storageErrorText(error: StorageError, capital: String, plain: String
     is StorageError.AlreadyExists -> stringResource(R.string.dash_error_exists, error.path)
     is StorageError.AccessDenied -> stringResource(R.string.dash_error_access, error.path)
     StorageError.NoSpace -> stringResource(R.string.dash_failure_no_space, plain)
+    is StorageError.TooLarge -> stringResource(R.string.dash_error_too_large, error.path)
     is StorageError.NotADirectory -> stringResource(R.string.dash_error_not_directory, error.path)
     is StorageError.IsADirectory -> stringResource(R.string.dash_error_other)
     is StorageError.DirectoryNotEmpty -> stringResource(R.string.dash_error_other)

@@ -266,6 +266,7 @@ réessayer plus tard peut marcher. Correspondances à appliquer :
 | `AlreadyExists(path)` | | | `STATUS_OBJECT_NAME_COLLISION` | `SSH_FX_FAILURE` + cible existe | 412 (`Overwrite: F`) | 553/550 + cible existe | cible existe |
 | `AccessDenied(path)` | | | `STATUS_ACCESS_DENIED` | `SSH_FX_PERMISSION_DENIED` | 403 | 550 « Permission denied » | `AccessDeniedException`/EACCES |
 | `NoSpace` | | | `STATUS_DISK_FULL` | `SSH_FX_FAILURE` « No space »/quota | 507 | 452/552 (aussi lu après la coupure des données), « No space left on device » | ENOSPC |
+| `TooLarge(path)` | | | — | — | 413 | — | — |
 | `NotADirectory` / `IsADirectory` | | | `STATUS_NOT_A_DIRECTORY` / `FILE_IS_A_DIRECTORY` | — | 409 / ressource collection | — | — |
 | `DirectoryNotEmpty(path)` | | | `STATUS_DIRECTORY_NOT_EMPTY` | `SSH_FX_FAILURE` sur rmdir | 409 / refus local | 550 sur RMD | `DirectoryNotEmptyException` |
 | `NameNotAllowed(path)` | | | `STATUS_OBJECT_NAME_INVALID` | — | 400 | 553 | `InvalidPathException`, ENAMETOOLONG |

@@ -98,6 +98,9 @@ sealed interface StorageError {
     /** Plus de place (ou quota dépassé). */
     data object NoSpace : StorageError
 
+    /** Fichier plus gros que ce que le serveur accepte (413 WebDAV) : une limite de ses réglages. */
+    data class TooLarge(val path: String) : StorageError
+
     /** Un dossier était attendu. */
     data class NotADirectory(val path: String) : StorageError
 

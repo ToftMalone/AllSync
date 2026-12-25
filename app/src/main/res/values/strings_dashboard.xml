@@ -191,6 +191,7 @@
     <string name="dash_error_not_found">%1$s est introuvable.</string>
     <string name="dash_error_exists">%1$s existe déjà.</string>
     <string name="dash_error_access">Accès refusé à %1$s.</string>
+    <string name="dash_error_too_large">%1$s est trop gros pour le serveur.</string>
     <string name="dash_error_not_directory">%1$s n’est pas un dossier.</string>
     <string name="dash_error_name">Le nom %1$s n’est pas permis.</string>
     <string name="dash_error_busy">%1$s est utilisé par une autre application.</string>

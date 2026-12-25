@@ -1,5 +1,6 @@
 package com.allsync.storage.webdav
 
+import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
@@ -7,6 +8,7 @@ import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.tls.TestCertificates
+import com.allsync.sync.DefaultSyncEngine
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -212,6 +214,14 @@ class WebDavScriptedTest {
         server.enqueue(code(404))
         expect<StorageError.ShareNotFound> { runBlocking { client().testConnection() } }
         expect<StorageError.Unsupported> { runBlocking { anonymous().upload("/x", ByteArrayInputStream(ByteArray(1)), append = true) } }
+    }
+
+    @Test
+    fun tooLargeForTheServerIsNotRetriedNorShownAsANetworkError() {
+        server.enqueue(code(413))
+        val e: StorageError = expect<StorageError.TooLarge> { runBlocking { anonymous().upload("/x", ByteArrayInputStream(ByteArray(1)), 1) } }
+        assertFalse(e.transient || e.connectionLevel)
+        assertEquals(FileErrorKind.TooLarge, DefaultSyncEngine.kindOf(e))
     }
 
     @Test
