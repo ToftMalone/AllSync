@@ -161,7 +161,9 @@ data class ScanNote(val path: String, val kind: FileErrorKind, val message: Stri
  * Le résultat d'une analyse.
  *
  * @property actions tout ce qui change, dans l'ordre d'exécution (dossiers créés avant leur contenu, suppressions de
- *   dossiers après leur contenu) ; sans les fichiers identiques non modifiés (comptés dans [identical]).
+ *   dossiers après leur contenu) ; sans les fichiers identiques non modifiés.
+ * @property identical fichiers pareils des deux côtés (« déjà identiques », « inchangés ») ; pas ceux que la méthode laisse
+ *   de côté parce qu'ils ne sont, ou n'ont changé, que du côté qui reçoit.
  * @property conflicts conflits trouvés (avec les choix déjà enregistrés), pour l'écran Analyse.
  * @property jobSignature empreinte des réglages du job qui changent le plan (chemins, méthode, filtres, politique).
  * @property sourceFiles fichiers vus côté local (téléphone) ; [sourceBytes] leur taille ; [destinationBytes] côté distant.

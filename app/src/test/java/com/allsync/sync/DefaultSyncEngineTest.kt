@@ -375,6 +375,29 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
+    fun `copie seule - ce qui n'existe ou n'a change que du cote qui recoit n'est pas compte identique`() {
+        for (method in listOf(SyncMethod.SendOnly, SyncMethod.ReceiveOnly)) {
+            tearDownBase()
+            setUpBase()
+            for ((s, root) in listOf(src to "/Photos", dst to "/Backup")) {
+                s.write("$root/pareil.txt", "P", t1)
+                s.write("$root/b.txt", "B", t1)
+            }
+            val id = job(method)
+            sync(id)
+            val (receiver, root) = if (method == SyncMethod.SendOnly) dst to "/Backup" else src to "/Photos"
+            receiver.write("$root/b.txt", "B modifié", t2)
+            receiver.write("$root/seul.txt", "S", t1)
+            val plan = analyze(id)
+            assertEquals("$method", 1, plan.identical)
+            assertEquals("$method", 3, plan.compared)
+            val out = sync(id)
+            assertEquals("$method", RunState.Success, out.state)
+            assertEquals("$method", 1, run(out.runId).unchanged)
+        }
+    }
+
+    @Test
     fun `Envoyer uniquement, Stockage gagne = rien`() {
         src.write("/Photos/b.txt", "B", t1)
         val id = job(SyncMethod.SendOnly, ConflictPolicy.RemoteWins)

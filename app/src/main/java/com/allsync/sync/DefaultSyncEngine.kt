@@ -506,7 +506,8 @@ class DefaultSyncEngine(
             // Choix que le moteur ne sait pas appliquer (fichier contre dossier) : le conflit reste « À trancher ».
             if (type == ActionType.Conflict && choice != null) unapplicable += c.key
             when (type) {
-                null -> if (!isDir && c.situation != Situation.Gone) identical++
+                // Rien à faire avec cette méthode (fichier seulement du côté qui reçoit, ou modifié là) : pas « identique ».
+                null -> Unit
                 ActionType.RecordState -> {
                     if (!isDir) identical++
                     if (stateOutdated(c)) actions += action(session, c, type, isDir)

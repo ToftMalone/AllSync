@@ -401,7 +401,7 @@ colonne d'envoi correspondante lue en miroir (S ↔ D, `CopyToDestination` ↔ `
 | Situation | Envoi miroir | À double sens | Envoyer uniquement | Envoyer puis supprimer |
 |---|---|---|---|---|
 | nouveau / modifié côté S | CopyToDestination | CopyToDestination | CopyToDestination | MoveToDestination |
-| nouveau côté D | DeleteOnDestination (version gardée) | CopyToSource | rien (compté « inchangé ») | rien |
+| nouveau côté D | DeleteOnDestination (version gardée) | CopyToSource | rien (pas compté « identique » : il n'est que d'un côté) | rien |
 | modifié côté D, S inchangé | CopyToDestination (D réécrit, version gardée) | CopyToSource | rien | **conflit** (politique) |
 | supprimé côté S | DeleteOnDestination (version gardée) | DeleteOnDestination (version gardée) | rien ; état oublié | rien ; état oublié |
 | supprimé côté D | CopyToDestination | DeleteOnSource (version gardée côté S) | CopyToDestination | MoveToDestination |
