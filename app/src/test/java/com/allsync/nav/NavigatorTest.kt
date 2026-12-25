@@ -85,6 +85,20 @@ class NavigatorTest {
     }
 
     @Test
+    fun `un assistant ouvert par dessus un autre compte a part`() {
+        assertEquals(0, nav.state.value.wizards)
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.Dossier(Side.Local))
+        nav.open(Screen.AjoutStockage())
+        assertEquals(1, nav.state.value.wizards)
+        nav.push(Screen.Job(2))
+        nav.open(Screen.Nouveau2(2))
+        assertEquals(2, nav.state.value.wizards)
+        nav.closeWizard()
+        assertEquals(1, nav.state.value.wizards)
+    }
+
+    @Test
     fun `terminer une page ouverte par une notification ramene au formulaire de stockage`() {
         nav.open(Screen.Nouveau1())
         nav.open(Screen.AjoutStockage())

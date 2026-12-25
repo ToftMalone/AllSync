@@ -262,7 +262,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Formulaire de stockage --------------------------------------------------------------------------------------
 
-    private var storageForm: Pair<Screen.AjoutStockage, StorageForm>? = null
+    /** Un formulaire par page ouverte : une notification touchée pendant une saisie peut mener à un deuxième. */
+    private val storageForms = mutableMapOf<Screen.AjoutStockage, StorageForm>()
 
     /** « Ajouter un stockage » ouvert par-dessus le premier lancement (hors de la pile de pages). */
     val onboardingStorage = MutableStateFlow<Screen.AjoutStockage?>(null)
@@ -272,17 +273,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * survit à une rotation et à une page ouverte par-dessus, mot de passe et clé compris, qui ne quittent ainsi jamais
      * la mémoire (rien dans l'état sauvegardé par Android).
      */
-    internal fun storageForm(args: Screen.AjoutStockage, create: () -> StorageForm): StorageForm {
-        storageForm?.let { (a, f) -> if (a == args) return f }
-        return create().also { storageForm = args to it }
-    }
+    internal fun storageForm(args: Screen.AjoutStockage, create: () -> StorageForm): StorageForm =
+        storageForms.getOrPut(args, create)
 
     /** Oublie [form] à la fermeture de sa page ; faux s'il était déjà fermé (rien à refermer alors). */
-    internal fun releaseStorageForm(form: StorageForm): Boolean {
-        if (storageForm?.second !== form) return false
-        storageForm = null
-        return true
-    }
+    internal fun releaseStorageForm(form: StorageForm): Boolean = storageForms.entries.removeAll { it.value === form }
 
     /** La page [args] est celle qu'on voit (en haut de la pile, ou par-dessus le premier lancement). */
     internal fun isShowing(args: Screen.AjoutStockage): Boolean = nav.current == args || onboardingStorage.value == args
@@ -322,12 +317,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // La page du formulaire a quitté la pile (retour, dock, assistant fermé) : son mot de passe est oublié.
         viewModelScope.launch {
             combine(nav.state, onboardingStorage) { s, o -> s.stack + listOfNotNull(o) }.collect { open ->
-                storageForm?.let { (args, form) -> if (args !in open) releaseStorageForm(form) }
+                storageForms.keys.retainAll { it in open }
             }
         }
     }
 
     // ---- Brouillon de job ----------------------------------------------------------------------------------------
+
+    /**
+     * Les brouillons, avec leur état de départ, des assistants recouverts par un autre, du plus ancien au plus récent :
+     * notification touchée pendant une saisie, puis « Modifier » sur le Détail du job qu'elle a ouvert.
+     */
+    private val coveredDrafts = ArrayDeque<Pair<JobDraft, JobDraft>>()
+
+    init {
+        // L'assistant du dessus est fermé, quelle que soit la façon : celui qu'il recouvrait retrouve son brouillon.
+        viewModelScope.launch {
+            nav.state.collect { s ->
+                while (coveredDrafts.isNotEmpty() && coveredDrafts.size >= s.wizards) {
+                    val (draft, baseline) = coveredDrafts.removeLast()
+                    draftBaseline = baseline
+                    _draft.value = draft
+                }
+            }
+        }
+    }
+
+    /** Ouvre [page] sur le brouillon [draft], sans perdre celui d'un assistant déjà ouvert dessous. */
+    private fun openWizard(draft: JobDraft, page: Screen) {
+        val open = nav.state.value
+        if (page !in open.stack) {
+            if (open.wizards > 0) coveredDrafts.addLast(_draft.value to draftBaseline)
+            draftBaseline = draft
+            _draft.value = draft
+        }
+        nav.open(page)
+    }
 
     /** Prépare un nouveau job à partir de [draft] (idée de premier job pré-remplie), sans ouvrir d'écran. */
     fun startDraft(draft: JobDraft = JobDraft()) {
@@ -344,9 +369,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Modifier un job depuis son Détail : charge le job dans le brouillon et ouvre l'étape [step] (1 à 3) seule. */
     fun editJob(jobId: Long, step: Int) {
         val job = repository.job(jobId) ?: return
-        _draft.value = JobDraft.from(job)
-        draftBaseline = _draft.value
-        nav.open(
+        openWizard(
+            JobDraft.from(job),
             when (step) {
                 1 -> Screen.Nouveau1(editJobId = jobId)
                 2 -> Screen.Nouveau2(editJobId = jobId)
@@ -374,9 +398,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 null -> it
             }
         }
-        _draft.value = draft
-        draftBaseline = draft
-        nav.open(Screen.Nouveau1(editJobId = jobId, recreate = true))
+        openWizard(draft, Screen.Nouveau1(editJobId = jobId, recreate = true))
     }
 
     fun updateDraft(transform: (JobDraft) -> JobDraft) = _draft.update(transform)

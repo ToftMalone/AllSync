@@ -25,6 +25,12 @@ data class NavState(
     /** Un assistant de job ou un formulaire de stockage est ouvert : ce qui y est saisi ne doit pas être jeté sans question. */
     val hasUnsavedWork: Boolean get() = stack.any { it.holdsInput }
 
+    /**
+     * Combien d'assistants de job sont ouverts, chacun avec son brouillon : deux quand « Modifier » est touché sur un
+     * Détail du job posé par-dessus une saisie (notification).
+     */
+    val wizards: Int get() = stack.indices.count { stack[it].isWizard && (it == 0 || !stack[it - 1].isWizard) }
+
     /** Le retour referme la feuille et ramène aux onglets (retour prédictif « vers l'Accueil »). */
     val backClosesPages: Boolean get() = stack.size == 1 && stack[0].parentPage == null
 

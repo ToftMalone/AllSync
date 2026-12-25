@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -184,6 +185,100 @@ class MainViewModelTest {
         form.updatePassword("")
         assertTrue("sans mot de passe, le coffre n'a rien à fournir", form.missingSecret(null))
         db.close()
+    }
+
+    @Test
+    fun editing_a_job_over_a_new_one_keeps_the_new_one() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        val photos = db.jobs().insert(
+            JobEntity(name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas, remotePath = "/Copie", method = "SendOnly"),
+        )
+        val vm = MainViewModel(app)
+        suspend fun until(done: suspend () -> Boolean) = withTimeout(5_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        }
+        until { vm.repository.job(photos) != null }
+
+        vm.newJob()
+        val typed = vm.draft.value.copy(name = "Musique", remote = Endpoint(nas, "/Musique"), local = Endpoint(phone, "/Music"))
+        vm.updateDraft { typed }
+        // Notification « préparation » de Photos : son Détail s'ouvre par-dessus, le crayon aussi, puis tout se referme.
+        vm.openRun(photos)
+        assertEquals(Screen.Job(photos), vm.nav.current)
+        vm.editJob(photos, step = 1)
+        assertEquals("Photos", vm.draft.value.name)
+        assertEquals("rien n'a encore changé", vm.draftBaseline, vm.draft.value)
+        vm.nav.closeWizard()
+        assertEquals("le nouveau job n'a pas bougé", typed, vm.draft.value)
+        assertNotEquals("sa question « Abandonner ? » non plus", vm.draftBaseline, vm.draft.value)
+
+        // Enregistrer la modification, puis créer : deux jobs, chacun le sien.
+        vm.editJob(photos, step = 1)
+        vm.updateDraft { it.copy(name = "Photos du NAS") }
+        vm.saveDraft()
+        until { vm.nav.current == Screen.Job(photos) && db.jobs().get(photos)!!.name == "Photos du NAS" }
+        vm.nav.back()
+        assertEquals(Screen.Nouveau1(), vm.nav.current)
+        assertEquals(typed, vm.draft.value)
+        vm.saveDraft()
+        until { db.jobs().all().size == 2 }
+        assertEquals(setOf("Photos du NAS", "Musique"), db.jobs().all().map { it.name }.toSet())
+        until { vm.nav.state.value.stack.none { it.isWizard } }
+        db.close()
+    }
+
+    @Test
+    fun the_pencil_of_a_job_already_being_edited_returns_to_that_edit() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        val photos = db.jobs().insert(
+            JobEntity(name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas, remotePath = "/Copie", method = "SendOnly"),
+        )
+        val vm = MainViewModel(app)
+        withTimeout(5_000) { while (vm.repository.job(photos) == null) { shadowOf(Looper.getMainLooper()).idle(); delay(10) } }
+        vm.nav.open(Screen.Job(photos))
+        vm.editJob(photos, step = 1)
+        vm.updateDraft { it.copy(name = "Vacances") }
+        vm.openRun(photos)
+        vm.editJob(photos, step = 1)
+        assertEquals(listOf(Screen.Job(photos), Screen.Nouveau1(photos)), vm.nav.state.value.stack)
+        assertEquals("Vacances", vm.draft.value.name)
+        db.close()
+    }
+
+    @Test
+    fun a_second_storage_form_leaves_the_first_one_alone() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val vm = MainViewModel(app)
+        fun form(page: Screen.AjoutStockage) = vm.storageForm(page) { StorageForm.new(StorageType.SMB, "nas.local") { it.name } }
+        suspend fun settle() = repeat(5) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        val new = Screen.AjoutStockage()
+        val edited = Screen.AjoutStockage(editStorageId = 5)
+        vm.nav.open(new)
+        val first = form(new)
+        first.updatePassword("secret")
+        // Notification touchée, puis « Modifier le stockage » depuis le Détail du job.
+        vm.nav.push(Screen.Job(1))
+        vm.nav.open(edited)
+        val second = form(edited)
+        settle()
+        assertNotSame(first, second)
+        vm.nav.back()
+        settle()
+        assertFalse("sa page est fermée : oublié", vm.releaseStorageForm(second))
+        vm.nav.back()
+        settle()
+        assertSame("la première saisie est intacte", first, form(new))
+        app.container.database.close()
     }
 
     @Test
