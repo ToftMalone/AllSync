@@ -26,8 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -139,11 +137,9 @@ private fun StorageCard(storage: Storage, modifier: Modifier, onClick: (() -> Un
                 .clip(RoundedCornerShape(28.dp))
                 .background(bg)
                 .then(
-                    if (onClick != null) {
-                        Modifier
-                            .clickable(role = Role.Button, onClick = onClick)
-                            .semantics { contentDescription = editLabel }
-                    } else Modifier,
+                    // Le libellé est celui de l'action : TalkBack lit aussi le nom, l'état et la place de la carte.
+                    if (onClick != null) Modifier.clickable(onClickLabel = editLabel, role = Role.Button, onClick = onClick)
+                    else Modifier,
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
