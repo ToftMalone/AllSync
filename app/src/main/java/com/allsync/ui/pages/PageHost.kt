@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -145,11 +146,16 @@ fun fadeThrough(): ContentTransform =
     (fadeIn(tween(400, 90, Motion.Emphasized)) + slideInVertically(tween(400, 90, Motion.Emphasized)) { it / 60 })
         .togetherWith(fadeOut(tween(90)))
 
-/** Les racines des onglets, en fondu enchaîné de l'un à l'autre, avec la place du dock en bas. */
+/**
+ * Les racines des onglets, en fondu enchaîné de l'un à l'autre, avec la place du dock en bas. [kept] garde ce que chacun
+ * retient (`rememberSaveable` : filtre, défilement) quand un autre le remplace ou qu'une page ouverte le recouvre.
+ */
 @Composable
-fun TabHost(vm: MainViewModel, tab: Tab, modifier: Modifier = Modifier) {
+fun TabHost(vm: MainViewModel, tab: Tab, kept: SaveableStateHolder, modifier: Modifier = Modifier) {
     AnimatedContent(tab, modifier, transitionSpec = { fadeThrough() }, label = "tabs") { t ->
-        CompositionLocalProvider(LocalDockSpace provides 128.dp) { ScreenContent(vm, t.root) }
+        kept.SaveableStateProvider(t) {
+            CompositionLocalProvider(LocalDockSpace provides 128.dp) { ScreenContent(vm, t.root) }
+        }
     }
 }
 

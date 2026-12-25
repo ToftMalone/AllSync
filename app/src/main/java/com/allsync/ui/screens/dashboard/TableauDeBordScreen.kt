@@ -137,6 +137,7 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
     val runs by repo.runs.collectAsStateWithLifecycle()
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val permissions by repo.permissions.collectAsStateWithLifecycle()
+    val shownPage = nav.state.collectAsStateWithLifecycle().value.current
     val storages = remember(storageList) { storageList.associateBy { it.id } }
     val jobsById = remember(jobs) { jobs.associateBy { it.id } }
     val now = rememberNow()
@@ -200,8 +201,9 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
         }
     }
 
-    // Plus rien à vérifier : la feuille se referme d'elle-même.
-    if (sheet && summary.alerts.isEmpty()) sheet = false
+    // Plus rien à vérifier, ou une page ouverte par-dessus (notification touchée) : la feuille se referme d'elle-même,
+    // et ne se rouvre pas au retour.
+    if (sheet && (summary.alerts.isEmpty() || shownPage != Screen.TableauDeBord)) sheet = false
     if (sheet) {
         AlertsSheet(
             alerts = summary.alerts,

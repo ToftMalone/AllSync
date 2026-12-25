@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,8 @@ fun MainShell(vm: MainViewModel) {
     val nav by vm.nav.state.collectAsStateWithLifecycle()
     val haptics = AllSyncTheme.haptics
     val origins = remember { NavOrigins() }
+    // Les onglets ne sont plus composés sous une page ouverte : on les retrouve comme on les a laissés.
+    val tabStates = rememberSaveableStateHolder()
     val pageOpen = nav.pageOpen
 
     val progress = remember { Animatable(0f) }
@@ -134,7 +137,7 @@ fun MainShell(vm: MainViewModel) {
     CompositionLocalProvider(LocalNavOrigins provides origins) {
         Box(Modifier.fillMaxSize().onSizeChanged { rootSize = it }) {
             val tabsVisible = shown == null || progress.value < 1f || back.value > 0f || progress.isRunning
-            if (tabsVisible) TabHost(vm, nav.tab)
+            if (tabsVisible) TabHost(vm, nav.tab, tabStates)
 
             shown?.let { s ->
                 PageSheet(

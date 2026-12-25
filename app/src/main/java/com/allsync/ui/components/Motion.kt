@@ -15,6 +15,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,14 +72,17 @@ fun Modifier.rise(index: Int = 0, stepMs: Int = 45, distance: Dp = 18.dp): Modif
  * composées plus tard en défilant.
  */
 @Stable
-class ListEntrance internal constructor() {
-    internal var done = false
-}
+class ListEntrance internal constructor(internal var done: Boolean = false)
 
-/** L'entrée en cours ; elle repart quand [key] change (autre dossier, autre filtre). */
+private val ListEntranceSaver = Saver<ListEntrance, Boolean>({ it.done }, { ListEntrance(it) })
+
+/**
+ * L'entrée en cours ; elle repart quand [key] change (autre dossier, autre filtre), pas quand on retrouve la liste au
+ * retour d'une page : ses lignes sont déjà à leur place.
+ */
 @Composable
 fun rememberListEntrance(key: Any? = Unit): ListEntrance {
-    val entrance = remember(key) { ListEntrance() }
+    val entrance = rememberSaveable(key, saver = ListEntranceSaver) { ListEntrance() }
     LaunchedEffect(entrance) {
         delay((MAX_STAGGER * 45L) + 300L)
         entrance.done = true
