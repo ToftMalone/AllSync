@@ -46,7 +46,6 @@ class AlertRulesTest {
         val jobs = listOf(job(1, nas, lastRunId = 10, next = now.plusMinutes(40)))
         val s = AlertRules.summary(now, jobs, listOf(phone, nas), listOf(run(10, 1, RunOutcome.Success)), PermissionState())
         assertTrue(s.alerts.isEmpty())
-        assertEquals(1, s.jobsUpToDate)
         assertEquals(DashboardState.Ok, s.state)
     }
 
@@ -75,7 +74,6 @@ class AlertRulesTest {
         val s = AlertRules.summary(now, listOf(invalid), listOf(phone, nas, ftp), history, PermissionState())
         assertEquals(listOf("invalid:5"), s.alerts.map { it.key })
         assertEquals(JobInvalidReason.BothRemote, (s.alerts.single() as Alert.JobInvalid).reason)
-        assertEquals(0, s.jobsUpToDate)
     }
 
     @Test

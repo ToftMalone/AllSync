@@ -50,6 +50,7 @@ import com.allsync.nav.Tab
 import com.allsync.ui.MainShell
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.Toaster
+import com.allsync.ui.screens.dashboard.Greetings
 import com.allsync.ui.screens.config.AvailableContent
 import com.allsync.ui.screens.create.CustomIntervalFields
 import com.allsync.update.UpdateInfo
@@ -154,6 +155,8 @@ class ScreenBench {
         assumeTrue("Banc de captures : lancer avec -Pscreens", System.getProperty("allsync.screens") == "true")
         benchClock = BenchNow
         AppClock.now = { benchClock }
+        // La phrase de l'en-tête est tirée au sort dans l'app : ici la première, et la plus longue sur l'écran « problème ».
+        Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention

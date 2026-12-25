@@ -69,10 +69,7 @@
     <string name="sync_cond_none">Sans condition</string>
 
     <!-- Accueil -->
-    <string name="sync_greeting_morning">Bonjour\u202F!</string>
-    <string name="sync_greeting_evening">Bonsoir\u202F!</string>
     <string name="sync_home_running">%1$d en cours</string>
-    <string name="sync_home_subtitle">%1$s %2$s</string>
     <string name="sync_hero_title">%1$s se synchronise</string>
     <string name="sync_start_all">Tout lancer</string>
     <string name="sync_no_jobs">Aucun job pour l’instant. Touche + pour en créer un.</string>

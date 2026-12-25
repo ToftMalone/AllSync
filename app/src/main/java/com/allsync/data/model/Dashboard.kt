@@ -116,14 +116,12 @@ enum class DashboardState { Ok, Warning, Problem }
 /**
  * Le tableau de bord de l'onglet Accueil.
  *
- * @property jobsUpToDate jobs dont la dernière synchro a réussi sans alerte (« 3 jobs sur 4 à jour »).
  * @property alerts choses à vérifier, triées par [Alert.priority] (vide = « Tout est à jour »).
  * @property state rouge s'il y a au moins un problème, orange s'il n'y a que de légers soucis, vert sinon.
  * @property lastSyncAt fin de la dernière synchro réussie, tous jobs confondus (« Dernière synchro il y a 8 min »).
  */
 data class DashboardSummary(
     val jobsTotal: Int = 0,
-    val jobsUpToDate: Int = 0,
     val alerts: List<Alert> = emptyList(),
     val state: DashboardState = DashboardState.Ok,
     val lastSyncAt: LocalDateTime? = null,

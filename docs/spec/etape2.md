@@ -640,7 +640,7 @@ notification), `FileProvider` pour l'APK de mise à jour, et le `SystemJobServic
 
 ## 7. Tableau de bord (onglet Accueil, maquettes A2, minimaliste depuis le 20/12/2026)
 
-`AlertRules.summary(now, jobs, storages, history, permissions, running)` → `DashboardSummary(jobsTotal, jobsUpToDate,
+`AlertRules.summary(now, jobs, storages, history, permissions, running)` → `DashboardSummary(jobsTotal,
 alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par priorité ; chacune a une gravité
 (`AlertRules.severity`) :
 

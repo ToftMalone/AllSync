@@ -40,7 +40,7 @@ object PageHeader {
     ) {
         Row(
             modifier.fillMaxWidth().heightIn(min = 64.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
@@ -51,11 +51,17 @@ object PageHeader {
                 if (subtitle != null) {
                     Text(
                         subtitle, Modifier.padding(top = 4.dp),
-                        style = rf(14, 20), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = rf(14, 20), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            actions()
+            // Un sous-titre sur deux lignes ne fait pas descendre les boutons.
+            Row(
+                Modifier.heightIn(min = 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                content = actions,
+            )
         }
     }
 

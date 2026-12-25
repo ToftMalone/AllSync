@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -105,6 +106,7 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.LocalDateTime
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 
 /** Taille de la forme d'état au centre de l'Accueil. */
@@ -115,7 +117,7 @@ private val StateHaloSize = 232.dp
  * L'onglet Accueil, le tableau de bord minimaliste (validé par Thomas le 20/12/2026) : il dit d'un coup d'œil si tout
  * va bien, et rien d'autre.
  *
- * - En-tête « AllSync » / « Bonsoir ! 3 jobs sur 4 à jour », `tune` → Réglages.
+ * - En-tête « AllSync » / une phrase rigolote tirée au lancement ([Greetings]), `tune` → Réglages.
  * - Au centre, une grande étoile qui tourne lentement : coche verte (tout va bien), `warning` orange (léger souci) ou
  *   `error` rouge (problème), selon la gravité des alertes (`AlertRules.state`, docs/spec/etape2.md §7) ; dessous
  *   « Tout est à jour » / « 2 points à vérifier » / « 1 problème », puis la dernière synchro.
@@ -152,7 +154,7 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = status.calculateTopPadding())) {
         PageHeader.Tab(
             title = stringResource(R.string.brand_name),
-            subtitle = greeting(summary, now),
+            subtitle = Greetings.ofThisLaunch(),
             actions = { IconCircleButton(Sym.Tune, onClick = { nav.open(Screen.Reglages) }) },
         )
         // L'état, centré dans la place laissée entre l'en-tête et le dock ; défile si la police est très grande.
@@ -235,15 +237,16 @@ fun TableauDeBordScreen(vm: MainViewModel, nav: Navigator) {
 
 // ———————————————————————————————————————— En-tête et état ————————————————————————————————————————
 
-/** « Bonsoir ! 3 jobs sur 4 à jour » (« Bonsoir ! » seul sans job). */
-@Composable
-private fun greeting(summary: DashboardSummary, now: LocalDateTime): String {
-    val hello = stringResource(if (now.hour in 5..17) R.string.sync_greeting_morning else R.string.sync_greeting_evening)
-    if (summary.jobsTotal == 0) return hello
-    val upToDate = pluralStringResource(
-        R.plurals.dash_jobs_up_to_date, summary.jobsUpToDate, formatCount(summary.jobsUpToDate), formatCount(summary.jobsTotal),
-    )
-    return stringResource(R.string.sync_home_subtitle, hello, upToDate)
+/** Un mot d'accueil ou une blague de synchro, tiré une fois par lancement de l'app, comme dans All Radio Tools. */
+object Greetings {
+    /** Le tirage de ce lancement ; les captures d'écran le fixent. */
+    var draw: Int = Random.nextInt(Int.MAX_VALUE)
+
+    @Composable
+    fun ofThisLaunch(): String {
+        val all = stringArrayResource(R.array.dash_greetings)
+        return all[draw % all.size]
+    }
 }
 
 /** « Tout est à jour », « 2 points à vérifier » (orange), « 1 problème » (rouge) : toutes les alertes sont comptées. */

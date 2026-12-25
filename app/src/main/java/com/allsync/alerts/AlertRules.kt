@@ -173,23 +173,8 @@ object AlertRules {
     ): DashboardSummary {
         val lastRuns = lastRunByJob ?: HashMap<Long, HistoryEntry>().also { m -> for (e in history) m.putIfAbsent(e.jobId, e) }
         val alerts = compute(now, jobs, storages, lastRuns, permissions, running)
-        val jobsWithAlert = alerts.mapNotNull {
-            when (it) {
-                is Alert.Conflicts -> it.jobId
-                is Alert.JobInvalid -> it.jobId
-                is Alert.RunFailed -> it.jobId
-                is Alert.FilesNotCopied -> it.jobId
-                is Alert.MissedSchedule -> it.jobId
-                else -> null
-            }
-        }.toSet()
-        val upToDate = jobs.count { j ->
-            val last = lastRuns[j.id]
-            last != null && last.outcome != RunOutcome.Failed && j.id !in jobsWithAlert
-        }
         return DashboardSummary(
             jobsTotal = jobs.size,
-            jobsUpToDate = upToDate,
             alerts = alerts,
             state = state(alerts),
             lastSyncAt = history.firstOrNull { it.outcome != RunOutcome.Failed }?.at,

@@ -4,11 +4,37 @@
     <string name="dash_two_parts">%1$s · %2$s</string>
 
     <!-- En-tête et état -->
-    <plurals name="dash_jobs_up_to_date">
-        <item quantity="one">%1$s job sur %2$s à jour</item>
-        <item quantity="many">%1$s jobs sur %2$s à jour</item>
-        <item quantity="other">%1$s jobs sur %2$s à jour</item>
-    </plurals>
+    <!-- Une phrase tirée au sort à chaque lancement (TableauDeBordScreen, Greetings). Jamais d'état des synchros ici. -->
+    <string-array name="dash_greetings">
+        <item>Bienvenue\u202F! Tes fichiers ont fait leurs valises.</item>
+        <item>Content de te revoir. Tes dossiers aussi, ils ont demandé après toi.</item>
+        <item>Bonjour\u202F! On range quoi aujourd’hui\u202F?</item>
+        <item>Un NAS, c’est un frigo pour fichiers\u202F: on l’ouvre sans savoir ce qu’on cherche.</item>
+        <item>Le cloud, c’est l’ordinateur de quelqu’un d’autre. Ton NAS, c’est le tien.</item>
+        <item>Il y a deux sortes de gens\u202F: ceux qui sauvegardent, et ceux qui vont s’y mettre.</item>
+        <item>Deux copies valent mieux qu’une. Trois, c’est de l’amour.</item>
+        <item>final.pdf, final2.pdf, final_VRAI.pdf\u202F: on ne juge pas.</item>
+        <item>Tu as 4 000 photos de ton chat. Ton NAS les trouve toutes réussies.</item>
+        <item>Que dit un dossier à un autre\u202F? «\u202FOn se synchronise\u202F?\u202F»</item>
+        <item>Mon NAS ronronne. Le chat est jaloux.</item>
+        <item>Pourquoi le fichier a-t-il raté son bus\u202F? Il était trop lourd.</item>
+        <item>Un conflit entre deux fichiers\u202F? Ils ont besoin de parler.</item>
+        <item>Un dossier vide entre dans un bar. Il n’a rien à déclarer.</item>
+        <item>Envoi miroir, mon beau miroir, dis-moi qui est le mieux copié\u202F?</item>
+        <item>À double sens, comme mes blagues.</item>
+        <item>Le mot de passe du NAS\u202F? Sûrement sur un post-it, sous le NAS.</item>
+        <item>«\u202FNouveau dossier (7)\u202F» mérite un vrai nom.</item>
+        <item>Un octet, ça va. Huit milliards, bonjour les dégâts.</item>
+        <item>Un fichier seul s’ennuie. Offre-lui une copie.</item>
+        <item>Ton NAS clignote\u202F? Il te fait un clin d’œil.</item>
+        <item>SFTP, SMB, WebDAV\u202F: on parle couramment le NAS.</item>
+        <item>IMG_4032.jpg\u202F: tout un poème.</item>
+        <item>La corbeille aussi a droit à ses souvenirs.</item>
+        <item>Le câble réseau est dans le tiroir. Avec les 40 autres.</item>
+        <item>Rien ne se perd, rien ne se crée, tout se copie.</item>
+        <item>Ici, on fait du copier-coller, mais avec élégance.</item>
+        <item>Un disque dur, c’est un cœur tendre qui tourne en rond.</item>
+    </string-array>
     <string name="dash_hero_ok">Tout est à jour</string>
     <plurals name="dash_state_warning">
         <item quantity="one">%1$s point à vérifier</item>
