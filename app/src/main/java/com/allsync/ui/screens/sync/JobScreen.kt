@@ -88,7 +88,8 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val remote = storages[job.remote.storageId] ?: return
     // Job v0.1 à recréer : ni synchro, ni analyse, ni réactivation tant qu'il n'a pas un dossier de chaque côté.
     val valid = job.isValid
-    val lastRun = job.lastRunId?.let { id -> history.firstOrNull { it.runId == id } }
+    // Un job rare peut être sorti de l'historique, plafonné : sa dernière synchro est gardée à part par le dépôt.
+    val lastRun = job.lastRunId?.let { id -> history.firstOrNull { it.runId == id } ?: repo.historyEntry(id) }
     val haptics = AllSyncTheme.haptics
     val toaster = LocalToaster.current
     var menu by remember { mutableStateOf(false) }

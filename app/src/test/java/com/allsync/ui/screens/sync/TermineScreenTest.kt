@@ -66,4 +66,17 @@ class TermineScreenTest : ScreenTest() {
         pass(1_000)
         rule.onNodeWithText("Prochaine synchro", substring = true).assertDoesNotExist()
     }
+
+    /** Un job rare, sorti de l'historique plafonné par ceux qui tournent toutes les 15 min : sa dernière synchro reste. */
+    @Test
+    fun the_last_sync_of_a_rare_job_is_still_shown() {
+        val runId = checkNotNull(repo.job(FakeIds.JOB_PHOTOS)?.lastRunId)
+        lastRun = entry(runId, RunFailure.StorageUnreachable(FakeIds.NAS))
+        open(runId)
+        rule.onNodeWithText("Synchro échouée").assertExists()
+        vm.nav.replaceTop(Screen.Job(FakeIds.JOB_PHOTOS))
+        pass(1_000)
+        rule.onNodeWithText("Dernière synchro").assertExists()
+        rule.onNodeWithText("NAS injoignable", substring = true).assertExists()
+    }
 }

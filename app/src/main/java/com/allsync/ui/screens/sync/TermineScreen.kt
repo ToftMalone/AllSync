@@ -68,7 +68,9 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
     val repo = vm.repository
     val history by repo.history.collectAsStateWithLifecycle()
     val jobs by repo.jobs.collectAsStateWithLifecycle()
-    val entry = rememberLast(history.firstOrNull { it.runId == runId }) ?: return
+    // Un job rare peut être sorti de l'historique, plafonné : sa dernière synchro arrive alors avec les jobs.
+    val found = remember(history, jobs, runId) { history.firstOrNull { it.runId == runId } ?: repo.historyEntry(runId) }
+    val entry = rememberLast(found) ?: return
     val job = rememberLast(jobs.firstOrNull { it.id == entry.jobId })
     val now = rememberNow()
     val storageList by repo.storages.collectAsStateWithLifecycle()
