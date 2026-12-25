@@ -100,12 +100,33 @@ class AlertRulesTest {
     @Test
     fun `autorisations, espace et planification manquee`() {
         val full = nas.copy(freeBytes = 4, totalBytes = 100)
-        val jobs = listOf(job(1, full, next = now.minusHours(2)))
+        val jobs = listOf(job(1, full, next = now.minusHours(26)))
         val alerts = AlertRules.compute(now, jobs, listOf(phone, full), emptyMap(), PermissionState(allFilesAccess = false))
         assertEquals(listOf("permission:AllFilesAccess", "low-space:2", "missed:1"), alerts.map { it.key })
         assertEquals(AppPermission.AllFilesAccess, (alerts[0] as Alert.PermissionRevoked).permission)
-        // Une seule synchro manquée : pas encore d'alerte.
-        assertTrue(AlertRules.missedRuns(now, jobs[0].copy(nextRunAt = now.minusMinutes(45))) == null)
+    }
+
+    @Test
+    fun `synchros manquees - deux au moins, et un jour de retard`() {
+        fun missed(late: Duration, interval: SyncInterval = SyncInterval.Hourly, lastRunAt: LocalDateTime? = null, triggers: Triggers = Triggers()) =
+            AlertRules.missedRuns(
+                now,
+                job(1, nas, next = now.minus(late)).copy(lastRunAt = lastRunAt, triggers = triggers.copy(scheduled = true, interval = interval)),
+            )
+        // Une journée hors du Wi-Fi ou loin du chargeur : ses synchros attendent, rien à signaler.
+        assertEquals(null, missed(Duration.ofHours(2)))
+        assertEquals(null, missed(Duration.ofHours(23)))
+        // Au-delà, même un job « Wi-Fi uniquement » ou « en charge » est signalé.
+        assertEquals(24, missed(Duration.ofHours(24))?.missed)
+        assertEquals(24, missed(Duration.ofHours(24), triggers = Triggers(wifiOnly = true, chargingOnly = true))?.missed)
+        // Un jour de retard ne fait qu'une synchro quotidienne manquée.
+        assertEquals(null, missed(Duration.ofHours(24), SyncInterval.Daily))
+        assertEquals(2, missed(Duration.ofHours(25), SyncInterval.Daily)?.missed)
+        // Une synchro finie depuis, même à la main, repousse l'heure attendue.
+        assertEquals(null, missed(Duration.ofDays(3), lastRunAt = now.minusHours(5)))
+        val old = missed(Duration.ofDays(3), lastRunAt = now.minusHours(31))
+        assertEquals(now.minusHours(30), old?.expectedAt)
+        assertEquals(30, old?.missed)
     }
 
     @Test

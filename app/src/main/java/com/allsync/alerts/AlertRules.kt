@@ -26,8 +26,9 @@ object AlertRules {
     /** Espace libre sous ce seuil (part du total) : alerte. */
     const val LOW_SPACE_FRACTION = 0.05
 
-    /** Synchros planifiées manquées avant alerte. */
+    /** Synchros planifiées manquées avant alerte, et retard minimal : une journée loin du Wi-Fi ou du chargeur est normale. */
     const val MISSED_RUNS_ALERT = 2
+    val MISSED_ALERT_AFTER: Duration = Duration.ofHours(24)
 
     /** Marge laissée à WorkManager (fenêtre de flexibilité, Doze) avant de compter une synchro comme manquée. */
     val SCHEDULE_GRACE: Duration = Duration.ofMinutes(30)
@@ -121,15 +122,19 @@ object AlertRules {
     }
 
     /**
-     * Synchros planifiées manquées : à partir de l'heure prévue [Job.nextRunAt], chaque intervalle écoulé (plus la
-     * marge) sans exécution en compte une.
+     * Synchros planifiées manquées : à partir de l'heure prévue, chaque intervalle écoulé (plus la marge) sans exécution
+     * en compte une. L'heure prévue est [Job.nextRunAt], repoussée à un intervalle après la dernière exécution, même
+     * lancée à la main. Rien avant [MISSED_ALERT_AFTER] : un job « Wi-Fi uniquement » ou « en charge » attend ses
+     * conditions, ce n'est pas une panne.
      */
     fun missedRuns(now: LocalDateTime, job: Job): Alert.MissedSchedule? {
         if (!job.enabled || !job.triggers.scheduled) return null
-        val expected = job.nextRunAt ?: return null
-        val late = Duration.between(expected.plus(SCHEDULE_GRACE), now)
-        if (late.isNegative) return null
-        val missed = 1 + (late.toMinutes() / job.triggers.interval.minutes).toInt()
+        val planned = job.nextRunAt ?: return null
+        val interval = job.triggers.interval.minutes
+        val expected = job.lastRunAt?.plusMinutes(interval)?.takeIf { it.isAfter(planned) } ?: planned
+        val late = Duration.between(expected, now)
+        if (late < MISSED_ALERT_AFTER) return null
+        val missed = 1 + ((late - SCHEDULE_GRACE).toMinutes() / interval).toInt()
         return if (missed >= MISSED_RUNS_ALERT) Alert.MissedSchedule(job.id, missed, expected) else null
     }
 

@@ -31,7 +31,7 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Historique (Q37, B51) | 90 jours ; export CSV `;` UTF-8 BOM, filtre en cours. Réussie avec des fichiers non copiés = « Incomplète » (orange), dans le filtre « Erreurs » et plus dans « Réussies ». |
 | Mise à jour (Q39) | flux ART complet (bannière, dialogue, téléchargement vérifié SHA-256, installation). |
 | Config (Q40) | export/import JSON **sans** secrets. |
-| Tableau de bord (A2) | alertes : conflits, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
+| Tableau de bord (A2) | alertes : conflits, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois et depuis 24 h ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
 
 ---
 
@@ -683,7 +683,7 @@ alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par pr
 | `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour) |
 | `StorageAuth(storageId)` | AuthError et utilisé | **problème** | → modifier le stockage |
 | `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | **problème** | → Stockages |
-| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés après `next_run_at` + 30 min de marge | souci | → Détail du job (+ conseil batterie) |
+| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés (30 min de marge) **et** ≥ 24 h depuis l'heure attendue = le plus tard de `next_run_at` et dernière exécution + intervalle ; un job « Wi-Fi uniquement » ou « en charge » est signalé aussi, après ce délai | souci | → Détail du job (+ conseil batterie) |
 
 État d'ensemble (`AlertRules.state`) : rouge (problème) s'il y a au moins un problème, sinon orange (léger souci) s'il
 y a au moins une alerte, sinon vert.
