@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -50,6 +53,7 @@ import com.allsync.data.MobileDataUse
 import com.allsync.data.ThemeMode
 import com.allsync.data.db.toLocalDateTime
 import com.allsync.nav.Navigator
+import com.allsync.notify.SyncNotifications
 import com.allsync.ui.components.GroupedList
 import com.allsync.ui.components.GroupedRow
 import com.allsync.ui.components.GroupedRowIcon
@@ -78,10 +82,15 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
     val s = AllSyncTheme.settings
     val context = LocalContext.current
     val toaster = LocalToaster.current
+    val haptics = AllSyncTheme.haptics
     var dialog by rememberSaveable { mutableStateOf<SettingsDialog?>(null) }
     var batteryIgnored by remember { mutableStateOf(isIgnoringBattery(context)) }
     // Le réglage se fait hors de l'app : on relit l'état au retour.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteryIgnored = isIgnoringBattery(context) }
+    var canNotify by remember { mutableStateOf(SyncNotifications.canPost(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        batteryIgnored = isIgnoringBattery(context)
+        canNotify = SyncNotifications.canPost(context)
+    }
 
     val themeLabels = listOf(
         ThemeMode.System to stringResource(R.string.cfg_settings_theme_system),
@@ -103,7 +112,9 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
     val exportConfig = rememberConfigExport(vm)
     val importConfig = rememberConfigImport(vm)
     // Notifications allumées sans l'autorisation d'Android 13+ : on la demande.
-    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        canNotify = SyncNotifications.canPost(context)
+    }
 
     PageColumn {
         PageHeader.Detail(stringResource(R.string.cfg_settings_title), onBack = { nav.back() })
@@ -154,7 +165,29 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
 
         Section(stringResource(R.string.cfg_settings_notifications))
         GroupedList(Modifier.padding(top = 8.dp)) {
-            GroupedSwitchRow(
+            if (s.notifyIssues && !canNotify) {
+                // Allumé, mais Android bloque les notifications de l'app : la ligne le dit et ouvre son réglage,
+                // l'interrupteur continue de couper celui d'AllSync.
+                val label = stringResource(R.string.cfg_settings_notify)
+                GroupedRow(
+                    0, 1, label, height = ROW,
+                    subtitle = stringResource(R.string.cfg_settings_notify_blocked), subtitleColor = cs.error,
+                    leading = { GroupedRowIcon(Sym.Notifications) },
+                    trailing = {
+                        Switch(
+                            true, onCheckedChange = { haptics.segment(); vm.updateSettings { setNotifyIssues(false) } },
+                            modifier = Modifier.semantics { contentDescription = label },
+                        )
+                    },
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                            )
+                        }
+                    },
+                )
+            } else GroupedSwitchRow(
                 0, 1, Sym.Notifications, stringResource(R.string.cfg_settings_notify), checked = s.notifyIssues,
                 onCheckedChange = { v ->
                     vm.updateSettings { setNotifyIssues(v) }

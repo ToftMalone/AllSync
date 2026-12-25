@@ -222,6 +222,7 @@
     <string name="cfg_settings_notifications">Notifications</string>
     <string name="cfg_settings_notify">Conflits et erreurs</string>
     <string name="cfg_settings_notify_sub">Pas de notification si tout va bien</string>
+    <string name="cfg_settings_notify_blocked">Notifications refusées par Android</string>
     <string name="cfg_settings_about">À propos</string>
     <string name="cfg_settings_version">AllSync %1$s</string>
     <!-- Rien vérifié depuis l’ouverture ; puis « … · vérifié il y a 3 heures » -->
