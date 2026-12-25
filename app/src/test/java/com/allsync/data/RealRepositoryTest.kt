@@ -84,7 +84,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class RealRepositoryTest {
-    private val now = LocalDateTime.of(2026, 12, 20, 21, 30)
+    @Volatile private var now = LocalDateTime.of(2026, 12, 20, 21, 30)
     private lateinit var scope: CoroutineScope
     private lateinit var db: AllSyncDatabase
     private lateinit var repo: RealRepository
@@ -221,6 +221,28 @@ class RealRepositoryTest {
         gate.complete(Unit)
         delay(200)
         assertEquals("Online", db.storages().get(nasId)!!.status)
+    }
+
+    @Test
+    fun `une verification qui echoue tard n'efface pas une reponse plus recente`() = runBlocking {
+        val (nasId, _) = nasJob()
+        waitUntil { db.storages().get(nasId)!!.status == "Online" }
+        val gate = CompletableDeferred<Unit>()
+        connectGate = { gate.await() }
+        val before = connecting.get()
+        repo.refreshStorages()
+        waitUntil { connecting.get() > before }
+        // Pendant ce temps, une synchro joint le stockage.
+        now = now.plusSeconds(30)
+        db.storages().markOnline(nasId, now.toEpochMs(), null, null)
+        now = now.plusSeconds(30)
+        connectError = StorageError.Unreachable("délai dépassé")
+        gate.complete(Unit)
+        delay(200)
+        assertEquals("Online", db.storages().get(nasId)!!.status)
+        // Un échec commencé après cette réponse compte bien.
+        repo.refreshStorages()
+        waitUntil { db.storages().get(nasId)!!.status == "Offline" }
     }
 
     @Test

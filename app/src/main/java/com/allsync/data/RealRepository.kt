@@ -379,6 +379,7 @@ class RealRepository(
 
     private suspend fun checkReachability(s: Storage) {
         val dao = db.storages()
+        val startedAt = nowMs()
         try {
             clients.create(s).use { c ->
                 val info = c.testConnection()
@@ -397,9 +398,9 @@ class RealRepository(
                     if (error.names.isEmpty()) StorageStatus.Offline else StorageStatus.IdentityUnknown
                 else -> StorageStatus.Offline
             }
-            if (isStillSaved(s)) dao.markFailed(s.id, nowMs(), status.name, e.error::class.simpleName)
+            if (isStillSaved(s)) dao.markCheckFailed(s.id, startedAt, nowMs(), status.name, e.error::class.simpleName)
         } catch (e: Exception) {
-            if (isStillSaved(s)) dao.markFailed(s.id, nowMs(), StorageStatus.Offline.name, e::class.simpleName)
+            if (isStillSaved(s)) dao.markCheckFailed(s.id, startedAt, nowMs(), StorageStatus.Offline.name, e::class.simpleName)
         }
     }
 

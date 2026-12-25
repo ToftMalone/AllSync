@@ -58,6 +58,17 @@ interface StorageDao {
     )
     suspend fun markFailed(id: Long, at: Long, status: String, error: String?)
 
+    /**
+     * [markFailed] pour une vérification commencée à [startedAt], à côté des synchros : sans effet si le stockage a
+     * répondu à quelqu'un d'autre depuis (un essai peut mettre plus d'une minute à échouer).
+     */
+    @Query(
+        """UPDATE storages SET status = :status, last_check_at = :at, last_error = :error,
+           offline_since = COALESCE(offline_since, :at)
+           WHERE id = :id AND COALESCE(last_seen_at, 0) NOT BETWEEN :startedAt + 1 AND :at""",
+    )
+    suspend fun markCheckFailed(id: Long, startedAt: Long, at: Long, status: String, error: String?)
+
     @Query("UPDATE storages SET alert_ignored_at = :at WHERE id = :id")
     suspend fun setAlertIgnored(id: Long, at: Long?)
 
