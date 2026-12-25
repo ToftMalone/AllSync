@@ -102,7 +102,8 @@ private val DayYearFmt = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Fr)
 /**
  * Historique, onglet (maquette `Historique.dc.html`) : en-tête avec le nombre de synchros du mois et l'export CSV,
  * filtres à choix unique, puis les synchros regroupées par jour (Aujourd’hui, Hier, puis la date). Règle de toucher
- * (SPEC 10.A Q17) : réussie → Synchro terminée, avec conflits → Analyse, échec → Détail du job ; toutes les lignes sont
+ * (SPEC 10.A Q17) : réussie → Synchro terminée ; la dernière synchro d'un job, avec conflits à trancher → Analyse, en
+ * échec → Détail du job ; les plus anciennes → Synchro terminée, qui dit leur résultat en entier. Toutes les lignes sont
  * cliquables et la page grandit depuis la ligne touchée.
  */
 @Composable
@@ -207,7 +208,7 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String = when (day) {
 /**
  * Une ligne d'historique : 64 dp, padding 12, écart 12, `surfaceContainerLow`, coins 20/6 ; avatar rond de 40 aux
  * couleurs du stockage distant du job (SPEC 10.A Q4), titre « Job · HH:mm », détail, puis l'état : coche verte,
- * pastille « Incomplète » (orange) ou « À trancher », ou icône d'erreur.
+ * pastille « Incomplète » (orange), « À trancher » (« 2 conflits », neutre, une fois tranchés), ou icône d'erreur.
  */
 @Composable
 private fun HistoryRow(
@@ -222,11 +223,14 @@ private fun HistoryRow(
     val type = job?.let { storages[it.accentEndpoint.storageId]?.type } ?: StorageType.PHONE
     val roles = AllSyncTheme.storage[type]
     val bg = cs.surfaceContainerLow
+    // Le Détail du job et l'Analyse ne parlent que de la dernière synchro : une plus ancienne a sa propre page.
+    val last = job?.lastRunId == entry.runId
+    val toDecide = last && entry.outcome == RunOutcome.Conflicts && job.pendingConflicts > 0
     val target: Screen? = job?.let {
-        when (entry.outcome) {
-            RunOutcome.Success -> Screen.Termine(entry.runId)
-            RunOutcome.Conflicts -> Screen.Analyse(entry.jobId)
-            RunOutcome.Failed -> Screen.Job(entry.jobId)
+        when {
+            toDecide -> Screen.Analyse(entry.jobId)
+            last && entry.outcome == RunOutcome.Failed -> Screen.Job(entry.jobId)
+            else -> Screen.Termine(entry.runId)
         }
     }
     val failed = entry.outcome == RunOutcome.Failed
@@ -259,7 +263,7 @@ private fun HistoryRow(
                     style = rf(14, 20, 600), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    historyDetail(entry, storages),
+                    historyDetail(entry, storages, toDecide),
                     style = rf(12, 16),
                     color = if (failed) cs.error else cs.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -273,9 +277,12 @@ private fun HistoryRow(
                     Sym.Check, size = 24.dp, tint = AllSyncTheme.storage.good,
                     description = stringResource(R.string.cfg_history_success),
                 )
-                RunOutcome.Conflicts -> StatusBadge(
+                RunOutcome.Conflicts -> if (toDecide) StatusBadge(
                     stringResource(R.string.cfg_history_to_decide),
                     bg = cs.errorContainer, fg = cs.onErrorContainer,
+                ) else StatusBadge(
+                    pluralStringResource(R.plurals.contenu_conflicts, entry.conflicts, entry.conflicts),
+                    bg = cs.surfaceContainerHighest, fg = cs.onSurfaceVariant,
                 )
                 RunOutcome.Failed -> Symbol(
                     Sym.Error, size = 24.dp, filled = true, tint = cs.error,
@@ -288,22 +295,23 @@ private fun HistoryRow(
 
 /**
  * Le détail d'une ligne : « 296 fichiers · 408 Mo · 1 min 48 s » (ou « · automatique » pour une synchro planifiée),
- * les fichiers non copiés d'abord s'il y en a (« 12 non copiés · … »), « 2 conflits en attente », « NAS injoignable, nouvel essai à 09:12 ».
+ * les fichiers non copiés d'abord s'il y en a (« 12 non copiés · … »), « 2 conflits en attente » ([toDecide]), « NAS
+ * injoignable, nouvel essai à 09:12 ».
  */
 @Composable
-private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>): String {
+private fun historyDetail(entry: HistoryEntry, storages: Map<Long, Storage>, toDecide: Boolean): String {
     val sep = stringResource(R.string.cfg_separator)
-    return when (entry.outcome) {
-        RunOutcome.Success -> listOf(
+    return when {
+        entry.outcome == RunOutcome.Failed -> failureText(entry.failure, storages, entry.retryAt)
+        toDecide -> pluralStringResource(
+            R.plurals.cfg_history_pending_conflicts, entry.conflicts, formatCount(entry.conflicts),
+        )
+        else -> listOf(
             transferredText(entry),
             formatBytes(entry.bytes),
             if (entry.automatic) stringResource(R.string.cfg_history_automatic) else formatRunDuration(entry.duration),
         ).let { if (entry.errors > 0) listOf(pluralStringResource(R.plurals.dash_not_copied_short, entry.errors, entry.errors)) + it else it }
             .joinToString(sep)
-        RunOutcome.Conflicts -> pluralStringResource(
-            R.plurals.cfg_history_pending_conflicts, entry.conflicts, formatCount(entry.conflicts),
-        )
-        RunOutcome.Failed -> failureText(entry.failure, storages, entry.retryAt)
     }
 }
 
