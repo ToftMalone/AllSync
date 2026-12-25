@@ -9,6 +9,9 @@
     <string name="create_abandon_edit_text">Le job restera tel qu’il était.</string>
     <string name="create_abandon_confirm">Abandonner</string>
     <string name="create_abandon_dismiss">Continuer</string>
+    <!-- Sous le titre « Enregistrement impossible » -->
+    <string name="create_save_failed_text">Le job n’a pas été créé. Réessaie.</string>
+    <string name="create_save_failed_edit_text">Les modifications n’ont pas été enregistrées. Réessaie.</string>
 
     <!-- Types de stockage, accolés au nom (« NAS · SMB ») -->
     <string name="create_type_smb">SMB</string>

@@ -147,20 +147,13 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         actions = {
             if (editing) {
                 PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
-                PillButton(
-                    stringResource(R.string.action_save), save, Modifier.weight(2f),
-                    icon = Sym.Check, enabled = draft.isComplete,
-                )
+                WizardSaveButton(vm, stringResource(R.string.action_save), enabled = draft.isComplete, onClick = save)
             } else {
                 PillButton(stringResource(R.string.action_back), leave, Modifier.weight(1f), style = PillStyle.Outlined)
-                PillButton(
-                    stringResource(R.string.action_create_job),
-                    {
-                        haptics.confirm()
-                        save()
-                    },
-                    Modifier.weight(2f), icon = Sym.Check, enabled = draft.isComplete,
-                )
+                WizardSaveButton(vm, stringResource(R.string.action_create_job), enabled = draft.isComplete) {
+                    haptics.confirm()
+                    save()
+                }
             }
         },
     ) {

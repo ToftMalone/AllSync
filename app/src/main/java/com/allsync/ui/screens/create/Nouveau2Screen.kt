@@ -119,10 +119,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                 } else {
                     PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
                 }
-                PillButton(
-                    stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
-                    icon = Sym.Check, enabled = draft.isComplete,
-                )
+                WizardSaveButton(vm, stringResource(R.string.action_save), enabled = draft.isComplete) { vm.saveDraft() }
             } else {
                 PillButton(stringResource(R.string.action_back), { nav.back() }, Modifier.weight(1f), style = PillStyle.Outlined)
                 PillButton(

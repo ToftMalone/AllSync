@@ -334,7 +334,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 private val BOTTOM_SPACE = 104.dp
 
 /** Délai avant « Enregistrement… » (un enregistrement ordinaire est instantané). */
-private const val SAVING_LABEL_DELAY_MS = 300L
+internal const val SAVING_LABEL_DELAY_MS = 300L
 
 /** Part de « Tester » face à « Enregistrer » (poids 2) : 125 dp sur 350 dans la maquette. */
 private const val TEST_WEIGHT = 1.11f

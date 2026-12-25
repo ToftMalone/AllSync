@@ -443,17 +443,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateDraft(transform: (JobDraft) -> JobDraft) = _draft.update(transform)
 
+    private val _savingDraft = MutableStateFlow(false)
+
+    /**
+     * Le brouillon s'enregistre : un deuxième appui ne crée pas un deuxième job, et l'assistant ne se ferme pas. Un
+     * dossier changé attend d'abord la fin de la synchro du job (30 s au plus).
+     */
+    val savingDraft: StateFlow<Boolean> = _savingDraft.asStateFlow()
+
+    private val _draftSaveFailed = MutableStateFlow(false)
+
+    /** Le dernier enregistrement du brouillon a échoué : l'assistant le dit. */
+    val draftSaveFailed: StateFlow<Boolean> = _draftSaveFailed.asStateFlow()
+
+    fun hideDraftSaveFailed() { _draftSaveFailed.value = false }
+
     /**
      * Enregistre le brouillon : crée le job (« Créer le job », l'assistant laisse place au Détail du job) ou applique la
      * modification (« Enregistrer », retour au Détail). Sans effet si le brouillon est incomplet. L'écriture se fait
-     * hors du fil principal ; la navigation suit une fois le job enregistré.
+     * hors du fil principal ; la navigation suit une fois le job enregistré. Un échec laisse l'assistant ouvert
+     * ([draftSaveFailed]).
      */
-    /** Un enregistrement du brouillon en cours : un deuxième appui ne crée pas un deuxième job. */
-    private var savingDraft = false
-
     fun saveDraft() {
         val d = _draft.value
-        if (!d.isComplete || savingDraft) return
+        if (!d.isComplete || _savingDraft.value) return
         val remote = d.remote ?: return
         val local = d.local ?: return
         val existing = d.editJobId?.let(repository::job)
@@ -463,7 +476,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             triggers = if (d.method.sendsFromPhone) d.triggers else d.triggers.copy(onNewFile = false),
             filters = d.filters, options = d.options,
         )
-        savingDraft = true
+        _savingDraft.value = true
         viewModelScope.launch {
             try {
                 val id = repository.saveJob(job)
@@ -473,8 +486,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (existing?.invalidReason != null && !d.method.isMirror) repository.setJobEnabled(id, true)
                 // Modification : on ferme toutes les étapes ouvertes (deux pour « Recréer »), retour au Détail.
                 if (existing == null) nav.finishWizard(id) else nav.closeWizard()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _draftSaveFailed.value = true
             } finally {
-                savingDraft = false
+                _savingDraft.value = false
             }
         }
     }

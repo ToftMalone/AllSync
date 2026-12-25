@@ -17,8 +17,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.JobDraft
@@ -37,12 +40,17 @@ import com.allsync.data.model.StorageType
 import com.allsync.nav.Navigator
 import com.allsync.ui.components.BottomActions
 import com.allsync.ui.components.EndpointInfo
+import com.allsync.ui.components.PillButton
 import com.allsync.ui.components.StepHeader
 import com.allsync.ui.pages.PageColumn
 import com.allsync.ui.pages.ToolBack
+import com.allsync.ui.screens.config.InfoDialog
+import com.allsync.ui.screens.config.SAVING_LABEL_DELAY_MS
+import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.gs
 import com.allsync.ui.theme.rf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Place sous le contenu d'une étape : les boutons du bas (56 dp), leur marge de 24 dp et 24 dp d'air. */
@@ -93,6 +101,17 @@ internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDr
     val changed = draft != vm.draftBaseline
     var asking by rememberSaveable { mutableStateOf(false) }
     ToolBack(enabled = changed && backLeaves) { asking = true }
+    // Pendant l'enregistrement, rien à abandonner : il va au bout, puis l'assistant se ferme.
+    val saving by vm.savingDraft.collectAsStateWithLifecycle()
+    ToolBack(enabled = saving) {}
+    val saveFailed by vm.draftSaveFailed.collectAsStateWithLifecycle()
+    if (saveFailed) {
+        InfoDialog(
+            title = stringResource(R.string.cfg_add_save_failed_title),
+            text = stringResource(if (editing) R.string.create_save_failed_edit_text else R.string.create_save_failed_text),
+            onDismiss = vm::hideDraftSaveFailed,
+        )
+    }
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
@@ -112,7 +131,28 @@ internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDr
             dismissButton = { TextButton({ asking = false }) { Text(stringResource(R.string.create_abandon_dismiss)) } },
         )
     }
-    return { if (changed) asking = true else nav.closeWizard() }
+    return { if (!saving) { if (changed) asking = true else nav.closeWizard() } }
+}
+
+/**
+ * Le bouton qui enregistre le brouillon ([text] : « Enregistrer », « Créer le job »), grisé pendant l'enregistrement ;
+ * s'il tarde (synchro du job à arrêter d'abord), il le dit, comme celui d'un stockage.
+ */
+@Composable
+internal fun RowScope.WizardSaveButton(vm: MainViewModel, text: String, enabled: Boolean, onClick: () -> Unit) {
+    val saving by vm.savingDraft.collectAsStateWithLifecycle()
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(saving) {
+        slow = false
+        if (saving) {
+            delay(SAVING_LABEL_DELAY_MS)
+            slow = true
+        }
+    }
+    PillButton(
+        if (slow) stringResource(R.string.cfg_add_saving) else text, onClick, Modifier.weight(2f),
+        icon = Sym.Check, enabled = enabled && !saving,
+    )
 }
 
 /**

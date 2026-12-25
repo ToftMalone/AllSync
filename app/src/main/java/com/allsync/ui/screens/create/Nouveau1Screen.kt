@@ -56,10 +56,7 @@ fun Nouveau1Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
         actions = {
             PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
             if (editing && !recreate) {
-                PillButton(
-                    stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
-                    icon = Sym.Check, enabled = ready,
-                )
+                WizardSaveButton(vm, stringResource(R.string.action_save), enabled = ready) { vm.saveDraft() }
             } else {
                 PillButton(
                     stringResource(R.string.action_next),
