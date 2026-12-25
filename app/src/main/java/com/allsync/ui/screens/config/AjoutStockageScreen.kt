@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -161,6 +162,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     fun runTest() {
         if (form.test == TestState.Testing) return
         haptics.tick()
+        form.tidyAddress()
         if (!form.canTest) {
             form.test = TestState.Failed(incomplete = true)
             return
@@ -210,7 +212,8 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                 onClick = {
                     // Un seul enregistrement : un double appui (ou un appui pendant la fermeture) ne crée pas de doublon.
                     if (form.saving) return@PillButton
-                    if (form.missingSecret(existing)) {
+                    form.tidyAddress()
+                    if (form.missingUser(existing) || form.missingSecret(existing)) {
                         haptics.tick()
                         secretMissing = true
                         return@PillButton
@@ -259,7 +262,8 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
 
     if (secretMissing) {
         val key = form.type == StorageType.SFTP && form.auth == StorageAuth.SshKey
-        val retype = form.retypeSecret(existing)
+        val noUser = form.missingUser(existing)
+        val retype = !noUser && form.retypeSecret(existing)
         InfoDialog(
             title = stringResource(
                 when {
@@ -270,6 +274,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             ),
             text = stringResource(
                 when {
+                    noUser -> R.string.cfg_add_user_missing
                     retype -> if (key) R.string.cfg_add_retype_key else R.string.cfg_add_retype_password
                     key -> R.string.cfg_add_secret_missing_key
                     else -> R.string.cfg_add_secret_missing_password
@@ -410,15 +415,16 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
         )
         Appear(type == StorageType.WEBDAV) {
             FilledField(
-                form.url, form::updateUrl, label = stringResource(R.string.cfg_add_url),
+                form.url, form::updateUrl, Modifier.onLeave(form::tidyAddress), label = stringResource(R.string.cfg_add_url),
                 placeholder = stringResource(R.string.cfg_add_url_hint),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
             )
+            FieldError(form.badAddress, stringResource(R.string.cfg_add_bad_url))
         }
         Appear(type != StorageType.WEBDAV) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledField(
-                    form.host, form::updateHost, Modifier.weight(1f), label = stringResource(R.string.cfg_add_host),
+                    form.host, form::updateHost, Modifier.weight(1f).onLeave(form::tidyAddress), label = stringResource(R.string.cfg_add_host),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 )
                 FilledField(
@@ -426,6 +432,7 @@ private fun StorageFields(form: StorageForm, onPickKey: () -> Unit, modifier: Mo
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
             }
+            FieldError(form.badAddress, stringResource(R.string.cfg_add_bad_host))
         }
         Appear(type == StorageType.SMB) {
             FilledField(
@@ -529,11 +536,29 @@ private fun FieldHint(text: String) {
     Text(text, Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), style = rf(13, 18), color = cs.onSurfaceVariant)
 }
 
+/** Pourquoi le champ au-dessus ne convient pas ; se déplie comme le message de « Tester ». */
+@Composable
+private fun ColumnScope.FieldError(visible: Boolean, text: String) {
+    AnimatedVisibility(visible, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Text(text, Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), style = rf(13, 18), color = cs.error)
+    }
+}
+
+/** Exécute [action] quand le champ perd le focus. */
+@Composable
+private fun Modifier.onLeave(action: () -> Unit): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return onFocusChanged {
+        if (focused && !it.hasFocus) action()
+        focused = it.hasFocus
+    }
+}
+
 /**
  * Un champ propre à certains types : dépli et fondu (`AppearSection` d'ART), précédé des 12 dp d'écart du formulaire.
  */
 @Composable
-private fun ColumnScope.Appear(visible: Boolean, content: @Composable () -> Unit) {
+private fun ColumnScope.Appear(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
     AnimatedVisibility(
         visible,
         enter = expandVertically() + fadeIn(),
@@ -581,7 +606,8 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
             state.freeBytes?.let { stringResource(R.string.dash_two_parts, ok, stringResource(R.string.dash_free, formatBytes(it))) } ?: ok
         }
         is TestState.Failed -> when {
-            state.incomplete -> stringResource(R.string.cfg_add_test_incomplete)
+            // Une adresse illisible est déjà expliquée sous son champ.
+            state.incomplete -> if (form.badAddress) null else stringResource(R.string.cfg_add_test_incomplete)
             state.error != null -> storageErrorText(state.error, form.name.ifBlank { target })
             else -> stringResource(R.string.cfg_add_test_failed_detail, target)
         }

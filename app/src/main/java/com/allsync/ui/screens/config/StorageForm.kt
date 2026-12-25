@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.net.toUri
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
@@ -164,6 +163,7 @@ internal class StorageForm(
 
     fun selectType(t: StorageType, defaultName: (StorageType) -> String) {
         if (t == type) return
+        tidyAddress()
         val oldDefault = defaultPort(type, ftp)
         type = t
         hostChanged()
@@ -219,18 +219,45 @@ internal class StorageForm(
         else -> null
     }
 
-    val portNumber: Int? get() = port.toIntOrNull()?.takeIf { it in 1..65535 }
+    /** L'adresse tapée ou collée, décomposée (sauf WebDAV) ; null si ce n'en est pas une. */
+    private val address: StorageAddress? get() = StorageAddress.parse(host, type)
+
+    /** Le port : celui de l'adresse si elle en porte un, sinon celui de son champ. */
+    val portNumber: Int? get() = address?.port ?: port.toIntOrNull()?.takeIf { it in 1..65535 }
 
     /** Adresse WebDAV décomposée, null si ce n'est pas une URL http(s) avec un hôte. */
-    private val webdav: Uri?
-        get() = runCatching { url.toUri() }.getOrNull()
-            ?.takeIf { (it.scheme == "https" || it.scheme == "http") && !it.host.isNullOrBlank() }
+    private val webdav: Uri? get() = StorageAddress.webDav(url)
+
+    private val Uri?.isPlainHttp: Boolean get() = this?.scheme.equals("http", ignoreCase = true)
 
     /** L'hôte à joindre (pour le test et les messages). */
-    val target: String? get() = if (type == StorageType.WEBDAV) webdav?.host else host.takeIf { it.isNotBlank() }
+    val target: String? get() = if (type == StorageType.WEBDAV) webdav?.host else address?.host
+
+    /** Une adresse est tapée, mais elle est illisible : à dire sous son champ. */
+    val badAddress: Boolean
+        get() = target == null && !StorageAddress.isBeginning(if (type == StorageType.WEBDAV) url else host)
+
+    /**
+     * Range une adresse collée dans ses champs (« \\NAS\photos » : adresse et partage) et complète celle de WebDAV, quand
+     * on quitte le champ. Ne change rien à ce qui est testé ou enregistré : [toStorage] la lit déjà ainsi.
+     */
+    fun tidyAddress() {
+        if (type == StorageType.WEBDAV) {
+            if (webdav != null) url = StorageAddress.completeWebDav(url) ?: url
+            return
+        }
+        val a = address ?: return
+        host = a.host
+        a.port?.let { port = it.toString() }
+        if (a.share.isNotEmpty()) share = a.share
+    }
 
     /** Assez rempli pour tester : une adresse joignable. */
-    val canTest: Boolean get() = if (type == StorageType.WEBDAV) webdav != null else host.isNotBlank() && portNumber != null
+    val canTest: Boolean get() = target != null && (type == StorageType.WEBDAV || portNumber != null)
+
+    /** SFTP demande toujours un compte. Un ancien stockage enregistré sans reste modifiable tel quel. */
+    fun missingUser(existing: Storage?): Boolean =
+        type == StorageType.SFTP && user.isBlank() && !(existing?.type == type && existing.username == null)
 
     /**
      * Identifiants et fichiers passeraient en clair : FTP sans TLS, WebDAV en http, SMB invité ou dont la dernière
@@ -238,12 +265,12 @@ internal class StorageForm(
      */
     fun unencrypted(existing: Storage?): Boolean = when (type) {
         StorageType.FTP -> ftp == FtpSecurity.None
-        StorageType.WEBDAV -> webdav?.scheme == "http"
+        StorageType.WEBDAV -> webdav.isPlainHttp
         // Invité (sans utilisateur) : dit après un test réussi ou pour le stockage enregistré, pas sur un formulaire
         // qu'on commence à peine à remplir.
         StorageType.SMB -> when (val t = test) {
             is TestState.Ok -> user.isBlank() || t.encrypted == false
-            else -> existing != null && existing.type == type && existing.host == host && existing.port == portNumber &&
+            else -> existing != null && existing.type == type && existing.host == target && existing.port == portNumber &&
                 (existing.connectedUnencrypted || existing.auth == StorageAuth.None && user.isBlank())
         }
         else -> false
@@ -255,9 +282,9 @@ internal class StorageForm(
     /** Le stockage à enregistrer ; garde l'état connu de [existing] tant que l'adresse ne change pas. */
     fun toStorage(existing: Storage?): Storage {
         val uri = webdav
-        val newHost = if (type == StorageType.WEBDAV) uri?.host else host
+        val newHost = target
         val newPort = if (type == StorageType.WEBDAV) {
-            uri?.port?.takeIf { it > 0 } ?: if (uri?.scheme == "http") 80 else 443
+            uri?.port?.takeIf { it > 0 } ?: if (uri.isPlainHttp) 80 else 443
         } else portNumber
         val sameTarget = existing != null && existing.type == type && existing.host == newHost && existing.port == newPort
         return Storage(
@@ -268,12 +295,12 @@ internal class StorageForm(
             port = newPort,
             username = user.trim().ifBlank { null },
             share = when (type) {
-                StorageType.SMB -> share.trim().trim('/').ifBlank { null }
+                StorageType.SMB -> address?.share.orEmpty().ifEmpty { share.trim().trim('/') }.ifBlank { null }
                 StorageType.WEBDAV -> uri?.path?.takeIf { it.isNotBlank() && it != "/" }
                 else -> null
             },
             secure = when (type) {
-                StorageType.WEBDAV -> uri?.scheme != "http"
+                StorageType.WEBDAV -> !uri.isPlainHttp
                 StorageType.FTP -> ftp != FtpSecurity.None
                 else -> false
             },

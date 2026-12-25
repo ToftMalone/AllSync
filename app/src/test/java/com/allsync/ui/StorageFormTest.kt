@@ -224,4 +224,109 @@ class StorageFormTest {
         assertTrue(StorageForm.from(guest).unencrypted(guest))
         assertFalse(StorageForm.new(StorageType.SFTP, "nas.local", names).unencrypted(null))
     }
+
+    /** Le stockage enregistré est le même que l'adresse ait été rangée dans ses champs ou non. */
+    private fun saved(type: StorageType, address: String): Storage {
+        val form = StorageForm.new(type, null, names)
+        if (type == StorageType.WEBDAV) form.updateUrl(address) else form.updateHost(address)
+        assertTrue(address, form.canTest)
+        assertFalse(address, form.badAddress)
+        val storage = form.toStorage(null)
+        form.tidyAddress()
+        assertEquals(address, storage, form.toStorage(null))
+        return storage
+    }
+
+    @Test
+    fun `une adresse collee est rangee dans ses champs`() {
+        for (text in listOf("smb://nas.local/photos/2026", "\\\\nas.local\\photos\\2026", "//nas.local/photos/2026/", "nas.local/photos/2026")) {
+            val s = saved(StorageType.SMB, text)
+            assertEquals(text, "nas.local", s.host)
+            assertEquals(text, 445, s.port)
+            assertEquals(text, "photos/2026", s.share)
+        }
+        assertEquals("nas" to 1445, saved(StorageType.SMB, "nas:1445").let { it.host to it.port })
+        assertEquals("nas" to 2222, saved(StorageType.SFTP, "sftp://moi@nas:2222/home").let { it.host to it.port })
+        // Le port et le chemin d'un autre protocole ne valent rien en SMB.
+        assertEquals(Triple("nas", 445, null), saved(StorageType.SMB, "https://nas:5001/dossier").let { Triple(it.host, it.port, it.share) })
+        assertEquals("fe80::1%wlan0", saved(StorageType.SFTP, "fe80::1%wlan0").host)
+        assertEquals("[fe80::1]" to 2222, saved(StorageType.SFTP, "[fe80::1]:2222").let { it.host to it.port })
+
+        val form = StorageForm.new(StorageType.SMB, null, names)
+        form.updateHost("\\\\NAS\\photos")
+        form.tidyAddress()
+        assertEquals("NAS" to "photos", form.host to form.share)
+    }
+
+    @Test
+    fun `une adresse WebDAV sans https est completee, http reste http`() {
+        val cloud = saved(StorageType.WEBDAV, "cloud.exemple.fr/remote.php/dav/files/moi")
+        assertEquals(listOf("cloud.exemple.fr", 443, true, "/remote.php/dav/files/moi"), listOf(cloud.host, cloud.port, cloud.secure, cloud.share))
+        assertEquals(8443, saved(StorageType.WEBDAV, "cloud.lan:8443/dav").port)
+        assertTrue(saved(StorageType.WEBDAV, "HTTPS://cloud.lan").secure)
+
+        val plain = saved(StorageType.WEBDAV, "HTTP://nas.lan/dav")
+        assertFalse(plain.secure)
+        assertEquals(80, plain.port)
+        val form = StorageForm.new(StorageType.WEBDAV, null, names)
+        form.updateUrl("HTTP://nas.lan/dav")
+        assertTrue(form.unencrypted(null))
+    }
+
+    @Test
+    fun `une adresse illisible le dit, pas une adresse qu'on commence a taper`() {
+        for (text in listOf("nas local", "nas:abc", "nas:99999", "smb:///photos")) {
+            val form = StorageForm.new(StorageType.SMB, null, names)
+            form.updateHost(text)
+            assertTrue(text, form.badAddress)
+            assertFalse(text, form.canSave)
+        }
+        for (text in listOf("ftp://nas/dav", "https:cloud.fr", "http:/cloud.fr", "https://cloud:abc/dav")) {
+            val form = StorageForm.new(StorageType.WEBDAV, null, names)
+            form.updateUrl(text)
+            assertTrue(text, form.badAddress)
+            assertFalse(text, form.canSave)
+        }
+        val dav = StorageForm.new(StorageType.WEBDAV, null, names)
+        for (i in 0.."https://cloud.exemple.fr:8443/dav".length) {
+            dav.updateUrl("https://cloud.exemple.fr:8443/dav".take(i))
+            assertFalse(dav.url, dav.badAddress)
+        }
+        val smb = StorageForm.new(StorageType.SMB, null, names)
+        for (i in 0.."\\\\NAS\\photos".length) {
+            smb.updateHost("\\\\NAS\\photos".take(i))
+            assertFalse(smb.host, smb.badAddress)
+        }
+    }
+
+    /** Un stockage enregistré garde son mot de passe, son état et son empreinte : son adresse n'est pas réécrite. */
+    @Test
+    fun `les stockages enregistres ne changent pas d'adresse`() {
+        val stored = listOf(
+            Storage(id = 1, type = StorageType.SMB, name = "NAS", host = "NAS_Salon", port = 445, share = "photos/2026", username = "t", freeBytes = 5),
+            Storage(id = 2, type = StorageType.SFTP, name = "Pi", host = "fe80::1", port = 22, username = "pi", pinnedFingerprint = "SHA256:abc", freeBytes = 5),
+            Storage(id = 3, type = StorageType.WEBDAV, name = "Cloud", host = "Cloud.lan", port = 8443, share = "/dav", secure = true, username = "t", pinnedFingerprint = "SHA256:abc", freeBytes = 5),
+            Storage(id = 4, type = StorageType.WEBDAV, name = "Cloud", host = "cloud.lan", port = 80, secure = false, username = "t", freeBytes = 5),
+        )
+        for (s in stored) {
+            val form = StorageForm.from(s)
+            form.tidyAddress()
+            assertFalse(s.name, form.missingSecret(s))
+            assertFalse(s.name, form.missingUser(s))
+            assertEquals(s, form.toStorage(s))
+        }
+    }
+
+    @Test
+    fun `SFTP demande un utilisateur, sauf a un ancien stockage qui n'en a pas`() {
+        val form = StorageForm.new(StorageType.SFTP, "nas.local", names)
+        assertTrue(form.missingUser(null))
+        form.updateUser("moi")
+        assertFalse(form.missingUser(null))
+        assertFalse(StorageForm.new(StorageType.FTP, "nas.local", names).missingUser(null))
+        val old = Storage(id = 3, type = StorageType.SFTP, name = "NAS", host = "nas.local")
+        assertFalse(StorageForm.from(old).missingUser(old))
+        val named = old.copy(username = "moi")
+        assertTrue(StorageForm.from(named).apply { updateUser("") }.missingUser(named))
+    }
 }

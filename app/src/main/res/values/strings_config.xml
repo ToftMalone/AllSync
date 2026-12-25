@@ -143,6 +143,9 @@
     <string name="cfg_add_sftp_base_help">Les dossiers partent de celui où le compte arrive à la connexion.</string>
     <string name="cfg_add_url">Adresse WebDAV</string>
     <string name="cfg_add_url_hint" tools:ignore="Typos">https://cloud.exemple.fr/remote.php/dav/files/moi</string>
+    <!-- Sous le champ de l’adresse, quand elle est illisible -->
+    <string name="cfg_add_bad_host">Cette adresse n’est pas valide. Exemple\u202F: nas.local ou 192.168.1.20</string>
+    <string name="cfg_add_bad_url">Cette adresse n’est pas valide. Exemple\u202F: https://cloud.exemple.fr/remote.php/dav</string>
     <string name="cfg_add_user">Utilisateur</string>
     <string name="cfg_add_password">Mot de passe</string>
     <string name="cfg_add_password_hint">Chiffré sur l’appareil</string>
@@ -167,6 +170,7 @@
     <string name="cfg_add_save">Enregistrer</string>
     <string name="cfg_add_saving">Enregistrement…</string>
     <string name="cfg_add_secret_missing_title">Il manque de quoi se connecter</string>
+    <string name="cfg_add_user_missing">Saisis l’utilisateur de ce compte avant d’enregistrer.</string>
     <string name="cfg_add_secret_missing_password">Saisis le mot de passe de ce compte avant d’enregistrer.</string>
     <string name="cfg_add_secret_missing_key">Choisis la clé SSH de ce compte avant d’enregistrer.</string>
     <!-- Adresse ou type changé, ou chiffrement retiré : ce qui est dans le coffre ne part pas ailleurs -->
