@@ -101,7 +101,7 @@
     <string name="sync_outcome_conflicts">%1$s · avec conflits</string>
     <string name="sync_outcome_failed">%1$s · en échec</string>
     <!-- Sous un échec du garde-fou de suppression massive -->
-    <string name="sync_deletions_hint">Rien n’a été supprimé. AllSync s’arrête quand une synchro supprimerait une grande partie d’un dossier. Touche «\u00A0Analyser\u00A0» pour voir ces suppressions, puis «\u00A0Synchroniser\u00A0» si elles sont voulues.</string>
+    <string name="sync_deletions_hint">Rien n’a été supprimé. AllSync s’arrête quand une synchro supprimerait une grande partie d’un dossier, ou à la première suppression après un changement de méthode. Touche «\u00A0Analyser\u00A0» pour voir ces suppressions, puis «\u00A0Synchroniser\u00A0» si elles sont voulues.</string>
     <string name="sync_emptied_hint">Rien n’a été supprimé. Ce dossier contenait des fichiers et il est maintenant vide. Touche «\u00A0Analyser\u00A0» pour vérifier, puis «\u00A0Synchroniser\u00A0» si c’est voulu.</string>
     <string name="sync_analyze">Analyser</string>
     <string name="sync_menu_duplicate">Dupliquer</string>

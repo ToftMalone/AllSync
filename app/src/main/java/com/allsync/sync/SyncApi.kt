@@ -207,6 +207,8 @@ data class SyncPlan(
      * s'exécute que confirmé depuis l'Analyse ([deletionsConfirmed]) ; sinon [RunFailure.FolderEmptied].
      */
     val emptiedSides: Set<Side> = emptySet(),
+    /** Un dossier n'a pas pu être lu, ou des fichiers déjà synchronisés sont inconnus : il peut manquer des suppressions. */
+    val incomplete: Boolean = false,
     /** Clés des [conflicts] : tranchés, ils ont aussi leur action, mais ne sont comptés que comme conflits. */
     val conflictKeys: Set<String> = emptySet(),
 ) {

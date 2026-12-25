@@ -15,6 +15,13 @@ import androidx.room3.PrimaryKey
  * Toute modification = nouvelle version + Migration écrite à la main + schéma exporté dans app/schemas.
  */
 
+/**
+ * [JobEntity.lastSuccessAt] d'un job passé d'une méthode qui ne supprime jamais à une méthode qui supprime : tout ce qu'un
+ * côté n'a plus depuis longtemps serait supprimé en face d'un coup. Tant que cette valeur reste, le moteur s'arrête à la
+ * moindre suppression et l'Analyse la montre. Pas null : le job n'est pas à son premier passage.
+ */
+const val DELETIONS_TO_REVIEW = 0L
+
 /** Un stockage (téléphone ou serveur). Aucun secret ici : ils sont dans le coffre (secrets/). */
 @Entity(tableName = "storages")
 data class StorageEntity(
@@ -95,7 +102,7 @@ data class JobEntity(
     @ColumnInfo(name = "last_run_at") val lastRunAt: Long? = null,
     /**
      * Fin de la dernière synchro allée au bout, null si aucune depuis la création du job ou le changement d'un de ses
-     * dossiers (premier passage : le dossier qui reçoit peut être créé).
+     * dossiers (premier passage : le dossier qui reçoit peut être créé), ou [DELETIONS_TO_REVIEW].
      */
     @ColumnInfo(name = "last_success_at") val lastSuccessAt: Long? = null,
     /** Prochaine synchro planifiée, calculée par le planificateur. */

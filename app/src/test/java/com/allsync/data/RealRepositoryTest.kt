@@ -22,6 +22,7 @@ import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.needsDeletionReview
 import com.allsync.discovery.DeviceDiscovery
 import com.allsync.exec.InProcessSyncLauncher
 import com.allsync.exec.RunRegistry
@@ -406,6 +407,130 @@ class RealRepositoryTest {
             assertEquals("$method", RunState.Success, sync(jobId).state)
             assertEquals("$method", "B", nasFiles.read("/$method/b.jpg"))
         }
+    }
+
+    /** Un job « Envoyer uniquement » qui a sauvegardé trois fichiers, effacés depuis du téléphone, où il y en a un nouveau. */
+    private suspend fun savedThenEmptied(): Long {
+        repeat(3) { phoneFiles.write("/DCIM/f$it.jpg", "F$it") }
+        val (_, jobId) = nasJob()
+        assertEquals(RunState.Success, sync(jobId).state)
+        phoneFiles.files.clear()
+        assertEquals(RunState.Success, sync(jobId).state)
+        phoneFiles.write("/DCIM/neuf.jpg", "N")
+        return jobId
+    }
+
+    private suspend fun setMethod(jobId: Long, method: SyncMethod) {
+        repo.saveJob(db.jobs().get(jobId)!!.toModel().copy(method = method))
+    }
+
+    private fun saved() = nasFiles.files.keys.filter { it.startsWith("/Photos/f") }.size
+
+    @Test
+    fun `d'Envoyer uniquement a une methode qui supprime - rien n'est supprime avant de l'avoir montre dans l'Analyse`() = runBlocking {
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendMirror)) {
+            val jobId = savedThenEmptied()
+            setMethod(jobId, method)
+            repeat(2) {
+                for (trigger in RunTrigger.entries) {
+                    val out = sync(jobId, trigger)
+                    assertEquals("$method", RunState.Failed, out.state)
+                    assertTrue("${out.failure}", out.failure.needsDeletionReview)
+                    val guard = (out.failure as RunFailure.Unexpected).guard as RunFailure.Guard.MassDeletion
+                    assertEquals(3 to false, guard.count to guard.onPhone)
+                }
+                // Un autre réglage enregistré entre-temps n'y change rien.
+                repo.saveJob(db.jobs().get(jobId)!!.toModel().copy(name = "Autre nom"))
+            }
+            assertEquals(3, saved())
+
+            repo.analyze(jobId)
+            waitUntil { jobId in repo.analyses.value }
+            assertEquals(3, repo.analyses.value.getValue(jobId).toDeleteOnRemote)
+            repo.startSync(jobId, fromAnalysis = true)
+            waitUntil { saved() == 0 && !registry.isRunning(jobId) }
+            // C'est vu une fois pour toutes : les suivantes sont des suppressions ordinaires de cette méthode.
+            phoneFiles.write("/DCIM/autre.jpg", "A")
+            assertEquals(RunState.Success, sync(jobId).state)
+            phoneFiles.files.remove("/DCIM/neuf.jpg")
+            assertEquals("$method", RunState.Success, sync(jobId).state)
+            assertEquals(null, nasFiles.read("/Photos/neuf.jpg"))
+            repo.deleteJob(jobId)
+            nasFiles.files.clear()
+            phoneFiles.files.clear()
+        }
+    }
+
+    @Test
+    fun `methode changee puis premiere synchro sans suppression - la suite est ordinaire`() = runBlocking {
+        repeat(3) { phoneFiles.write("/DCIM/f$it.jpg", "F$it") }
+        val (_, jobId) = nasJob()
+        sync(jobId)
+        setMethod(jobId, SyncMethod.TwoWay)
+        assertEquals(RunState.Success, sync(jobId).state)
+        phoneFiles.files.remove("/DCIM/f0.jpg")
+        assertEquals(RunState.Success, sync(jobId).state)
+        assertEquals(2, saved())
+    }
+
+    @Test
+    fun `methode changee, un dossier illisible - ce qu'il cache reste a montrer, et une seule confirmation suffit`() = runBlocking {
+        repeat(3) { phoneFiles.write("/DCIM/d/f$it.jpg", "F$it") }
+        phoneFiles.write("/DCIM/a.jpg", "A")
+        val (_, jobId) = nasJob()
+        sync(jobId)
+        phoneFiles.files.keys.removeAll { it.startsWith("/DCIM/d/") }
+        phoneFiles.dirs -= "/DCIM/d"
+        sync(jobId)
+        fun hidden() { nasFiles.failNext["/Photos/d"] = StorageError.AccessDenied("/Photos/d") }
+
+        setMethod(jobId, SyncMethod.SendMirror)
+        hidden()
+        assertEquals(RunState.Partial, sync(jobId).state)
+        assertTrue(sync(jobId).failure.needsDeletionReview)
+        assertEquals(3, nasFiles.files.keys.count { it.startsWith("/Photos/d/") })
+
+        nasFiles.write("/Photos/seul.jpg", "S")
+        hidden()
+        repo.analyze(jobId)
+        waitUntil { jobId in repo.analyses.value }
+        repo.startSync(jobId, fromAnalysis = true)
+        waitUntil { nasFiles.read("/Photos/seul.jpg") == null && !registry.isRunning(jobId) }
+        nasFiles.write("/Photos/seul.jpg", "S")
+        hidden()
+        assertEquals(RunState.Partial, sync(jobId).state)
+        assertEquals(null, nasFiles.read("/Photos/seul.jpg"))
+    }
+
+    @Test
+    fun `methode changee pendant la fin d'une synchro - la suppression reste a montrer`() = runBlocking {
+        val jobId = savedThenEmptied()
+        // Enregistré au tout dernier moment, quand le moteur ne relit plus les réglages.
+        var saved = false
+        val out = engine.run(SyncRequest(jobId, RunTrigger.Scheduled), RunControl()) { p ->
+            if (p.phase == com.allsync.sync.SyncPhase.Finalizing && !saved) {
+                saved = true
+                runBlocking { setMethod(jobId, SyncMethod.SendMirror) }
+            }
+        }
+        assertTrue("jamais enregistré", saved)
+        assertEquals(RunState.Success, out.state)
+        val next = sync(jobId)
+        assertTrue("$next", next.failure.needsDeletionReview)
+        assertEquals(3, saved())
+    }
+
+    @Test
+    fun `methode changee - un dossier disparu n'est pas recree, meme si la methode change encore`() = runBlocking {
+        val jobId = savedThenEmptied()
+        nasFiles.files.clear()
+        nasFiles.dirs.removeAll { it != "/" }
+        for (method in listOf(SyncMethod.TwoWay, SyncMethod.SendThenDelete, SyncMethod.SendMirror)) {
+            setMethod(jobId, method)
+            assertTrue("$method", sync(jobId).failure is RunFailure.FolderMissing)
+            assertFalse("/Photos" in nasFiles.dirs)
+        }
+        assertEquals("N", phoneFiles.read("/DCIM/neuf.jpg"))
     }
 
     @Test

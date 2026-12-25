@@ -1,7 +1,9 @@
 package com.allsync.sync
 
+import androidx.room3.withWriteTransaction
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictEntity
+import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.JobEntity
 import com.allsync.data.db.RunEntity
@@ -587,6 +589,7 @@ class DefaultSyncEngine(
             sourceFolders = srcItems.folders,
             destinationFolders = dstScan.folders,
             emptiedSides = emptied,
+            incomplete = srcScan.unreadable.isNotEmpty() || dstScan.unreadable.isNotEmpty() || base.keys.any { it in unknown },
             conflictKeys = conflictKeys,
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty(), leftovers = leftovers)
@@ -957,6 +960,7 @@ class DefaultSyncEngine(
         private var cutRunId: Long? = null
         /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
         private var planWritten = false
+        private var incompletePlan = false
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
         private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
@@ -1110,7 +1114,8 @@ class DefaultSyncEngine(
             val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual ||
                 emptiedPlan != null && seen.containsAll(deletionKeys(plan))
             if (!confirmed && plan.emptiedSides.isNotEmpty()) return failed(emptiedFailure(setup, plan.emptiedSides))
-            if (!confirmed) massDeletion(plan, dstFiles, firstSync)?.let { return failed(it) }
+            if (!confirmed) (massDeletion(plan, dstFiles, firstSync) ?: firstDeletions(plan))?.let { return failed(it) }
+            incompletePlan = plan.incomplete
 
             folders.getValue(s.src.kind) += plan.sourceFolders
             folders.getValue(s.dst.kind) += plan.destinationFolders
@@ -1120,6 +1125,10 @@ class DefaultSyncEngine(
                 ensureSetupCurrent()
             } catch (e: FatalError) {
                 return failed(e.failure)
+            }
+            // Vues et voulues : si cette synchro est coupée, la suivante peut les finir sans les redemander.
+            if (confirmed && setup.job.lastSuccessAt == DELETIONS_TO_REVIEW) {
+                db.jobs().setLastSuccessAt(jobId, clock())
             }
             applyStates(plan, srcHashes, dstHashes)
             val work = plan.actions.filter {
@@ -1227,13 +1236,23 @@ class DefaultSyncEngine(
             val allDst = dstFiles > 0 && delDst == dstFiles && (firstSync || !copiesToDst)
             val allSrc = srcFiles > 0 && delSrc == srcFiles && (firstSync || !copiesToSrc)
             return when {
-                tooMany(delDst, dstFiles) || allDst ->
-                    RunFailure.Unexpected("${RunFailure.GUARD_MASS_DELETION} ($delDst fichiers sur le stockage distant)")
-                tooMany(delSrc, srcFiles) || allSrc ->
-                    RunFailure.Unexpected("${RunFailure.GUARD_MASS_DELETION} ($delSrc fichiers sur le téléphone)")
+                tooMany(delDst, dstFiles) || allDst -> deletionsToReview(delDst, onPhone = false)
+                tooMany(delSrc, srcFiles) || allSrc -> deletionsToReview(delSrc, onPhone = true)
                 else -> null
             }
         }
+
+        /** Méthode changée pour une qui supprime ([DELETIONS_TO_REVIEW]) : la moindre suppression passe par l'Analyse. */
+        private fun firstDeletions(plan: SyncPlan): RunFailure? = when {
+            setup.job.lastSuccessAt != DELETIONS_TO_REVIEW -> null
+            plan.toDeleteOnRemote > 0 -> deletionsToReview(plan.toDeleteOnRemote, onPhone = false)
+            plan.toDeleteOnLocal > 0 -> deletionsToReview(plan.toDeleteOnLocal, onPhone = true)
+            else -> null
+        }
+
+        private fun deletionsToReview(count: Int, onPhone: Boolean): RunFailure = RunFailure.Unexpected(
+            "${RunFailure.GUARD_MASS_DELETION} ($count fichiers ${if (onPhone) "sur le téléphone" else "sur le stockage distant"})",
+        )
 
         /** Plan de l'écran Analyse : les choix faits depuis sur les conflits sont relus. */
         private suspend fun refreshChoices(plan: SyncPlan): SyncPlan {
@@ -2385,7 +2404,13 @@ class DefaultSyncEngine(
             )
             db.runs().upsert(run)
             db.runs().pruneItems(run.id)
-            db.jobs().setLastRun(jobId, run.id, now, now)
+            db.withWriteTransaction {
+                // Des suppressions restent à montrer si cette synchro n'a pas tout lu, ou si la méthode vient de changer.
+                val job = db.jobs().get(jobId)
+                val toReview = job?.lastSuccessAt == DELETIONS_TO_REVIEW &&
+                    (incompletePlan || signatureOf(job) != setup.signature)
+                db.jobs().setLastRun(jobId, run.id, now, if (toReview) null else now)
+            }
             progress.update { it.copy(conflicts = pending, currentPath = null) }
             progress.emit(force = true)
             return SyncOutcome(run.id, jobId, state)

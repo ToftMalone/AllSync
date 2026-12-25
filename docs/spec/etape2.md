@@ -121,7 +121,9 @@ recréer ; le moteur refuse de l'exécuter, `RunFailure.Unexpected("job-invalid"
 `last_success_at`, `next_run_at` (écrit par le planificateur). Changer le dossier distant ou local d'un job **vide son
 état** (`job_file_state`), ses conflits et `last_success_at` (`RealRepository.saveJob` ; pareil quand un de ses stockages
 change de serveur) : la synchro suivante est un premier passage, qui peut créer le dossier qui reçoit. Changer seulement la
-méthode garde l'état (il est rangé par côté local / distant, pas par sens). `saveJob` recalcule `invalid_reason` d'après le type des deux stockages
+méthode garde l'état (il est rangé par côté local / distant, pas par sens) ; en passant d'une méthode qui ne supprime jamais
+(« … uniquement ») à une autre, un job qui a déjà tourné prend `last_success_at` = 0 (`DELETIONS_TO_REVIEW`, §5.3) jusqu'à
+sa prochaine synchro complète. `saveJob` recalcule `invalid_reason` d'après le type des deux stockages
 et un job invalide ne se réactive pas (`setJobEnabled`).
 
 ### 3.3 `job_file_state` — l'état de la dernière synchro réussie
@@ -446,6 +448,11 @@ l'utilisateur relance après vérification) :
   l'Analyse vaut confirmation ; une synchro automatique, elle, s'arrête). Message : « … sur le stockage distant » ou
   « … sur le téléphone ». Les suppressions après transfert de « … puis supprimer » n'y sont **pas** soumises (elles
   suivent une copie vérifiée) ; le garde-fou « côté vidé » non plus (un téléphone vidé par la méthode est normal).
+- **Première suppression après un changement de méthode** : un job « … uniquement » laisse du côté qui reçoit des fichiers
+  que l'autre n'a plus. En miroir, ou en À double sens quand l'état les connaît encore (dossier vidé entre-temps), ils
+  seraient supprimés d'un coup. Avec `last_success_at` = 0 (§3.2), la moindre suppression arrête la synchro comme une
+  suppression massive (même échec, même passage par l'Analyse). Levé par une synchro confirmée depuis l'Analyse, ou finie
+  sans suppression et sans dossier illisible (`SyncPlan.incomplete`) ; ensuite, les suppressions sont ordinaires.
 - **Côté vidé** (décidé le 22/12/2026) : liste vide d'un côté, lue sans erreur, alors que l'état en connaît > 0 fichiers.
   « Envoyer uniquement » avec un téléphone vidé : rien n'est copié ni supprimé, la synchro réussit et l'état est gardé. Dans
   tous les autres cas (autre méthode, côté qui reçoit, les deux) : `FolderEmptied`, rien n'est touché ; l'Analyse montre

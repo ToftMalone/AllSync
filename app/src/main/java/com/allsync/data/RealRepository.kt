@@ -4,6 +4,7 @@ import com.allsync.alerts.AlertRules
 import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
 import com.allsync.data.db.targetDiffers
@@ -420,7 +421,9 @@ class RealRepository(
                 }
                 dropAnalysis(entity.id)
             } else {
-                dao.upsert(entity)
+                val nowDeletes = !existing.toModel().method.canDelete && job.method.canDelete
+                val hasRun = existing.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
+                dao.upsert(if (nowDeletes && hasRun) entity.copy(lastSuccessAt = DELETIONS_TO_REVIEW) else entity)
                 // Méthode, filtres ou règle de conflit changés : l'analyse ne dit plus ce que la synchro ferait.
                 if (DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)) dropAnalysis(entity.id)
             }
