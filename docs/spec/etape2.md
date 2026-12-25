@@ -119,8 +119,9 @@ recréer ; le moteur refuse de l'exécuter, `RunFailure.Unexpected("job-invalid"
 `charging_only`, `on_new_file`, `include_globs`/`exclude_globs` (un motif par ligne), `conflict_policy`,
 `keep_versions` (0–10), `compare_by_hash`, `notify_when`, `position`, `created_at`, `last_run_id`, `last_run_at`,
 `last_success_at`, `next_run_at` (écrit par le planificateur). Changer le dossier distant ou local d'un job **vide son
-état** (`job_file_state`) et ses conflits (`RealRepository.saveJob`) ; changer seulement la méthode le garde (l'état est
-rangé par côté local / distant, pas par sens). `saveJob` recalcule `invalid_reason` d'après le type des deux stockages
+état** (`job_file_state`), ses conflits et `last_success_at` (`RealRepository.saveJob` ; pareil quand un de ses stockages
+change de serveur) : la synchro suivante est un premier passage, qui peut créer le dossier qui reçoit. Changer seulement la
+méthode garde l'état (il est rangé par côté local / distant, pas par sens). `saveJob` recalcule `invalid_reason` d'après le type des deux stockages
 et un job invalide ne se réactive pas (`setJobEnabled`).
 
 ### 3.3 `job_file_state` — l'état de la dernière synchro réussie

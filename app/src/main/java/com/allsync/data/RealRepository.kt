@@ -292,6 +292,8 @@ class RealRepository(
     private suspend fun clearSyncState(jobId: Long) {
         db.fileStates().clear(jobId)
         db.conflicts().clear(jobId)
+        // « … puis supprimer » n'a pas d'état : sans ça, son nouveau dossier serait dit introuvable au lieu d'être créé.
+        db.jobs().setLastSuccessAt(jobId, null)
     }
 
     /** Oublie l'analyse du job, finie ou en cours. */

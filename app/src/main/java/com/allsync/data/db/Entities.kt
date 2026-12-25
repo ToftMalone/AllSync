@@ -93,7 +93,10 @@ data class JobEntity(
     /** Dernière exécution terminée (ligne d'historique), null si jamais lancé. */
     @ColumnInfo(name = "last_run_id") val lastRunId: Long? = null,
     @ColumnInfo(name = "last_run_at") val lastRunAt: Long? = null,
-    /** Fin de la dernière synchro réussie (avec ou sans conflits) : base des alertes « planification manquée ». */
+    /**
+     * Fin de la dernière synchro allée au bout, null si aucune depuis la création du job ou le changement d'un de ses
+     * dossiers (premier passage : le dossier qui reçoit peut être créé).
+     */
     @ColumnInfo(name = "last_success_at") val lastSuccessAt: Long? = null,
     /** Prochaine synchro planifiée, calculée par le planificateur. */
     @ColumnInfo(name = "next_run_at") val nextRunAt: Long? = null,

@@ -95,6 +95,10 @@ interface JobDao {
     )
     suspend fun setLastRun(id: Long, runId: Long, at: Long, successAt: Long?)
 
+    /** Réglages changés (null = de nouveau un premier passage), ou suppressions confirmées. */
+    @Query("UPDATE jobs SET last_success_at = :at WHERE id = :id")
+    suspend fun setLastSuccessAt(id: Long, at: Long?)
+
     /** Écrit par le planificateur. */
     @Query("UPDATE jobs SET next_run_at = :at WHERE id = :id")
     suspend fun setNextRunAt(id: Long, at: Long?)

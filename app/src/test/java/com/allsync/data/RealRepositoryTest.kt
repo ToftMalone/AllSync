@@ -16,7 +16,9 @@ import com.allsync.data.db.toModel
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
+import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncMethod
@@ -78,6 +80,8 @@ class RealRepositoryTest {
     private lateinit var repo: RealRepository
     private val secrets = InMemorySecretStore()
     private val nasFiles = MemoryStorage()
+    private val phoneFiles = MemoryStorage()
+    private lateinit var engine: SyncEngine
 
     /** Retient l'analyse (même annulée, comme une lecture réseau bloquée) ou la synchro tant que la porte est fermée. */
     private var analysisGate: CompletableDeferred<Unit>? = null
@@ -124,6 +128,9 @@ class RealRepositoryTest {
 
     private suspend fun waitUntil(check: suspend () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
 
+    private suspend fun sync(jobId: Long, trigger: RunTrigger = RunTrigger.Scheduled) =
+        engine.run(SyncRequest(jobId, trigger), RunControl())
+
     private suspend fun nasJob(name: String = "Photos", method: SyncMethod = SyncMethod.SendOnly): Pair<Long, Long> {
         val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
         val nasId = db.storages().all().firstOrNull { it.type == "SMB" }?.id
@@ -135,7 +142,7 @@ class RealRepositoryTest {
     fun setUp() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         db = AllSyncDatabase.inMemory(RuntimeEnvironment.getApplication())
-        val memory = MemoryStorageClientFactory(mapOf(2L to nasFiles))
+        val memory = MemoryStorageClientFactory(mapOf(1L to phoneFiles, 2L to nasFiles))
         val clients = object : StorageClientFactory {
             override suspend fun create(storage: Storage, secret: StorageSecret?): StorageClient {
                 connectError?.let { throw StorageException(it) }
@@ -143,7 +150,7 @@ class RealRepositoryTest {
             }
         }
         registry = RunRegistry()
-        val engine = GatedEngine(DefaultSyncEngine(db, clients))
+        engine = GatedEngine(DefaultSyncEngine(db, clients))
         val runner = SyncRunner(engine, registry, SyncNotifier.None)
         repo = RealRepository(
             scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
@@ -382,6 +389,23 @@ class RealRepositoryTest {
         assertEquals(1, db.fileStates().forJob(jobId).size)
         repo.saveStorage(saved.copy(share = "autre")) // autre partage : premier passage, rien ne passe pour supprimé
         assertTrue(db.fileStates().forJob(jobId).isEmpty())
+    }
+
+    @Test
+    fun `nouveau serveur - le dossier qui recoit est cree au premier passage, avec chaque methode d'envoi`() = runBlocking {
+        for (method in listOf(SyncMethod.SendOnly, SyncMethod.SendMirror, SyncMethod.SendThenDelete)) {
+            phoneFiles.write("/DCIM/a.jpg", "A")
+            val (nasId, jobId) = nasJob("$method", method)
+            assertEquals("$method", RunState.Success, sync(jobId).state)
+            // Même serveur, dossier disparu : jamais recréé vide.
+            nasFiles.files.clear()
+            nasFiles.dirs.removeAll { it != "/" }
+            assertEquals("$method", RunFailure.FolderMissing(nasId, "/$method"), sync(jobId).failure)
+            repo.saveStorage(db.storages().get(nasId)!!.toModel().let { it.copy(host = it.host + "2") })
+            phoneFiles.write("/DCIM/b.jpg", "B")
+            assertEquals("$method", RunState.Success, sync(jobId).state)
+            assertEquals("$method", "B", nasFiles.read("/$method/b.jpg"))
+        }
     }
 
     @Test
