@@ -171,7 +171,9 @@ class FtpStorageClient(
             val ok = try {
                 watch.use { store(c, p, append, counting, it) }
             } catch (e: IOException) {
+                val full = e is CopyStreamException && watch.cut == null && !counting.failed && job?.isCancelled != true && saysFull(c)
                 drop() // la réponse du serveur n'a pas été lue : le canal de commande n'est plus fiable
+                if (full) throw StorageException(StorageError.NoSpace, e)
                 when (watch.cut) {
                     ServerWatch.Cut.Stopped -> throw CancellationException("arrêt")
                     ServerWatch.Cut.Timeout -> throw StorageException(StorageError.Unreachable("le serveur FTP ne lit plus l'envoi"), e)
@@ -197,6 +199,7 @@ class FtpStorageClient(
                     when {
                         parentEntry == null -> StorageError.NotFound(parent)
                         statWith(c, p)?.isDirectory == true -> StorageError.IsADirectory(p)
+                        isFull(code, reply) -> StorageError.NoSpace
                         code == 550 -> StorageError.AccessDenied(p)
                         else -> replyError(code, p, "STOR", reply)
                     },
@@ -205,6 +208,16 @@ class FtpStorageClient(
             onProgress(counting.count)
         }
     }
+
+    /**
+     * Un serveur qui n'a plus de place coupe la connexion de données au milieu de l'envoi, puis dit pourquoi sur le canal de
+     * commande. Seule cette raison-là est crue : toute autre réponse tardive reste une coupure, à réessayer.
+     */
+    private fun saysFull(c: FTPClient): Boolean = runCatching {
+        c.soTimeout = LATE_REPLY_MS
+        c.completePendingCommand()
+        isFull(c.replyCode, c.replyString)
+    }.getOrDefault(false)
 
     /**
      * `storeFile` et `appendFile` de commons-net, avec [watch] autour de chaque écriture. Une écriture ou une fermeture
@@ -855,8 +868,19 @@ class FtpStorageClient(
         /** La source a été lue jusqu'au bout. */
         var ended = false
             private set
-        override fun read(): Int = super.read().also { if (it >= 0) add(1) else ended = true }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) add(it.toLong()) else if (it < 0) ended = true }
+
+        /** L'erreur vient de la source, pas du serveur. */
+        var failed = false
+            private set
+        override fun read(): Int = guard { super.read() }.also { if (it >= 0) add(1) else ended = true }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            guard { super.read(b, off, len) }.also { if (it > 0) add(it.toLong()) else if (it < 0) ended = true }
+        private inline fun guard(block: () -> Int): Int = try {
+            block()
+        } catch (e: Exception) {
+            failed = true
+            throw e
+        }
         private fun add(n: Long) {
             count += n
             if (count - last >= 256 * 1024) {
@@ -870,6 +894,15 @@ class FtpStorageClient(
 
         /** Taille d'une écriture surveillée : la moindre avancée compte. */
         private const val SEND_CHUNK = 32 * 1024
+
+        /** Attente de la raison d'un envoi coupé ; courte, la ligne est peut-être morte. */
+        private const val LATE_REPLY_MS = 5_000
+
+        /** Plus de place ou quota dépassé : le code prévu, ou le message du système du serveur sous un autre code. */
+        internal fun isFull(code: Int, reply: String?): Boolean =
+            code == 452 || code == 552 || code in 400..599 && reply != null && FULL.containsMatchIn(reply)
+
+        private val FULL = Regex("no space left on device|not enough space on the disk|disk quota exceeded", RegexOption.IGNORE_CASE)
 
         /** Refuse avant tout envoi un chemin qui injecterait une commande (`\r`, `\n`, NUL) sur le canal de contrôle. */
         internal fun checkName(path: String) {

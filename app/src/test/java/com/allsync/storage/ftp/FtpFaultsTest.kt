@@ -351,6 +351,36 @@ class FtpFaultsTest {
         assertEquals(600_000, received)
     }
 
+    @Test(timeout = 60_000)
+    fun `envoi - disque plein annonce apres la coupure des donnees`() = clearThenTls { c ->
+        fun cutThen(reply: String) = { s: Socket ->
+            s.getInputStream().readNBytes(100_000)
+            reply
+        }
+        script.store = cutThen("552 Exceeded storage allocation")
+        assertEquals(StorageError.NoSpace, expectFtp { c.upload("/f", big()) })
+        script.store = cutThen("451 /f: No space left on device")
+        assertEquals(StorageError.NoSpace, expectFtp { c.upload("/f", big()) })
+        // Toute autre raison reste une coupure de ce fichier : ni disque plein, ni serveur injoignable.
+        script.store = cutThen("426 Connection closed; transfer aborted")
+        assertTrue(expectFtp { c.upload("/f", big()) } is StorageError.Io)
+        // Petit fichier, avalé en entier avant le refus.
+        script.store = { it.getInputStream().readBytes(); "552 Exceeded storage allocation" }
+        assertEquals(StorageError.NoSpace, expectFtp { c.upload("/f", ByteArrayInputStream(ByteArray(10))) })
+        script.store = { it.getInputStream().readBytes(); "226 ok" }
+        runBlocking { c.upload("/g", ByteArrayInputStream(ByteArray(10))) }
+    }
+
+    @Test(timeout = 60_000)
+    fun `envoi - une source en erreur ne passe pas pour un disque plein`() {
+        script.store = { it.getInputStream().readBytes(); "552 Exceeded storage allocation" }
+        val broken = object : ByteArrayInputStream(ByteArray(100)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                if (pos == 0) super.read(b, off, len) else throw StorageException(StorageError.NotFound("/photo"))
+        }
+        assertEquals(StorageError.NotFound("/photo"), expectFtp { client.upload("/f", broken) })
+    }
+
     @Test
     fun `reponses de dossier vide et noms caches`() {
         assertTrue(FtpStorageClient.isEmptyFolderReply(450, "450 No files found"))
