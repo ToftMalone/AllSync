@@ -30,6 +30,12 @@ sealed interface Alert {
         override val priority get() = 15
     }
 
+    /** Tous les conflits sont tranchés, mais rien n'est encore fait (« 2 choix à appliquer » → Analyse, « Synchroniser »). */
+    data class ChoicesToApply(val jobId: Long, val count: Int) : Alert {
+        override val key get() = "choices:$jobId"
+        override val priority get() = 11
+    }
+
     /** La dernière synchro du job a échoué (→ Détail du job). */
     data class RunFailed(val jobId: Long, val runId: Long, val failure: RunFailure?, val at: LocalDateTime) : Alert {
         override val key get() = "failed:$jobId"

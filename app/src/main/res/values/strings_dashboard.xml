@@ -75,6 +75,11 @@
         <item quantity="many">%1$s conflits à trancher</item>
         <item quantity="other">%1$s conflits à trancher</item>
     </plurals>
+    <plurals name="dash_alert_choices">
+        <item quantity="one">%1$s\u00A0choix à appliquer</item>
+        <item quantity="many">%1$s\u00A0choix à appliquer</item>
+        <item quantity="other">%1$s\u00A0choix à appliquer</item>
+    </plurals>
     <string name="dash_alert_failed">Échec · %1$s</string>
     <plurals name="dash_not_copied">
         <item quantity="one">%1$s fichier non copié</item>

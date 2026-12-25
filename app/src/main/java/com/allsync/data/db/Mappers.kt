@@ -116,6 +116,7 @@ private fun globs(text: String): List<String> = text.lines().map { it.trim() }.f
 fun JobEntity.toModel(
     status: JobStatus = JobStatus.Idle,
     pendingConflicts: Int = 0,
+    choicesToApply: Int = 0,
 ): Job = Job(
     id = id,
     name = name,
@@ -141,6 +142,7 @@ fun JobEntity.toModel(
     lastRunAt = lastRunAt?.toLocalDateTime(),
     lastRunId = lastRunId,
     pendingConflicts = pendingConflicts,
+    choicesToApply = choicesToApply,
     nextRunAt = nextRunAt?.toLocalDateTime(),
     enabled = enabled && invalidReason == null,
     invalidReason = invalidReason?.let { enumOr(it, JobInvalidReason.BothRemote) },

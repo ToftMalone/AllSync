@@ -444,6 +444,14 @@ private fun AlertRow(
                 trailing = { ActionPill(stringResource(R.string.dash_decide)) },
             ) { open(Screen.Analyse(alert.jobId)) }
         }
+        is Alert.ChoicesToApply -> {
+            // Tranchés, pas encore faits : l'Analyse, où « Synchroniser » les applique.
+            val (roles, icon) = jobRoles(alert.jobId)
+            DashRow(
+                index, count, icon, roles.container, roles.onContainer, jobName(alert.jobId),
+                pluralStringResource(R.plurals.dash_alert_choices, alert.count, formatCount(alert.count)),
+            ) { open(Screen.Analyse(alert.jobId)) }
+        }
         is Alert.JobInvalid -> {
             // Job v0.1 à recréer : « Recréer » ouvre l'étape 1 pré-remplie, sans le dossier du mauvais côté.
             DashRow(

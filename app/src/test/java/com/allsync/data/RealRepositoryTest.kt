@@ -9,10 +9,14 @@ import android.app.Application
 import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
+import com.allsync.data.db.ConflictEntity
 import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.toEpochMs
 import com.allsync.data.db.toModel
+import com.allsync.data.model.Alert
+import com.allsync.data.model.ConflictChoice
+import com.allsync.data.model.DashboardState
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.Filters
 import com.allsync.data.model.Job
@@ -342,6 +346,22 @@ class RealRepositoryTest {
         }
         assertEquals(true, planUsed(fromAnalysis = true)?.deletionsConfirmed)
         assertNull(planUsed(fromAnalysis = false))
+    }
+
+    @Test
+    fun `un job dont les conflits sont tranches n'est pas a jour avant de les appliquer`() = runBlocking {
+        val (_, jobId) = nasJob()
+        val ids = listOf("a", "b").map { db.conflicts().upsert(ConflictEntity(jobId = jobId, path = it, key = it, reason = "ModifiedBothSides", detectedAt = 1)) }
+        await { repo.dashboard.first { d -> d.alerts.map { it.key } == listOf("conflicts:$jobId") } }
+        repo.resolveConflict(jobId, ids[0], ConflictChoice.Local)
+        repo.resolveConflict(jobId, ids[1], ConflictChoice.Both)
+        val dash = await { repo.dashboard.first { d -> d.alerts.none { it is Alert.Conflicts } } }
+        assertEquals(listOf<Alert>(Alert.ChoicesToApply(jobId, 2)), dash.alerts)
+        assertEquals(DashboardState.Warning, dash.state)
+        // Appliqués par une synchro : le moteur oublie ces conflits, tout est à jour.
+        db.conflicts().clear(jobId)
+        await { repo.dashboard.first { it.alerts.isEmpty() } }
+        Unit
     }
 
     @Test

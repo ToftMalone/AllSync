@@ -112,6 +112,18 @@ class AlertRulesTest {
     }
 
     @Test
+    fun `conflits tranches mais pas appliques - toujours un souci`() {
+        val decided = job(4, nas, lastRunId = 40).copy(choicesToApply = 2)
+        val history = mapOf(4L to run(40, 4, RunOutcome.Conflicts))
+        fun keys(j: Job, running: Set<Long> = emptySet()) =
+            AlertRules.compute(now, listOf(j), listOf(phone, nas), history, PermissionState(), running).map { it.key }
+        assertEquals(listOf("choices:4"), keys(decided))
+        // Encore un à trancher : c'est lui qu'on dit. En cours : la synchro les applique.
+        assertEquals(listOf("conflicts:4"), keys(decided.copy(pendingConflicts = 1)))
+        assertEquals(emptyList<String>(), keys(decided, running = setOf(4)))
+    }
+
+    @Test
     fun `synchros manquees - deux au moins, et un jour de retard`() {
         fun missed(late: Duration, interval: SyncInterval = SyncInterval.Hourly, lastRunAt: LocalDateTime? = null, triggers: Triggers = Triggers()) =
             AlertRules.missedRuns(
@@ -145,6 +157,7 @@ class AlertRulesTest {
         )
         val warnings = listOf(
             Alert.Conflicts(4, 2),
+            Alert.ChoicesToApply(4, 2),
             Alert.FilesNotCopied(1, 10, 12, FileErrorKind.AccessDenied),
             Alert.MissedSchedule(1, 2, now.minusHours(3)),
             Alert.JobInvalid(5, JobInvalidReason.BothRemote),

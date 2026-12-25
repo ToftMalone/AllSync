@@ -41,6 +41,7 @@ import com.allsync.update.AppUpdater
 import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.JobDraft
+import com.allsync.data.model.JobStatus
 import com.allsync.data.model.Side
 import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
@@ -160,7 +161,7 @@ class ScreenBench {
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention
-            "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "analyseDossierVide" -> FakeScenario.Warning
+            "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
             "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
@@ -202,6 +203,17 @@ class ScreenBench {
     @Test fun tableauDeBordOk() = shell("TableauDeBord-ok")
 
     @Test fun jobs() = shell("Jobs") { selectTab(Tab.Jobs) }
+
+    /** Les conflits de Sauvegardes tranchés, mais pas encore appliqués : la carte et l'alerte le disent en orange. */
+    @Test fun jobsChoix() {
+        decideConflicts()
+        shell("Jobs-choix") { selectTab(Tab.Jobs) }
+    }
+
+    @Test fun tableauDeBordChoixFeuille() {
+        decideConflicts()
+        shell("TableauDeBord-choix-feuille", interact = { openAlertsSheet() })
+    }
 
     /** Après la migration v1 → v2 : un job de la v0.1 à recréer (deux stockages réseau). */
     @Test fun tableauDeBordRecreer() = shell("TableauDeBord-recreer")
@@ -436,6 +448,12 @@ class ScreenBench {
     }
 
     // ---- Outils --------------------------------------------------------------------------------------------------
+
+    /** Tous les conflits de Sauvegardes ont un choix. */
+    private fun decideConflicts() {
+        val job = checkNotNull(vm.repository.job(FakeIds.JOB_SAUVEGARDES))
+        runBlocking { vm.repository.saveJob(job.copy(status = JobStatus.Ok, pendingConflicts = 0, choicesToApply = 2)) }
+    }
 
     /** Touche « Voir » sous l'état de l'Accueil. */
     private fun openAlertsSheet() {

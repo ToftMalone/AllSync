@@ -133,8 +133,15 @@ class RealRepository(
         }
     }
 
-    private val conflictCounts: StateFlow<Map<Long, Int>> = db.conflicts().observeAll()
-        .map { list -> list.filter { it.choice == null }.groupingBy { it.jobId }.eachCount() }
+    /** Conflits de chaque job : à trancher, et tranchés mais pas encore appliqués (le moteur les oublie une fois faits). */
+    private data class ConflictCount(val pending: Int, val decided: Int)
+
+    private val conflictCounts: StateFlow<Map<Long, ConflictCount>> = db.conflicts().observeAll()
+        .map { list ->
+            list.groupBy { it.jobId }.mapValues { (_, rows) ->
+                rows.count { it.choice == null }.let { ConflictCount(it, rows.size - it) }
+            }
+        }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     override val runs: StateFlow<Map<Long, SyncRun>> = registry.runs
@@ -143,7 +150,7 @@ class RealRepository(
         db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, registry.runs,
     ) { entities, lastByJob, conflicts, running ->
         entities.map { e ->
-            val pending = conflicts[e.id] ?: 0
+            val pending = conflicts[e.id]?.pending ?: 0
             val last = lastByJob[e.id]?.takeIf { it.runId == e.lastRunId }
             val status = when {
                 e.id in running -> JobStatus.Running
@@ -153,7 +160,7 @@ class RealRepository(
                 // Jamais lancé, ou dernière exécution sortie de l'historique (90 jours) : on ne dit pas « OK » sans savoir.
                 else -> JobStatus.Idle
             }
-            e.toModel(status, pending)
+            e.toModel(status, pending, choicesToApply = conflicts[e.id]?.decided ?: 0)
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 

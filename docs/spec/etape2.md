@@ -31,7 +31,7 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Historique (Q37, B51) | 90 jours ; export CSV `;` UTF-8 BOM, filtre en cours. Réussie avec des fichiers non copiés = « Incomplète » (orange), dans le filtre « Erreurs » et plus dans « Réussies ». |
 | Mise à jour (Q39) | flux ART complet (bannière, dialogue, téléchargement vérifié SHA-256, installation). |
 | Config (Q40) | export/import JSON **sans** secrets. |
-| Tableau de bord (A2) | alertes : conflits, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois et depuis 24 h ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
+| Tableau de bord (A2) | alertes : conflits, choix à appliquer, échecs, fichiers non copiés, stockage injoignable > 24 h ou dont un job a besoin, autorisation retirée, espace libre < 5 %, synchro planifiée manquée 2 fois et depuis 24 h ; disparition automatique ; « Ignorer » seulement pour un stockage hors ligne. |
 
 ---
 
@@ -677,6 +677,7 @@ alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par pr
 | `PermissionRevoked(AllFilesAccess)` | autorisation absente et ≥ 1 job actif qui en a besoin | **problème** | Réglages système |
 | `PermissionRevoked(LocalNetwork / Notifications)` | idem | souci | Réglages système |
 | `Conflicts(jobId, n)` | conflits « À trancher » | souci | « Trancher » → Analyse |
+| `ChoicesToApply(jobId, n)` | tous les conflits du job tranchés, mais pas encore appliqués par une synchro | souci | « N choix à appliquer » → Analyse (« Synchroniser ») ; la carte du job le dit aussi, en orange |
 | `JobInvalid(jobId, reason)` | job v0.1 à recréer | souci | « Recréer » → Nouveau job 1 |
 | `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage, même ignorée ; empreinte changée comprise) | **problème** | → Détail du job ; Analyse pour des suppressions ou un dossier vidé à confirmer ; page du stockage pour une identité jamais vérifiée ou changée |
 | `FilesNotCopied(jobId, n, kind)` | dernière exécution réussie mais avec `errors > 0` | souci | → Détail (liste `fileErrors(runId)`) |

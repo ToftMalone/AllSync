@@ -96,6 +96,8 @@ object AlertRules {
             }
             if (job.pendingConflicts > 0) alerts += Alert.Conflicts(job.id, job.pendingConflicts)
             if (job.id in running) continue
+            // Tranchés mais pas appliqués : les deux versions sont toujours en place, rien n'est « à jour ».
+            if (job.pendingConflicts == 0 && job.choicesToApply > 0) alerts += Alert.ChoicesToApply(job.id, job.choicesToApply)
             val last = lastRuns[job.id]
             if (last != null && last.runId == job.lastRunId) {
                 when {
@@ -144,14 +146,17 @@ object AlertRules {
     /**
      * La gravité d'une alerte. Problème (rouge) : une synchro en échec, un stockage injoignable (règle des 24 h ou
      * dont un job a besoin) ou qui refuse l'identification, l'accès à tous les fichiers retiré, un stockage à moins de
-     * 5 % d'espace libre. Tout le reste est un léger souci (orange) : conflits à trancher, fichiers non copiés alors
-     * que la synchro a réussi, synchros planifiées manquées, job à recréer, autres autorisations retirées.
+     * 5 % d'espace libre. Tout le reste est un léger souci (orange) : conflits à trancher ou tranchés mais pas encore
+     * appliqués, fichiers non copiés alors que la synchro a réussi, synchros planifiées manquées, job à recréer, autres
+     * autorisations retirées.
      */
     fun severity(alert: Alert): AlertSeverity = when (alert) {
         is Alert.RunFailed, is Alert.StorageUnreachable, is Alert.StorageAuth, is Alert.LowSpace -> AlertSeverity.Problem
         is Alert.PermissionRevoked ->
             if (alert.permission == AppPermission.AllFilesAccess) AlertSeverity.Problem else AlertSeverity.Warning
-        is Alert.Conflicts, is Alert.FilesNotCopied, is Alert.MissedSchedule, is Alert.JobInvalid -> AlertSeverity.Warning
+        is Alert.Conflicts, is Alert.ChoicesToApply, is Alert.FilesNotCopied, is Alert.MissedSchedule,
+        is Alert.JobInvalid,
+        -> AlertSeverity.Warning
     }
 
     /** Rouge s'il y a au moins un problème, orange s'il y a au moins une alerte, vert sinon. */

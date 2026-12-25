@@ -104,7 +104,7 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
                     nav.open(
                         when {
                             job.id in runs || job.status == JobStatus.Running -> Screen.EnCours(job.id)
-                            job.status == JobStatus.Conflicts -> Screen.Analyse(job.id)
+                            job.status == JobStatus.Conflicts || job.hasChoicesToApply -> Screen.Analyse(job.id)
                             else -> Screen.Job(job.id)
                         },
                         origin = jobOrigin(job.id),
@@ -120,6 +120,7 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
 /** Le job concerné par une alerte du tableau de bord (null pour une alerte de stockage ou d'autorisation). */
 internal fun Alert.jobIdOrNull(): Long? = when (this) {
     is Alert.Conflicts -> jobId
+    is Alert.ChoicesToApply -> jobId
     is Alert.JobInvalid -> jobId
     is Alert.RunFailed -> jobId
     is Alert.FilesNotCopied -> jobId
@@ -174,12 +175,16 @@ private fun cardStatus(job: Job, run: SyncRun?, notCopied: Int?, now: LocalDateT
     run != null -> JobCardStatus.Running(run.percent)
     !job.isValid -> JobCardStatus.Failed(stringResource(R.string.dash_job_to_recreate))
     job.status == JobStatus.Conflicts -> JobCardStatus.Conflicts(job.pendingConflicts)
+    job.hasChoicesToApply -> JobCardStatus.ChoicesToApply(job.choicesToApply)
     notCopied != null && notCopied > 0 -> JobCardStatus.NotCopied(notCopied)
     !job.enabled -> JobCardStatus.Idle(stringResource(R.string.dash_job_disabled))
     job.status == JobStatus.Failed -> JobCardStatus.Failed(stringResource(R.string.sync_status_failed))
     job.lastRunAt != null -> JobCardStatus.Done(relativeTime(job.lastRunAt, now))
     else -> JobCardStatus.Idle(stringResource(R.string.sync_status_idle))
 }
+
+/** Tous les conflits tranchés, mais pas encore appliqués ; un échec depuis se dit d'abord. */
+private val Job.hasChoicesToApply: Boolean get() = choicesToApply > 0 && pendingConflicts == 0 && status != JobStatus.Failed
 
 /** « à l’instant », « il y a 8 min », « aujourd’hui, 18:40 », « hier, 23:10 », « 18 déc., 14:02 ». */
 @Composable

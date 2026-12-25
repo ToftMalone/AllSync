@@ -274,6 +274,8 @@ data class Job(
     val lastRunAt: LocalDateTime? = null,
     val lastRunId: Long? = null,
     val pendingConflicts: Int = 0,
+    /** Conflits tranchés que la prochaine synchro appliquera : le job n'est pas à jour d'ici là. */
+    val choicesToApply: Int = 0,
     val nextRunAt: LocalDateTime? = null,
     /** Faux après « Désactiver » (menu ⋮ du Détail) : plus de planification ni de déclencheur, le bouton reste. */
     val enabled: Boolean = true,
