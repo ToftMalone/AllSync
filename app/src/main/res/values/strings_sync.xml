@@ -130,6 +130,9 @@
         <item quantity="other">%1$s fichiers comparés en %2$s</item>
     </plurals>
     <string name="sync_analysis_loading">Comparaison en cours…</string>
+    <!-- Le job se synchronise : rien à comparer avant la fin -->
+    <string name="sync_analysis_after_run">L’analyse se fera une fois la synchro finie.</string>
+    <string name="sync_analysis_see_run">Voir la synchro</string>
     <!-- %1$s = « le NAS » -->
     <string name="sync_tile_to_send">à envoyer vers %1$s</string>
     <string name="sync_tile_to_receive">à recevoir sur le téléphone</string>

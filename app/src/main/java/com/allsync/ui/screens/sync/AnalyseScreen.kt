@@ -104,7 +104,7 @@ private fun toCopyTile(method: SyncMethod, remoteRef: String): String = when (me
  * Analyse du job [jobId] (maquette `Analyse.dc.html`) : compteurs 2 × 2, puces de filtre, conflits dont un seul est
  * déplié à la fois (le retour le replie d'abord), « Synchroniser N fichiers » → Synchro en cours à la place de
  * l'Analyse, même s'il reste des conflits à trancher (ils sont laissés de côté). Sans analyse prête, elle est lancée
- * et l'écran attend.
+ * et l'écran attend ; pendant une synchro du job, il le dit et y mène (l'analyse part à la fin).
  */
 @Composable
 fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
@@ -123,6 +123,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val analysis = rememberLast(current)
     val haptics = AllSyncTheme.haptics
     val runs by repo.runs.collectAsStateWithLifecycle()
+    // Rien ne se compare pendant une synchro du job : la page le dit et mène à la synchro, l'analyse part à sa fin.
+    val run = runs[jobId]
     // « Synchroniser » touché : la page s'en va, elle garde son contenu et ne relance rien.
     var leaving by remember { mutableStateOf(false) }
     // Date de l'analyse trop vieille qu'on est en train de refaire : son contenu ne se montre plus.
@@ -179,7 +181,11 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         pluralStringResource(
                             R.plurals.sync_analysis_compared, it.comparedFiles, formatCount(it.comparedFiles), durationText(it.duration),
                         )
-                    } ?: stringResource(R.string.sync_analysis_loading),
+                    } ?: when {
+                        run == null -> stringResource(R.string.sync_analysis_loading)
+                        run.paused -> stringResource(R.string.contenu_progress_paused)
+                        else -> stringResource(R.string.contenu_progress_running)
+                    },
                 )
             }
 
@@ -200,6 +206,24 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         TextPillButton(
                             stringResource(R.string.dash_retry), onClick = { haptics.tick(); renew(current) },
                             icon = Sym.Refresh, color = cs.onErrorContainer,
+                        )
+                    }
+                }
+                return@PageLazyColumn
+            }
+
+            if ((analysis == null || !fresh) && run != null) {
+                item(key = "running") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(stringResource(R.string.sync_analysis_after_run), style = rf(14, 20), color = cs.onSurface)
+                        TextPillButton(
+                            stringResource(R.string.sync_analysis_see_run),
+                            onClick = { haptics.tick(); nav.open(Screen.EnCours(jobId)) },
+                            icon = Sym.Sync,
                         )
                     }
                 }

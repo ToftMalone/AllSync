@@ -17,6 +17,7 @@ import com.allsync.nav.Screen
 import com.allsync.ui.ScreenTest
 import com.allsync.util.AppClock
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
@@ -56,5 +57,16 @@ class AnalyseScreenTest : ScreenTest() {
         rule.onNodeWithText("IMG_0001.jpg").performSemanticsAction(SemanticsActions.OnClick)
         pass(1_000)
         rule.onNodeWithText("Les deux").assertDoesNotExist()
+    }
+
+    /** Une synchro du job tourne et aucune analyse n'est prête : la page ne prétend pas comparer, elle mène à la synchro. */
+    @Test
+    fun a_running_job_is_said_instead_of_a_comparison() {
+        vm.nav.open(Screen.Analyse(FakeIds.JOB_DOCUMENTS))
+        showShell()
+        rule.onNodeWithText("Comparaison en cours…").assertDoesNotExist()
+        rule.onNodeWithText("Voir la synchro").performSemanticsAction(SemanticsActions.OnClick)
+        pass()
+        assertEquals(Screen.EnCours(FakeIds.JOB_DOCUMENTS), vm.nav.current)
     }
 }

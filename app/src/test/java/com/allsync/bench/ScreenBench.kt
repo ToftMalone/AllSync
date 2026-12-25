@@ -277,6 +277,9 @@ class ScreenBench {
         },
     ) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
+    /** Le job se synchronise et aucune analyse n'est prête. */
+    @Test fun analysePendantSynchro() = shell("Analyse-pendant-synchro") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
     /** Dossier vidé sur le NAS : à confirmer. */
     @Test fun analyseDossierVide() = shell("Analyse-dossier-vide") { open(Screen.Analyse(FakeIds.JOB_PHOTOS)) }
 
