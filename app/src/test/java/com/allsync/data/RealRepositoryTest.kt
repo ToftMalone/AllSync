@@ -38,6 +38,7 @@ import com.allsync.storage.StorageSecret
 import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.RunControl
 import com.allsync.sync.RunState
+import com.allsync.sync.StopReason
 import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncListener
 import com.allsync.sync.SyncOutcome
@@ -50,8 +51,11 @@ import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
@@ -500,6 +504,61 @@ class RealRepositoryTest {
         hidden()
         assertEquals(RunState.Partial, sync(jobId).state)
         assertEquals(null, nasFiles.read("/Photos/seul.jpg"))
+    }
+
+    @Test
+    fun `methode changee, une Analyse sans suppression a montrer - la confirmer ne vaut pas pour ce qu'elle n'a pas lu`() = runBlocking {
+        repeat(3) { phoneFiles.write("/DCIM/d/f$it.jpg", "F$it") }
+        phoneFiles.write("/DCIM/a.jpg", "A")
+        val (_, jobId) = nasJob()
+        sync(jobId)
+        phoneFiles.files.keys.removeAll { it.startsWith("/DCIM/d/") }
+        phoneFiles.dirs -= "/DCIM/d"
+        sync(jobId)
+        setMethod(jobId, SyncMethod.SendMirror)
+        phoneFiles.write("/DCIM/neuf.jpg", "N")
+        nasFiles.failNext["/Photos/d"] = StorageError.AccessDenied("/Photos/d")
+        repo.analyze(jobId)
+        waitUntil { jobId in repo.analyses.value }
+        assertEquals(0, repo.analyses.value.getValue(jobId).toDeleteOnRemote)
+        repo.startSync(jobId, fromAnalysis = true)
+        waitUntil { nasFiles.read("/Photos/neuf.jpg") == "N" && !registry.isRunning(jobId) }
+        val next = sync(jobId)
+        assertTrue("$next", next.failure.needsDeletionReview)
+        assertEquals(3, nasFiles.files.keys.count { it.startsWith("/Photos/d/") })
+    }
+
+    @Test
+    fun `methode changee, suppressions confirmees puis arretees - le reste est redemande, sauf si c'est le systeme qui a coupe`() = runBlocking {
+        for (reason in StopReason.entries) {
+            val jobId = savedThenEmptied()
+            setMethod(jobId, SyncMethod.SendMirror)
+            val plan = engine.analyze(jobId).copy(deletionsConfirmed = true)
+            val control = RunControl()
+            coroutineScope {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    val me = coroutineContext.job
+                    engine.run(SyncRequest(jobId, RunTrigger.Manual, plan), control) { p ->
+                        if (p.deletedFiles == 1) {
+                            control.requestStop(reason)
+                            me.cancel()
+                        }
+                    }
+                }
+            }
+            assertEquals("$reason", 2, saved())
+            val next = sync(jobId)
+            if (reason == StopReason.User) {
+                assertTrue("$next", next.failure.needsDeletionReview)
+                assertEquals(2, saved())
+            } else {
+                assertEquals("$next", RunState.Success, next.state)
+                assertEquals(0, saved())
+            }
+            repo.deleteJob(jobId)
+            nasFiles.files.clear()
+            phoneFiles.files.clear()
+        }
     }
 
     @Test

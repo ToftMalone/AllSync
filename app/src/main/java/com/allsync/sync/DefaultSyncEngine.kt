@@ -589,7 +589,7 @@ class DefaultSyncEngine(
             sourceFolders = srcItems.folders,
             destinationFolders = dstScan.folders,
             emptiedSides = emptied,
-            incomplete = srcScan.unreadable.isNotEmpty() || dstScan.unreadable.isNotEmpty() || base.keys.any { it in unknown },
+            incomplete = srcScan.unreadable.isNotEmpty() || dstScan.unreadable.isNotEmpty() || hiddenCount > 0,
             conflictKeys = conflictKeys,
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty(), leftovers = leftovers)
@@ -961,6 +961,8 @@ class DefaultSyncEngine(
         /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
         private var planWritten = false
         private var incompletePlan = false
+        /** Cette exécution, confirmée depuis l'Analyse, a levé [DELETIONS_TO_REVIEW]. */
+        private var reviewLifted = false
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
         private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
@@ -1127,8 +1129,9 @@ class DefaultSyncEngine(
                 return failed(e.failure)
             }
             // Vues et voulues : si cette synchro est coupée, la suivante peut les finir sans les redemander.
-            if (confirmed && setup.job.lastSuccessAt == DELETIONS_TO_REVIEW) {
+            if (confirmed && firstDeletions(plan) != null) {
                 db.jobs().setLastSuccessAt(jobId, clock())
+                reviewLifted = true
             }
             applyStates(plan, srcHashes, dstHashes)
             val work = plan.actions.filter {
@@ -2448,6 +2451,8 @@ class DefaultSyncEngine(
             if (state == RunState.Cancelled) run = run.copy(failureDetail = null)
             db.runs().upsert(run)
             if (state == RunState.Cancelled) db.runs().pruneItems(run.id)
+            // « Arrêter » pendant ces suppressions : celles qui restent ne se feront pas toutes seules à la synchro suivante.
+            if (state == RunState.Cancelled && reviewLifted) db.jobs().setLastSuccessAt(jobId, DELETIONS_TO_REVIEW)
         }
     }
 

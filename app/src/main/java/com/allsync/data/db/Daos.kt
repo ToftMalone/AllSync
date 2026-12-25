@@ -95,7 +95,7 @@ interface JobDao {
     )
     suspend fun setLastRun(id: Long, runId: Long, at: Long, successAt: Long?)
 
-    /** Réglages changés (null = de nouveau un premier passage), ou suppressions confirmées. */
+    /** Réglages changés (null = de nouveau un premier passage), ou suppressions à montrer confirmées ou arrêtées. */
     @Query("UPDATE jobs SET last_success_at = :at WHERE id = :id")
     suspend fun setLastSuccessAt(id: Long, at: Long?)
 
