@@ -85,11 +85,13 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
 
             Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val good = AllSyncTheme.storage.smb
-                // Réussie : étoile verte ; conflits ou fichiers non copiés : `errorContainer` ; échec : `error`.
+                val warning = AllSyncTheme.storage.warning
+                // Réussie : étoile verte ; conflits : `errorContainer` ; incomplète : l'orange de l'Historique et du
+                // Détail du job ; échec : `error`.
                 val (icon, color, iconColor) = when {
                     entry.outcome == RunOutcome.Failed -> Triple(Sym.Error, cs.error, cs.onError)
-                    entry.outcome == RunOutcome.Conflicts || entry.errors > 0 ->
-                        Triple(Sym.Warning, cs.errorContainer, cs.onErrorContainer)
+                    entry.outcome == RunOutcome.Conflicts -> Triple(Sym.Warning, cs.errorContainer, cs.onErrorContainer)
+                    entry.errors > 0 -> Triple(Sym.Warning, warning.container, warning.onContainer)
                     else -> Triple(Sym.Check, good.accent, good.onAccent)
                 }
                 ShapedIcon(
@@ -192,7 +194,8 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
     val phone = AllSyncTheme.storage.phone
     val webdav = AllSyncTheme.storage.webdav
     val good = AllSyncTheme.storage.smb
-    val troubles = e.conflicts > 0 || e.errors > 0 || e.outcome != RunOutcome.Success
+    // Fichiers non copiés seulement (« Incomplète ») : orange ; conflits ou échec : rouge.
+    val warning = AllSyncTheme.storage.warning
     val errorsText = if (e.errors == 0) stringResource(R.string.sync_done_no_error)
     else pluralStringResource(R.plurals.sync_done_errors, e.errors, e.errors)
     val de = remote?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.create_remote_de)
@@ -211,8 +214,8 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
     )
     val conflictsWithErrors = StatTileData(
         formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts, e.conflicts, e.conflicts, errorsText),
-        if (troubles) cs.errorContainer else good.container,
-        if (troubles) cs.onErrorContainer else good.onContainer,
+        if (e.conflicts > 0 || e.outcome != RunOutcome.Success) cs.errorContainer else if (e.errors > 0) warning.container else good.container,
+        if (e.conflicts > 0 || e.outcome != RunOutcome.Success) cs.onErrorContainer else if (e.errors > 0) warning.onContainer else good.onContainer,
     )
     val unchanged = StatTileData(
         formatCount(e.unchanged), pluralStringResource(R.plurals.sync_done_unchanged, e.unchanged),
@@ -239,8 +242,8 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
             transfer,
             StatTileData(
                 formatCount(e.errors), pluralStringResource(R.plurals.sync_done_not_copied, e.errors),
-                if (e.errors > 0) cs.errorContainer else good.container,
-                if (e.errors > 0) cs.onErrorContainer else good.onContainer,
+                if (e.errors > 0) warning.container else good.container,
+                if (e.errors > 0) warning.onContainer else good.onContainer,
             ),
             StatTileData(
                 formatCount(e.conflicts), pluralStringResource(R.plurals.sync_done_conflicts_only, e.conflicts),

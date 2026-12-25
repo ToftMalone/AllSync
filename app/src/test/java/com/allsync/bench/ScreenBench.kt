@@ -40,6 +40,8 @@ import com.allsync.system.SystemStatus
 import com.allsync.update.AppUpdater
 import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.Side
@@ -90,6 +92,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import java.time.LocalDateTime
 import org.robolectric.Shadows.shadowOf
@@ -161,9 +164,9 @@ class ScreenBench {
         // La phrase de l'en-tête est tirée au sort dans l'app : ici la première, et la plus longue sur l'écran « problème ».
         Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
-        BenchApplication.wrap = { it }
+        BenchApplication.wrap = if (testName.methodName == "termineEchec") ::photosRejected else { fake -> fake }
         BenchApplication.scenario = when (testName.methodName) {
-            "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention
+            "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete", "termineIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
             "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
@@ -299,6 +302,23 @@ class ScreenBench {
 
     /** Une synchro « Envoyer uniquement » (Photos) : envoyés, non copiés, conflits, inchangés. */
     @Test fun termineEnvoi() = shell("Termine-envoi") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+
+    /** 12 fichiers non copiés : l'orange de « Incomplète », comme l'Historique et le Détail du job. */
+    @Test fun termineIncomplete() = shell("Termine-incomplete") {
+        open(Screen.Termine(checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS)?.lastRunId)))
+    }
+
+    /** Mot de passe refusé : « Ouvrir le stockage ». */
+    @Test fun termineEchec() = shell("Termine-echec") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+
+    private fun photosRejected(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+        override val history = MutableStateFlow(
+            fake.history.value.map {
+                if (it.runId != FakeIds.RUN_PHOTOS) it
+                else it.copy(outcome = RunOutcome.Failed, failure = RunFailure.AuthRejected(FakeIds.NAS), sent = 0, sentBytes = 0)
+            },
+        )
+    }
 
     // ---- 2 · Créer un job ----------------------------------------------------------------------------------------
 
