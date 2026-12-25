@@ -418,6 +418,22 @@ class DefaultSyncEngineTest : EngineTestBase() {
         assertEquals(mapOf("2025/a.jpg" to "A", "2025/sous/b.jpg" to "B"), tree(dst, "/Backup"))
     }
 
+    @Test
+    fun `inclusion ajoutee apres coup - l'etat des fichiers encore synchronises reste, sous-dossiers compris`() {
+        for (f in listOf("x/a.jpg", "x/b.jpg", "x/c.txt", "x/y/d.jpg")) src.write("/Photos/$f", f, t1)
+        val id = job(SyncMethod.TwoWay)
+        sync(id)
+        runBlocking { db.jobs().upsert(db.jobs().get(id)!!.copy(includeGlobs = "*.jpg")) }
+        assertEquals(RunState.Success, sync(id).state)
+        assertEquals(setOf("x/a.jpg", "x/b.jpg", "x/y/d.jpg"), states(id).map { it.key }.toSet())
+        // Une suppression et une modification d'un seul côté passent comme avant : ni retour du fichier, ni conflit.
+        src.files.remove("/Photos/x/a.jpg")
+        src.write("/Photos/x/b.jpg", "retouchée", t2)
+        assertEquals(RunState.Success, sync(id).state)
+        assertEquals(mapOf("x/b.jpg" to "retouchée", "x/c.txt" to "x/c.txt", "x/y/d.jpg" to "x/y/d.jpg"), tree(dst, "/Backup"))
+        assertNull(src.read("/Photos/x/a.jpg"))
+    }
+
     // ---- Garde-fous ------------------------------------------------------------------------------------------------
 
     @Test

@@ -129,7 +129,9 @@ des deux côtés est insensible à la casse), `path` (casse d'origine), `is_dire
 `src_hash`, `src_etag`, `dst_size`, `dst_modified`, `dst_hash`, `dst_etag`, `synced_at`. Depuis la v2, **`src_*` =
 côté local (téléphone) et `dst_*` = côté distant**, quelle que soit la méthode.
 Écrite **chemin par chemin**, seulement quand les deux côtés sont identiques après l'action (copie vérifiée, ou
-`RecordState`). C'est la base « avant » de la comparaison à trois points.
+`RecordState`). C'est la base « avant » de la comparaison à trois points. Un chemin oublié (disparu des deux côtés, ou
+écarté par les filtres du job) ne perd que sa propre ligne : un dossier filtré n'efface pas l'état des fichiers encore
+synchronisés qu'il contient.
 
 ### 3.4 `runs` — historique et point de reprise
 `id`, `job_id` (FK CASCADE), `trigger` (Manual/Scheduled/NewFile/Retry/Resume), `state` (`RunState` : Running, Paused,

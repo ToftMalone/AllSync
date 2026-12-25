@@ -1272,18 +1272,10 @@ class DefaultSyncEngine(
                         val dstRel = s.dst.rel(dst)
                         records += stateOf(a.key, srcRel, src, dst, srcHashes[srcRel], dstHashes[dstRel], now)
                     }
-                    ActionType.ForgetState -> {
-                        // Un dossier encore présent des deux côtés (« … puis supprimer » : rien n'en est gardé) n'oublie
-                        // que sa propre ligne : l'état de ses fichiers sert encore à reconnaître une copie déjà faite
-                        // dont la suppression a échoué. Un dossier disparu d'un côté oublie tout son contenu.
-                        if (a.isDirectory && a.source != null && a.destination != null) {
-                            db.fileStates().delete(jobId, a.key)
-                        } else if (a.isDirectory) {
-                            db.fileStates().deleteTree(jobId, a.key, likePrefix(a.key))
-                        } else {
-                            db.fileStates().delete(jobId, a.key)
-                        }
-                    }
+                    // Seulement cette ligne, même pour un dossier : chaque fichier connu qu'il contenait a sa propre action.
+                    // Un dossier peut quitter la synchro sans eux (inclusion « *.jpg » : le dossier est filtré, ses photos
+                    // non), et ce qui est inconnu dessous garde son état.
+                    ActionType.ForgetState -> db.fileStates().delete(jobId, a.key)
                     else -> Unit
                 }
             }
