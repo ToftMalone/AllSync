@@ -1,0 +1,72 @@
+package com.allsync.ui
+
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.allsync.MainViewModel
+import com.allsync.bench.BenchApplication
+import com.allsync.data.AppSettings
+import com.allsync.data.fake.FakeRepository
+import com.allsync.data.fake.FakeScenario
+import com.allsync.ui.components.LocalToaster
+import com.allsync.ui.components.Toaster
+import com.allsync.ui.theme.AllSyncTheme
+import com.allsync.util.AppClock
+import org.junit.Before
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+/**
+ * Base des tests d'écran : l'app avec les données fictives ([scenario]), sans animations, dans la coquille
+ * ([showShell]) ou non ([show]). L'horloge de Compose est avancée à la main par [pass] : un champ qui a le focus ne
+ * laisse jamais l'écran au repos.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "fr-rFR-w390dp-h844dp-notnight-mdpi", application = BenchApplication::class)
+abstract class ScreenTest(private val scenario: FakeScenario = FakeScenario.Step1) {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    protected var settings = AppSettings(dynamicColor = false, onboardingDone = true)
+    protected val toaster = Toaster()
+    protected lateinit var vm: MainViewModel
+    protected val repo: FakeRepository get() = vm.repository as FakeRepository
+
+    @Before
+    fun setUpScreen() {
+        rule.mainClock.autoAdvance = false
+        BenchApplication.scenario = scenario
+        Settings.Global.putFloat(rule.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        vm = MainViewModel(rule.activity.application)
+    }
+
+    protected fun showShell() = show { MainShell(vm) }
+
+    protected fun show(content: @Composable () -> Unit) {
+        rule.setContent {
+            AllSyncTheme(settings) {
+                CompositionLocalProvider(LocalToaster provides remember { toaster }) { content() }
+            }
+        }
+        pass(1_000)
+    }
+
+    /** Laisse passer [ms], pour les délais des coroutines comme pour l'horloge de Compose. */
+    protected fun pass(ms: Long = 500) {
+        var left = ms
+        while (left > 0) {
+            val step = minOf(left, 50)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step))
+            rule.mainClock.advanceTimeBy(step)
+            left -= step
+        }
+    }
+}

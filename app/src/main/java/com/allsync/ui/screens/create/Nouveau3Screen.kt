@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.ConflictPolicy
+import com.allsync.data.model.Filters
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.storageRef
@@ -70,6 +71,7 @@ import com.allsync.ui.components.PillStyle
 import com.allsync.ui.components.RowChevron
 import com.allsync.ui.components.rise
 import com.allsync.ui.components.shapeSpec
+import com.allsync.ui.pages.ToolBack
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
@@ -95,7 +97,34 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     val draft by vm.draft.collectAsStateWithLifecycle()
     val storages by vm.repository.storages.collectAsStateWithLifecycle()
     val editing = editJobId != null
-    val close = rememberWizardClose(vm, nav, draft, editing, backLeaves = editing)
+    // Motifs en cours de saisie (null : champ fermé). Un bouton touché ne retire pas le focus du champ : le motif tapé
+    // compte donc déjà ici, et chaque sortie de l'écran l'ajoute d'abord au brouillon.
+    var includeText by rememberSaveable { mutableStateOf<String?>(null) }
+    var excludeText by rememberSaveable { mutableStateOf<String?>(null) }
+    fun addInclude() {
+        val text = includeText ?: return
+        includeText = null
+        vm.updateDraft { it.copy(filters = it.filters.plusTyped(include = text)) }
+    }
+    fun addExclude() {
+        val text = excludeText ?: return
+        excludeText = null
+        vm.updateDraft { it.copy(filters = it.filters.plusTyped(exclude = text)) }
+    }
+    val typed = draft.copy(filters = draft.filters.plusTyped(includeText, excludeText))
+    val close = rememberWizardClose(vm, nav, typed, editing, backLeaves = editing)
+    val leave = {
+        addInclude()
+        addExclude()
+        nav.back()
+        Unit
+    }
+    ToolBack(enabled = !editing && typed != draft, leave)
+    val save = {
+        addInclude()
+        addExclude()
+        vm.saveDraft()
+    }
     val haptics = AllSyncTheme.haptics
     var sheet by rememberSaveable { mutableStateOf<OptionSheet?>(null) }
     val options = draft.options
@@ -119,16 +148,16 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
             if (editing) {
                 PillButton(stringResource(R.string.action_cancel), close, Modifier.weight(1f), style = PillStyle.Outlined)
                 PillButton(
-                    stringResource(R.string.action_save), { vm.saveDraft() }, Modifier.weight(2f),
+                    stringResource(R.string.action_save), save, Modifier.weight(2f),
                     icon = Sym.Check, enabled = draft.isComplete,
                 )
             } else {
-                PillButton(stringResource(R.string.action_back), { nav.back() }, Modifier.weight(1f), style = PillStyle.Outlined)
+                PillButton(stringResource(R.string.action_back), leave, Modifier.weight(1f), style = PillStyle.Outlined)
                 PillButton(
                     stringResource(R.string.action_create_job),
                     {
                         haptics.confirm()
-                        vm.saveDraft()
+                        save()
                     },
                     Modifier.weight(2f), icon = Sym.Check, enabled = draft.isComplete,
                 )
@@ -138,13 +167,19 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         WizardSection(stringResource(R.string.create_include), Modifier.padding(top = 20.dp).rise(0))
         PatternBox(
             patterns = draft.filters.include,
-            onChange = { list -> vm.updateDraft { it.copy(filters = it.filters.copy(include = list)) } },
+            onRemove = { p -> vm.updateDraft { it.copy(filters = it.filters.copy(include = it.filters.include - p)) } },
+            text = includeText,
+            onText = { includeText = it },
+            onAdd = ::addInclude,
             modifier = Modifier.padding(top = 8.dp).rise(1),
         )
         WizardSection(stringResource(R.string.create_exclude), Modifier.padding(top = 16.dp).rise(2))
         PatternBox(
             patterns = draft.filters.exclude,
-            onChange = { list -> vm.updateDraft { it.copy(filters = it.filters.copy(exclude = list)) } },
+            onRemove = { p -> vm.updateDraft { it.copy(filters = it.filters.copy(exclude = it.filters.exclude - p)) } },
+            text = excludeText,
+            onText = { excludeText = it },
+            onAdd = ::addExclude,
             modifier = Modifier.padding(top = 8.dp).rise(3),
         )
 
@@ -318,28 +353,34 @@ private fun NotifyWhen.icon(): String = when (this) {
 /**
  * Une boîte de motifs glob (maquette : rayon 20, `surfaceContainer`, padding 10, écart 6) : une puce par motif avec
  * son bouton Retirer, puis « Ajouter », qui se change en petit champ (36 dp, rayon 10, blanc, bord 2 dp `primary`).
- * Entrée ou perte du focus ajoute le motif s'il n'y est pas déjà ; un champ vide se referme simplement.
+ * [text] est le motif en cours de saisie, null quand le champ est fermé. Entrée ou perte du focus l'ajoute ([onAdd]).
  */
 @Composable
-private fun PatternBox(patterns: List<String>, onChange: (List<String>) -> Unit, modifier: Modifier = Modifier) {
-    var adding by rememberSaveable { mutableStateOf(false) }
+private fun PatternBox(
+    patterns: List<String>,
+    onRemove: (String) -> Unit,
+    text: String?,
+    onText: (String) -> Unit,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     ChipBox(modifier) {
-        patterns.forEach { p -> AllSyncInputChip(p, onRemove = { onChange(patterns - p) }) }
-        if (adding) {
-            PatternField(onDone = { text ->
-                val p = text.trim()
-                if (p.isNotEmpty() && p !in patterns) onChange(patterns + p)
-                adding = false
-            })
-        } else {
-            AddChip(onClick = { adding = true })
-        }
+        patterns.forEach { p -> AllSyncInputChip(p, onRemove = { onRemove(p) }) }
+        if (text != null) PatternField(text, onText, onAdd) else AddChip(onClick = { onText("") })
     }
 }
 
+/** Les filtres avec les motifs tapés [include] et [exclude], sauf vides ou déjà là. */
+internal fun Filters.plusTyped(include: String? = null, exclude: String? = null): Filters {
+    fun List<String>.plusTyped(text: String?): List<String> {
+        val p = text?.trim().orEmpty()
+        return if (p.isEmpty() || p in this) this else this + p
+    }
+    return copy(include = this.include.plusTyped(include), exclude = this.exclude.plusTyped(exclude))
+}
+
 @Composable
-private fun PatternField(onDone: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
+private fun PatternField(text: String, onText: (String) -> Unit, onDone: () -> Unit) {
     val focus = remember { FocusRequester() }
     var hadFocus by remember { mutableStateOf(false) }
     val label = stringResource(R.string.create_pattern_field)
@@ -351,21 +392,21 @@ private fun PatternField(onDone: (String) -> Unit) {
     }
     BasicTextField(
         value = text,
-        onValueChange = { text = it.replace("\n", "") },
+        onValueChange = { onText(it.replace("\n", "")) },
         modifier = Modifier
             .height(36.dp)
             .widthIn(min = 96.dp)
             .focusRequester(focus)
             .onFocusChanged { state ->
                 if (state.isFocused) hadFocus = true
-                else if (hadFocus) onDone(text)
+                else if (hadFocus) onDone()
             }
             .semantics { contentDescription = label },
         singleLine = true,
         textStyle = style,
         cursorBrush = SolidColor(cs.primary),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone(text) }),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         decorationBox = { inner ->
             Row(
                 Modifier
