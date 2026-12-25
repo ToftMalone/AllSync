@@ -936,7 +936,7 @@ Corrections après la relecture contradictoire (fin de l'étape 2) :
 - **`StoragePaths`** : la barre oblique inverse est un caractère des noms, plus un séparateur.
 - **Dates à la minute** (FTP `LIST`) : « Le plus récent gagne » ne tranche plus, c'est un conflit.
 - **Réglages d'un job ou cible d'un stockage changés pendant une synchro** : la synchro s'arrête (le dépôt l'arrête
-  et attend), puis l'état de synchro du job est effacé ; changer l'hôte, le port, le partage, le compte ou le type
+  et attend) et n'est pas relancée. Autres dossiers : l'état de synchro du job est effacé ; changer l'hôte, le port, le partage, le compte ou le type
   d'un stockage efface l'état de tous ses jobs.
 - **Arrière-plan** : les synchros automatiques demandent un réseau explicite sans `INTERNET` ni `VALIDATED`, VPN
   compris (NAS d'un Wi-Fi sans Internet, Tailscale) ; le job UIDT aussi. « Nouveau fichier » alterne entre deux

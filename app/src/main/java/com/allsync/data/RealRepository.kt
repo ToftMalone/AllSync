@@ -394,7 +394,7 @@ class RealRepository(
 
     // ---- Jobs -------------------------------------------------------------------------------------------------------
 
-    override suspend fun saveJob(job: Job): Long {
+    override suspend fun saveJob(job: Job): Long = toTheEnd {
         val dao = db.jobs()
         val existing = if (job.id != 0L) dao.get(job.id) else null
         // Un job a un dossier distant (jamais le téléphone) et un dossier local (toujours le téléphone) : sinon il est
@@ -421,16 +421,20 @@ class RealRepository(
                 }
                 dropAnalysis(entity.id)
             } else {
+                val changed = DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)
+                // Méthode, filtres ou règle de conflit changés : une synchro en cours appliquerait les anciens. Elle est
+                // arrêtée avant l'écriture (sinon le moteur la finirait en échec) et n'est pas relancée.
+                if (changed) stopAndWait(entity.id)
                 val nowDeletes = existing.toModel().method != job.method && job.method.canDelete
                 val hasRun = existing.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
                 dao.upsert(if (nowDeletes && hasRun) entity.copy(lastSuccessAt = DELETIONS_TO_REVIEW) else entity)
-                // Méthode, filtres ou règle de conflit changés : l'analyse ne dit plus ce que la synchro ferait.
-                if (DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)) dropAnalysis(entity.id)
+                // L'analyse non plus ne dit plus ce que la synchro ferait.
+                if (changed) dropAnalysis(entity.id)
             }
             entity.id
         }
         dao.get(id)?.let { scheduler.schedule(it.toModel()) }
-        return id
+        id
     }
 
     override suspend fun deleteJob(id: Long) = toTheEnd {

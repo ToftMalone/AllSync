@@ -14,6 +14,7 @@ import com.allsync.data.db.RunEntity
 import com.allsync.data.db.toEpochMs
 import com.allsync.data.db.toModel
 import com.allsync.data.model.Endpoint
+import com.allsync.data.model.Filters
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunFailure
@@ -322,6 +323,26 @@ class RealRepositoryTest {
         waitUntil { db.jobs().get(jobId) == null }
         delay(400)
         assertEquals(null, endError)
+        assertTrue(db.runs().unfinished().isEmpty())
+    }
+
+    @Test
+    fun `changer les reglages d'un job arrete sa synchro au lieu de la faire echouer`() = runBlocking {
+        val (_, jobId) = nasJob()
+        runGate = CompletableDeferred()
+        repo.startSync(jobId, fromAnalysis = false)
+        waitUntil { runStarted }
+        val job = db.jobs().get(jobId)!!.toModel()
+        repo.saveJob(job.copy(name = "Vacances")) // rien que le moteur lise : la synchro continue
+        assertTrue(registry.isRunning(jobId))
+        val screen = scope.launch { repo.saveJob(job.copy(filters = Filters(exclude = listOf("*.tmp")))) }
+        delay(50)
+        screen.cancel() // écran fermé pendant l'attente : la modification n'est pas perdue
+        waitUntil { db.jobs().get(jobId)!!.toModel().filters.exclude == listOf("*.tmp") }
+        // Les nouveaux réglages ne sont écrits qu'une fois la synchro arrêtée ; elle n'est pas relancée.
+        assertFalse(registry.isRunning(jobId))
+        delay(100)
+        assertFalse(registry.isRunning(jobId))
         assertTrue(db.runs().unfinished().isEmpty())
     }
 
