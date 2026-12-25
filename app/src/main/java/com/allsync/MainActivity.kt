@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         splashScreen.setOnExitAnimationListener { leaveSplashScreen(it, window.decorView) }
         enableEdgeToEdge()
         setContent { AllSyncApp(vm) }
-        if (savedInstanceState == null) openFrom(intent)
+        if (savedInstanceState == null && !intent.isReplayed) openFrom(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -71,6 +71,12 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_RUN_ID = "com.allsync.extra.RUN_ID"
     }
 }
+
+/**
+ * Vrai pour l'app rouverte depuis les applications récentes : Android rejoue l'intent qui l'avait lancée, et la
+ * notification touchée la veille rouvrirait son bilan.
+ */
+internal val Intent.isReplayed: Boolean get() = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
 /**
  * Sortie de l'écran de lancement (ART) : l'icône finit son animation (attente plafonnée), puis elle grandit un peu
