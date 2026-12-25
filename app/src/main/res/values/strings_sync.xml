@@ -66,6 +66,8 @@
     <string name="sync_cond_wifi">Wi-Fi uniquement</string>
     <string name="sync_cond_charging">en charge</string>
     <string name="sync_cond_new_file">à chaque nouveau fichier</string>
+    <!-- Le job n’exige pas le Wi-Fi, mais Réglages › Données mobiles l’exige pour tous -->
+    <string name="sync_cond_mobile_off">Données mobiles désactivées dans Réglages</string>
     <string name="sync_cond_none">Sans condition</string>
 
     <!-- Accueil -->

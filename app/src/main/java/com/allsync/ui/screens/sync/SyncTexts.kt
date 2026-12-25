@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.allsync.R
+import com.allsync.data.MobileDataUse
 import com.allsync.data.model.FileKind
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
@@ -39,6 +40,7 @@ import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import com.allsync.ui.components.Symbol
+import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
@@ -163,6 +165,14 @@ internal fun durationText(d: Duration): String {
 /** Première lettre en capitale (« en charge » → « En charge »). */
 internal fun String.capitalized(): String = replaceFirstChar { it.titlecase(Locale.FRENCH) }
 
+/**
+ * Vrai si les synchros automatiques de [t] attendent le Wi-Fi alors que le job ne l'exige pas : Réglages › Données
+ * mobiles vaut pour tous les jobs (« Moins de 10 Mo » compte comme « Jamais », `SyncConstraints.of`).
+ */
+@Composable
+internal fun mobileDataOffInSettings(t: Triggers): Boolean =
+    !t.wifiOnly && (t.scheduled || t.onNewFile) && AllSyncTheme.settings.mobileData != MobileDataUse.Always
+
 /** Quand le job se lance : titre (« Toutes les heures ») et conditions (« Wi-Fi uniquement · en charge »). */
 @Composable
 internal fun triggerTexts(t: Triggers): Pair<String, String> {
@@ -173,6 +183,7 @@ internal fun triggerTexts(t: Triggers): Pair<String, String> {
     }
     val parts = buildList {
         if (t.wifiOnly) add(stringResource(R.string.sync_cond_wifi))
+        else if (mobileDataOffInSettings(t)) add(stringResource(R.string.sync_cond_mobile_off))
         if (t.chargingOnly) add(stringResource(R.string.sync_cond_charging))
         if (t.onNewFile && t.scheduled) add(stringResource(R.string.sync_cond_new_file))
     }

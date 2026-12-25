@@ -258,7 +258,7 @@ private fun NextSyncCard(job: Job, at: LocalDateTime, now: LocalDateTime, modifi
         else -> stringResource(R.string.sync_next_date, at.format(DayFormat), time)
     }
     val conditions = buildList {
-        if (job.triggers.wifiOnly) add(stringResource(R.string.sync_next_wifi))
+        if (job.triggers.wifiOnly || mobileDataOffInSettings(job.triggers)) add(stringResource(R.string.sync_next_wifi))
         if (job.triggers.chargingOnly) add(stringResource(R.string.sync_next_charging))
     }
     val interval = intervalText(job.triggers.interval)

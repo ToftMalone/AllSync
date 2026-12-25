@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import com.allsync.ui.screens.sync.mobileDataOffInSettings
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.LocalReduceMotion
 import com.allsync.ui.theme.Sym
@@ -201,7 +202,10 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
             )
             GroupedSwitchRow(
                 index = 1, count = whenCount, icon = Sym.Wifi,
-                title = stringResource(R.string.create_wifi_only), subtitle = stringResource(R.string.create_wifi_only_detail),
+                title = stringResource(R.string.create_wifi_only),
+                subtitle = stringResource(
+                    if (mobileDataOffInSettings(triggers)) R.string.sync_cond_mobile_off else R.string.create_wifi_only_detail,
+                ),
                 checked = triggers.wifiOnly,
                 onCheckedChange = { on -> vm.updateDraft { it.copy(triggers = it.triggers.copy(wifiOnly = on)) } },
             )
