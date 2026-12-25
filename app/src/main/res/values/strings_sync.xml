@@ -224,6 +224,8 @@
     <string name="sync_done_title_failed">Synchro échouée</string>
     <string name="sync_done_title_conflicts">Conflits à trancher</string>
     <string name="sync_done_title_partial">Synchro incomplète</string>
+    <!-- Échec à régler sur la page du stockage : mot de passe refusé, identité à vérifier -->
+    <string name="sync_done_open_storage">Ouvrir le stockage</string>
     <string name="sync_done_decide">Trancher les conflits</string>
     <string name="sync_starting">Démarrage de la synchro…</string>
     <string name="sync_rule_both">Garder les deux versions</string>

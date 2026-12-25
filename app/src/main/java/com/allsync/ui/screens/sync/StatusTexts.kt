@@ -101,10 +101,12 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
 
 /**
  * Où un échec se règle : l'Analyse pour des suppressions ou un dossier vidé à confirmer, la page du stockage (« Tester »)
- * pour une identité jamais vérifiée ou changée, ou une adresse que le certificat ne couvre pas. Null : nulle part en particulier.
+ * pour une identification refusée, une identité jamais vérifiée ou changée, ou une adresse que le certificat ne couvre
+ * pas. Null : nulle part en particulier.
  */
 internal fun failureScreen(failure: RunFailure?, jobId: Long): Screen? = when {
     failure.needsDeletionReview -> Screen.Analyse(jobId)
+    failure is RunFailure.AuthRejected -> Screen.AjoutStockage(editStorageId = failure.storageId)
     failure is RunFailure.IdentityUnknown -> Screen.AjoutStockage(editStorageId = failure.storageId)
     failure is RunFailure.IdentityChanged -> Screen.AjoutStockage(editStorageId = failure.storageId)
     failure is RunFailure.CertificateMismatch -> Screen.AjoutStockage(editStorageId = failure.storageId)
