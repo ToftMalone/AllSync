@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.allsync.MainViewModel
 import com.allsync.bench.BenchApplication
+import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
 import com.allsync.data.fake.FakeRepository
 import com.allsync.data.fake.FakeScenario
@@ -38,12 +39,16 @@ abstract class ScreenTest(private val scenario: FakeScenario = FakeScenario.Step
     protected var settings = AppSettings(dynamicColor = false, onboardingDone = true)
     protected val toaster = Toaster()
     protected lateinit var vm: MainViewModel
-    protected val repo: FakeRepository get() = vm.repository as FakeRepository
+    protected val repo: FakeRepository get() = (rule.activity.application as BenchApplication).fake
+
+    /** Le dépôt donné à l'app : le fictif, ou une partie remplacée par le test. */
+    protected open fun repository(fake: FakeRepository): AllSyncRepository = fake
 
     @Before
     fun setUpScreen() {
         rule.mainClock.autoAdvance = false
         BenchApplication.scenario = scenario
+        BenchApplication.wrap = ::repository
         Settings.Global.putFloat(rule.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         vm = MainViewModel(rule.activity.application)
     }

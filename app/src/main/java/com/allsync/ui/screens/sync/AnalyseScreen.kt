@@ -9,7 +9,6 @@ import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.screens.config.ChoiceDialog
 import com.allsync.util.NameForm
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -51,14 +52,15 @@ import com.allsync.ui.components.ConflictCard
 import com.allsync.ui.components.ConflictSide
 import com.allsync.ui.components.FloatingActionBar
 import com.allsync.ui.components.IconActionButton
+import com.allsync.ui.components.ListEntrance
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.StatGrid
 import com.allsync.ui.components.StatTileData
-import com.allsync.ui.components.rise
+import com.allsync.ui.components.rememberListEntrance
+import com.allsync.ui.components.riseWith
 import com.allsync.ui.components.storageRef
-import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.PageLazyColumn
 import com.allsync.ui.pages.ToolBack
-import com.allsync.ui.pages.fadeThrough
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
@@ -160,103 +162,114 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     }
     ToolBack(expanded != null) { expanded = null }
 
+    // Seules les lignes à l'écran sont composées : une première synchro à double sens peut donner des milliers de conflits.
+    val entrance = rememberListEntrance(filter to fresh)
+    val phoneRoles = AllSyncTheme.storage.phone
+    val goodRoles = AllSyncTheme.storage.smb
+    val localSide = ConflictSide(local.name, AllSyncTheme.storage[local.type].accent)
+    val remoteSide = ConflictSide(remote.name, AllSyncTheme.storage[remote.type].accent)
+
     Box(Modifier.fillMaxSize()) {
-        PageColumn(bottomSpace = BarPageBottom) {
-            PageHeader.DetailSub(
-                title = stringResource(R.string.sync_analysis_title, job.name),
-                onBack = { nav.back() },
-                subtitle = analysis?.takeIf { fresh }?.let {
-                    pluralStringResource(
-                        R.plurals.sync_analysis_compared, it.comparedFiles, formatCount(it.comparedFiles), durationText(it.duration),
-                    )
-                } ?: stringResource(R.string.sync_analysis_loading),
-            )
+        PageLazyColumn(bottomSpace = BarPageBottom) {
+            item(key = "header") {
+                PageHeader.DetailSub(
+                    title = stringResource(R.string.sync_analysis_title, job.name),
+                    onBack = { nav.back() },
+                    subtitle = analysis?.takeIf { fresh }?.let {
+                        pluralStringResource(
+                            R.plurals.sync_analysis_compared, it.comparedFiles, formatCount(it.comparedFiles), durationText(it.duration),
+                        )
+                    } ?: stringResource(R.string.sync_analysis_loading),
+                )
+            }
 
             if (!fresh && failed != null) {
                 // L'analyse a échoué (stockage injoignable, mot de passe refusé…) : la raison et « Réessayer ».
                 // Une erreur de connexion vient du stockage distant ; une erreur de dossier peut venir du téléphone.
                 val blamed = if (failed.error.connectionLevel || !remote.isPhone) remote else local
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        storageErrorText(failed.error, blamed.name),
-                        style = rf(14, 20), color = cs.onErrorContainer,
-                    )
-                    TextPillButton(
-                        stringResource(R.string.dash_retry), onClick = { haptics.tick(); renew(current) },
-                        icon = Sym.Refresh, color = cs.onErrorContainer,
-                    )
+                item(key = "failed") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            storageErrorText(failed.error, blamed.name),
+                            style = rf(14, 20), color = cs.onErrorContainer,
+                        )
+                        TextPillButton(
+                            stringResource(R.string.dash_retry), onClick = { haptics.tick(); renew(current) },
+                            icon = Sym.Refresh, color = cs.onErrorContainer,
+                        )
+                    }
                 }
-                return@PageColumn
+                return@PageLazyColumn
             }
 
             if (analysis == null || !fresh) {
-                Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(32.dp), color = cs.primary)
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(32.dp), color = cs.primary)
+                    }
                 }
-                return@PageColumn
+                return@PageLazyColumn
             }
 
-            if (renewed) Notice(stringResource(R.string.sync_analysis_renewed))
+            if (renewed) item(key = "renewed") { Notice(stringResource(R.string.sync_analysis_renewed)) }
             // Un dossier vidé depuis la dernière synchro : « Synchroniser » le confirme.
-            if (Side.Local in analysis.emptiedSides) {
+            if (Side.Local in analysis.emptiedSides) item(key = "emptied-local") {
                 Notice(stringResource(R.string.sync_analysis_emptied, job.local.path, storageRef(local.name)))
             }
-            if (Side.Remote in analysis.emptiedSides) {
+            if (Side.Remote in analysis.emptiedSides) item(key = "emptied-remote") {
                 Notice(stringResource(R.string.sync_analysis_emptied, job.remote.path, storageRef(remote.name)))
             }
 
-            val phone = AllSyncTheme.storage.phone
-            val good = AllSyncTheme.storage.smb
-            StatGrid(
-                listOf(
-                    StatTileData(
-                        formatCount(analysis.toCopy), toCopyTile(job.method, storageRef(remote.name)),
-                        phone.container, phone.onContainer,
+            item(key = "stats") {
+                StatGrid(
+                    listOf(
+                        StatTileData(
+                            formatCount(analysis.toCopy), toCopyTile(job.method, storageRef(remote.name)),
+                            phoneRoles.container, phoneRoles.onContainer,
+                        ),
+                        StatTileData(
+                            formatCount(analysis.conflicts.size),
+                            pluralStringResource(R.plurals.sync_tile_conflicts, analysis.conflicts.size),
+                            cs.errorContainer, cs.onErrorContainer,
+                        ),
+                        StatTileData(
+                            formatCount(analysis.ignored), pluralStringResource(R.plurals.sync_tile_ignored, analysis.ignored),
+                            cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
+                        ),
+                        StatTileData(
+                            formatCount(analysis.identical), pluralStringResource(R.plurals.sync_tile_identical, analysis.identical),
+                            goodRoles.container, goodRoles.onContainer,
+                        ),
                     ),
-                    StatTileData(
-                        formatCount(analysis.conflicts.size),
-                        pluralStringResource(R.plurals.sync_tile_conflicts, analysis.conflicts.size),
-                        cs.errorContainer, cs.onErrorContainer,
-                    ),
-                    StatTileData(
-                        formatCount(analysis.ignored), pluralStringResource(R.plurals.sync_tile_ignored, analysis.ignored),
-                        cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
-                    ),
-                    StatTileData(
-                        formatCount(analysis.identical), pluralStringResource(R.plurals.sync_tile_identical, analysis.identical),
-                        good.container, good.onContainer,
-                    ),
-                ),
-                Modifier.padding(top = 16.dp),
-            )
+                    Modifier.padding(top = 16.dp),
+                )
+            }
 
-            DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp))
+            item(key = "deletions") { DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp)) }
 
-            val groupLabel = stringResource(R.string.sync_filter_group)
-            Row(
-                Modifier.padding(top = 16.dp).horizontalScroll(rememberScrollState()).selectableGroup().semantics { contentDescription = groupLabel },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AnalysisFilter.entries.forEach { f ->
-                    AllSyncFilterChip(stringResource(f.label(job.method)), filter == f, onClick = { filter = f })
+            item(key = "filters") {
+                val groupLabel = stringResource(R.string.sync_filter_group)
+                Row(
+                    Modifier.padding(top = 16.dp, bottom = 4.dp).horizontalScroll(rememberScrollState()).selectableGroup()
+                        .semantics { contentDescription = groupLabel },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AnalysisFilter.entries.forEach { f ->
+                        AllSyncFilterChip(stringResource(f.label(job.method)), filter == f, onClick = { filter = f })
+                    }
                 }
             }
 
-            AnimatedContent(filter, Modifier.padding(top = 12.dp), transitionSpec = { fadeThrough() }, label = "analysisFilter") { f ->
-                AnalysisList(
-                    f, analysis, job.method,
-                    localSide = ConflictSide(local.name, AllSyncTheme.storage[local.type].accent),
-                    remoteSide = ConflictSide(remote.name, AllSyncTheme.storage[remote.type].accent),
-                    remoteName = remote.name,
-                    expanded = expanded,
-                    onToggle = { id -> expanded = if (expanded == id) null else id },
-                    onChoose = { id, choice -> repo.resolveConflict(jobId, id, choice) },
-                )
-            }
+            analysisRows(
+                filter, analysis, job.method, localSide, remoteSide, entrance,
+                expanded = expanded,
+                onToggle = { id -> expanded = if (expanded == id) null else id },
+                onChoose = { id, choice -> repo.resolveConflict(jobId, id, choice) },
+            )
         }
 
         FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
@@ -336,61 +349,64 @@ private fun RuleDialogHost(
     )
 }
 
-@Composable
-private fun AnalysisList(
+/** Les lignes du filtre choisi, chacune à 8 dp de la précédente. */
+private fun LazyListScope.analysisRows(
     filter: AnalysisFilter,
     analysis: Analysis,
     method: SyncMethod,
     localSide: ConflictSide,
     remoteSide: ConflictSide,
-    remoteName: String,
+    entrance: ListEntrance,
     expanded: Long?,
     onToggle: (Long) -> Unit,
-    onChoose: (Long, com.allsync.data.model.ConflictChoice) -> Unit,
+    onChoose: (Long, ConflictChoice) -> Unit,
 ) {
-    val phone = AllSyncTheme.storage.phone
-    val remoteRef = storageRef(remoteName)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var index = 0
-        if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
-            // Les déplacements (« … puis supprimer ») sont comptés dans toCopy, mais montrés à part.
-            val n = analysis.toCopy - analysis.toMove
-            val (rowTitle, rowSub, rowIcon) = when (method.direction) {
-                SyncDirection.Send -> Triple(R.plurals.sync_row_to_send, stringResource(R.string.sync_row_to_send_sub, remoteRef), Sym.ArrowForward)
-                SyncDirection.Receive -> Triple(R.plurals.sync_row_to_receive, stringResource(R.string.sync_row_to_receive_sub, remoteRef), Sym.ArrowBack)
-                SyncDirection.TwoWay -> Triple(R.plurals.sync_row_to_copy, stringResource(R.string.sync_row_to_copy_sub, remoteRef), Sym.SwapHoriz)
-            }
-            if (n > 0 || analysis.toMove == 0) {
+    var index = 0
+    if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
+        // Les déplacements (« … puis supprimer ») sont comptés dans toCopy, mais montrés à part.
+        val n = analysis.toCopy - analysis.toMove
+        if (n > 0 || analysis.toMove == 0) {
+            val i = index++
+            item(key = "to-copy") {
+                val phone = AllSyncTheme.storage.phone
+                val remoteRef = storageRef(remoteSide.name)
+                val (rowTitle, rowSub, rowIcon) = when (method.direction) {
+                    SyncDirection.Send -> Triple(R.plurals.sync_row_to_send, stringResource(R.string.sync_row_to_send_sub, remoteRef), Sym.ArrowForward)
+                    SyncDirection.Receive -> Triple(R.plurals.sync_row_to_receive, stringResource(R.string.sync_row_to_receive_sub, remoteRef), Sym.ArrowBack)
+                    SyncDirection.TwoWay -> Triple(R.plurals.sync_row_to_copy, stringResource(R.string.sync_row_to_copy_sub, remoteRef), Sym.SwapHoriz)
+                }
                 ListRowFrame(
                     rowIcon, phone.container, phone.onContainer,
                     pluralStringResource(rowTitle, n, formatCount(n)), rowSub,
-                    Modifier.rise(index++), height = 64, radius = 20,
+                    Modifier.padding(top = 8.dp).riseWith(entrance, i), height = 64, radius = 20,
                 )
             }
         }
-        if (filter == AnalysisFilter.All || filter == AnalysisFilter.Conflicts) {
-            if (analysis.conflicts.isEmpty() && filter == AnalysisFilter.Conflicts) {
-                Text(stringResource(R.string.sync_no_conflict), style = rf(14, 20), color = cs.onSurfaceVariant)
-            }
-            analysis.conflicts.forEach { c ->
-                ConflictCard(
-                    conflict = c, source = localSide, destination = remoteSide,
-                    expanded = expanded == c.id,
-                    onToggle = { onToggle(c.id) },
-                    onChoose = { onChoose(c.id, it) },
-                    modifier = Modifier.rise(index++),
-                )
-            }
+    }
+    if (filter == AnalysisFilter.All || filter == AnalysisFilter.Conflicts) {
+        if (analysis.conflicts.isEmpty() && filter == AnalysisFilter.Conflicts) item(key = "no-conflict") {
+            Text(stringResource(R.string.sync_no_conflict), Modifier.padding(top = 8.dp), style = rf(14, 20), color = cs.onSurfaceVariant)
         }
-        if (filter == AnalysisFilter.All || filter == AnalysisFilter.Ignored) {
-            val n = analysis.ignored
-            ListRowFrame(
-                Sym.FilterAlt, cs.surfaceContainerHigh, cs.onSurfaceVariant,
-                pluralStringResource(R.plurals.sync_row_ignored, n, formatCount(n)),
-                stringResource(R.string.sync_row_ignored_sub),
-                Modifier.rise(index++), height = 64, radius = 20,
+        val first = index
+        index += analysis.conflicts.size
+        itemsIndexed(analysis.conflicts, key = { _, c -> c.id }, contentType = { _, _ -> "conflict" }) { i, c ->
+            ConflictCard(
+                conflict = c, source = localSide, destination = remoteSide,
+                expanded = expanded == c.id,
+                onToggle = { onToggle(c.id) },
+                onChoose = { onChoose(c.id, it) },
+                modifier = Modifier.padding(top = 8.dp).riseWith(entrance, first + i),
             )
         }
+    }
+    if (filter == AnalysisFilter.All || filter == AnalysisFilter.Ignored) item(key = "ignored") {
+        val n = analysis.ignored
+        ListRowFrame(
+            Sym.FilterAlt, cs.surfaceContainerHigh, cs.onSurfaceVariant,
+            pluralStringResource(R.plurals.sync_row_ignored, n, formatCount(n)),
+            stringResource(R.string.sync_row_ignored_sub),
+            Modifier.padding(top = 8.dp).riseWith(entrance, index), height = 64, radius = 20,
+        )
     }
 }
 

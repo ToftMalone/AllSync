@@ -108,9 +108,8 @@ internal var benchClock: LocalDateTime = BenchNow
  * maquettes A2 du tableau de bord. Pas de réseau : ni mise à jour, ni planification, ni état système réel.
  */
 class BenchApplication : AllSyncApplication() {
-    override val repository: AllSyncRepository by lazy {
-        FakeRepository(appScope, clock = { benchClock }, tickMillis = 24 * 3_600_000L, scenario = scenario)
-    }
+    val fake by lazy { FakeRepository(appScope, clock = { benchClock }, tickMillis = 24 * 3_600_000L, scenario = scenario) }
+    override val repository: AllSyncRepository by lazy { wrap(fake) }
 
     override val container: AppContainer by lazy {
         val real = DefaultAppContainer(this, appScope)
@@ -124,6 +123,9 @@ class BenchApplication : AllSyncApplication() {
 
     companion object {
         var scenario: FakeScenario = FakeScenario.Step1
+
+        /** Un test d'écran peut remplacer une partie du dépôt fictif (avant le premier accès au dépôt). */
+        var wrap: (FakeRepository) -> AllSyncRepository = { it }
     }
 }
 
@@ -159,6 +161,7 @@ class ScreenBench {
         // La phrase de l'en-tête est tirée au sort dans l'app : ici la première, et la plus longue sur l'écran « problème ».
         Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
+        BenchApplication.wrap = { it }
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
