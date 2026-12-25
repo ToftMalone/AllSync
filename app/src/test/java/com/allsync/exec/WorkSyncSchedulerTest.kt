@@ -15,6 +15,7 @@ import com.allsync.data.db.RunEntity
 import com.allsync.data.db.RunItemEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.toModel
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -266,19 +267,67 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
-    fun rescheduling_keeps_an_armed_new_file_trigger_unless_its_constraints_change() = runBlocking {
+    fun rescheduling_keeps_an_armed_new_file_trigger_and_updates_its_constraints() = runBlocking {
         val id = insertJob(scheduled = false, onNewFile = true)
         scheduler.schedule(db.jobs().get(id)!!.toModel())
         val first = infos(WorkSyncScheduler.newFileName(id)).single().id
         // Démarrage de l'app, enregistrement du job sans changement : le déclencheur déjà vu n'est pas perdu.
         scheduler.rescheduleAll()
         assertEquals(first, infos(WorkSyncScheduler.newFileName(id)).single { it.state == WorkInfo.State.ENQUEUED }.id)
-        // « Seulement en Wi-Fi » retiré (et données mobiles permises) : nouvelles contraintes, nouveau travail.
+        // « Seulement en Wi-Fi » retiré (et données mobiles permises) : le déclencheur prend les nouvelles contraintes.
         settings.value = AppSettings(mobileData = com.allsync.data.MobileDataUse.Always)
         db.jobs().upsert(db.jobs().get(id)!!.copy(wifiOnly = false))
         scheduler.schedule(db.jobs().get(id)!!.toModel())
         val armed = infos(WorkSyncScheduler.newFileName(id)).single { it.state == WorkInfo.State.ENQUEUED }
-        assertTrue(armed.id != first)
+        assertFalse(armed.constraints.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        assertTrue(armed.constraints.hasContentUriTriggers())
+    }
+
+    /** Un passage [id] en cours, comme si le système l'avait lancé (base interne de WorkManager, hors du classpath). */
+    private fun running(id: UUID) {
+        val workDb = wm.javaClass.getMethod("getWorkDatabase").invoke(wm)!!
+        val specs = workDb.javaClass.getMethod("workSpecDao").invoke(workDb)!!
+        specs.javaClass.getMethod("setState", WorkInfo.State::class.java, String::class.java)
+            .invoke(specs, WorkInfo.State.RUNNING, id.toString())
+    }
+
+    @Test
+    fun changing_the_constraints_does_not_cut_a_running_new_file_sync() = runBlocking {
+        val id = insertJob(scheduled = false, onNewFile = true)
+        suspend fun charging(on: Boolean) {
+            db.jobs().upsert(db.jobs().get(id)!!.copy(chargingOnly = on))
+            scheduler.schedule(db.jobs().get(id)!!.toModel())
+        }
+        fun unfinished(name: String) = infos(name).filter { !it.state.isFinished }
+        val before = SyncConstraints.of(db.jobs().get(id)!!.toModel(), null, null, AppSettings())
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        val run = infos(WorkSyncScheduler.newFileName(id)).single().id
+        running(run)
+        scheduler.armOtherNewFileSlot(id, 0, before)
+        scheduler.enqueueNewFileCatchUp(id, before)
+        scheduler.enqueueNewFileRetry(id, before)
+
+        charging(true)
+        // Le passage en cours finit ; tout ce qui n'a pas commencé suit les nouvelles contraintes, rien n'est perdu.
+        assertEquals(run to WorkInfo.State.RUNNING, unfinished(WorkSyncScheduler.newFileName(id)).single().let { it.id to it.state })
+        val waiting = listOf(WorkSyncScheduler.newFileName(id, 1), WorkSyncScheduler.catchUpName(id), WorkSyncScheduler.retryName(id))
+        val after = waiting.map { unfinished(it).single() }
+        assertTrue(after.all { it.state == WorkInfo.State.ENQUEUED && it.constraints.requiresCharging() })
+        assertEquals(listOf(true, false, false), after.map { it.constraints.hasContentUriTriggers() })
+        // Redit au démarrage suivant : rien ne bouge.
+        scheduler.rescheduleAll()
+        assertEquals(after.map { it.id }, waiting.map { unfinished(it).single().id })
+
+        // Les deux créneaux occupés, un troisième passage déjà à la suite : lui seul est remplacé.
+        val second = after[0].id
+        running(second)
+        scheduler.armOtherNewFileSlot(id, 1, SyncConstraints.of(db.jobs().get(id)!!.toModel(), null, null, AppSettings()))
+        assertEquals(2, unfinished(WorkSyncScheduler.newFileName(id)).size)
+        charging(false)
+        assertEquals(WorkInfo.State.RUNNING, unfinished(WorkSyncScheduler.newFileName(id, 1)).single().state)
+        val chain = unfinished(WorkSyncScheduler.newFileName(id))
+        assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), chain.map { it.state }.toSet())
+        assertFalse(chain.single { it.state == WorkInfo.State.BLOCKED }.constraints.requiresCharging())
     }
 
     @Test

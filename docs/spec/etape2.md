@@ -649,7 +649,9 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
 - « À chaque nouveau fichier » : source = Téléphone → `ContentUriTriggers` sur `MediaStore.*.EXTERNAL_CONTENT_URI`
   (DCIM/Images/Vidéos) via un `OneTimeWorkRequest` avec `addContentUriTrigger(…, true)`,
   `setTriggerContentUpdateDelay(30 s)`, `setTriggerContentMaxDelay(2 min)`, réenfilé à chaque passage ; un média
-  supprimé ne lance la synchro que si la méthode reporte les suppressions du téléphone (double sens, envoi miroir) ; autres
+  supprimé ne lance la synchro que si la méthode reporte les suppressions du téléphone (double sens, envoi miroir).
+  « Wi-Fi », « en charge » ou données mobiles changés : ce qui attend prend les nouvelles contraintes sur place
+  (`updateWork`), un passage en cours finit avec les siennes, sans être coupé. Autres
   dossiers : `FileObserver` seulement tant que l'app vit (limite connue, notée). Source distante : non proposé
   (l'interface masque l'option).
 - `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS

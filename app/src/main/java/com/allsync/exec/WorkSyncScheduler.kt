@@ -10,6 +10,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -183,14 +184,31 @@ class WorkSyncScheduler(
     /**
      * Le déclencheur « nouveau fichier » d'un job (enregistrement, démarrage de l'app, redémarrage). Un déclencheur déjà
      * armé avec les mêmes contraintes est gardé tel quel : le remplacer perdrait un changement déjà vu qui n'attend plus
-     * que le Wi-Fi ou la charge. Sinon (contraintes changées, ou rien d'armé), il repart de zéro sur le créneau 0.
+     * que le Wi-Fi ou la charge.
+     *
+     * Contraintes changées : ce qui n'a pas commencé (déclencheurs, rattrapage, nouvel essai) les prend sur place. Un
+     * passage en cours finit avec les siennes : l'annuler couperait sa synchro sans reprise, et ses photos attendraient
+     * la prochaine.
      */
     internal suspend fun ensureNewFile(jobId: Long, constraints: SyncConstraints) {
         val wanted = newFileConstraints(constraints)
-        val armed = (0..1).flatMap { slot -> workInfos(newFileName(jobId, slot)) }.filter { !it.state.isFinished }
-        if (armed.isNotEmpty() && armed.all { sameConstraints(it.constraints, wanted) }) return
-        cancelNewFile(jobId)
-        enqueueNewFile(jobId, 0, wanted, ExistingWorkPolicy.REPLACE)
+        val slots = (0..1).map { slot -> workInfos(newFileName(jobId, slot)).filter { !it.state.isFinished } }
+        slots.forEachIndexed { slot, works -> updateWaiting(works, wanted) { newFileRequest(jobId, slot, wanted) } }
+        updateWaiting(workInfos(catchUpName(jobId)), constraints.toWork()) { catchUpRequest(jobId, constraints) }
+        updateWaiting(workInfos(retryName(jobId)), constraints.toWork()) { retryRequest(jobId, constraints) }
+
+        if (slots.flatten().any { it.state != WorkInfo.State.RUNNING }) return
+        val free = slots.indexOfFirst { it.isEmpty() }
+        if (free >= 0) enqueueNewFile(jobId, free, wanted, ExistingWorkPolicy.REPLACE)
+        else enqueueNewFile(jobId, 0, wanted, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    /** Donne [wanted] à ceux de [works] qui attendent avec d'autres contraintes, sans les remplacer ni toucher à un en cours. */
+    private fun updateWaiting(works: List<WorkInfo>, wanted: Constraints, request: () -> OneTimeWorkRequest.Builder) {
+        for (work in works) {
+            if (work.state.isFinished || work.state == WorkInfo.State.RUNNING || sameConstraints(work.constraints, wanted)) continue
+            wm.updateWork(request().setId(work.id).build())
+        }
     }
 
     /**
@@ -215,30 +233,30 @@ class WorkSyncScheduler(
      * la synchro en cours les avait déjà dépassés. Une synchro de rattrapage suit, sans déclencheur de contenu.
      */
     suspend fun enqueueNewFileCatchUp(jobId: Long, constraints: SyncConstraints) {
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(constraints.toWork())
-            .setInitialDelay(CATCH_UP_DELAY_S, TimeUnit.SECONDS)
-            .setBackoffCriteria(BackoffPolicy.LINEAR, CATCH_UP_DELAY_S, TimeUnit.SECONDS)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot = SyncWorker.CATCH_UP_SLOT))
-            .addTag(TAG)
-            .build()
-        wm.enqueueUniqueWork(catchUpName(jobId), ExistingWorkPolicy.KEEP, request)
+        wm.enqueueUniqueWork(catchUpName(jobId), ExistingWorkPolicy.KEEP, catchUpRequest(jobId, constraints).build())
     }
+
+    private fun catchUpRequest(jobId: Long, constraints: SyncConstraints) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(constraints.toWork())
+        .setInitialDelay(CATCH_UP_DELAY_S, TimeUnit.SECONDS)
+        .setBackoffCriteria(BackoffPolicy.LINEAR, CATCH_UP_DELAY_S, TimeUnit.SECONDS)
+        .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot = SyncWorker.CATCH_UP_SLOT))
+        .addTag(TAG)
 
     /**
      * Une synchro « nouveau fichier » a échoué parce que le stockage ne répondait pas (autre Wi-Fi, NAS en veille) : un
      * nouvel essai sans déclencheur de contenu, sinon les photos attendraient la prochaine photo.
      */
     suspend fun enqueueNewFileRetry(jobId: Long, constraints: SyncConstraints) {
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(constraints.toWork())
-            .setInitialDelay(BACKOFF_MINUTES, TimeUnit.MINUTES)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot = SyncWorker.RETRY_SLOT))
-            .addTag(TAG)
-            .build()
-        wm.enqueueUniqueWork(retryName(jobId), ExistingWorkPolicy.KEEP, request)
+        wm.enqueueUniqueWork(retryName(jobId), ExistingWorkPolicy.KEEP, retryRequest(jobId, constraints).build())
     }
+
+    private fun retryRequest(jobId: Long, constraints: SyncConstraints) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(constraints.toWork())
+        .setInitialDelay(BACKOFF_MINUTES, TimeUnit.MINUTES)
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+        .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot = SyncWorker.RETRY_SLOT))
+        .addTag(TAG)
 
     /**
      * Les jobs dont la dernière synchro, « nouveau fichier », a échoué sur un stockage injoignable et a épuisé ses nouveaux
@@ -293,13 +311,13 @@ class WorkSyncScheduler(
             b.requiredNetworkRequest?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
     private fun enqueueNewFile(jobId: Long, slot: Int, constraints: Constraints, policy: ExistingWorkPolicy) {
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(constraints)
-            .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot))
-            .addTag(TAG)
-            .build()
-        wm.enqueueUniqueWork(newFileName(jobId, slot), policy, request)
+        wm.enqueueUniqueWork(newFileName(jobId, slot), policy, newFileRequest(jobId, slot, constraints).build())
     }
+
+    private fun newFileRequest(jobId: Long, slot: Int, constraints: Constraints) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(constraints)
+        .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile, slot))
+        .addTag(TAG)
 
     private suspend fun workInfos(name: String): List<WorkInfo> = runCatching {
         withContext(Dispatchers.IO) { wm.getWorkInfosForUniqueWork(name).get() }
