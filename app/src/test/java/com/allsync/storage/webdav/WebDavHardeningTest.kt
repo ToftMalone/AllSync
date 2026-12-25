@@ -380,6 +380,79 @@ class WebDavHardeningTest {
         expect<StorageError.Protocol> { client().rename("/a", "/b") }
     }
 
+    @Test
+    fun `deplacement - 504, seulement relu, jamais redemande`() {
+        val c = client().apply { recheckDelaysMs = listOf(0, 0, 0) }
+        // Fini un peu après la réponse du proxy.
+        server.enqueue(multistatus(file("/dav/a", 7)))
+        server.enqueue(code(504))
+        server.enqueue(multistatus(file("/dav/a", 7)))
+        server.enqueue(code(404))
+        server.enqueue(multistatus(file("/dav/b", 7)))
+        runBlocking { c.rename("/a", "/b") }
+        assertEquals(1, server.requests().count { it.method == "MOVE" })
+        // Toujours pas fait : la synchro s'arrête, rien d'autre n'est tenté sur ces fichiers.
+        server.enqueue(multistatus(file("/dav/a", 7)))
+        server.enqueue(code(504))
+        repeat(3) { server.enqueue(multistatus(file("/dav/a", 7))) }
+        expect<StorageError.Unreachable> { c.rename("/a", "/b") }
+        assertEquals(listOf("PROPFIND", "MOVE", "PROPFIND", "PROPFIND", "PROPFIND"), server.requests().map { it.method })
+    }
+
+    // -- PUT derrière un proxy qui n'attend pas le serveur --
+
+    /** Le fichier `/f` tel que le serveur le montre, écrit il y a [ageMs]. */
+    private fun shown(size: Long, ageMs: Long = 0): MockResponse {
+        val now = System.currentTimeMillis()
+        val date = "<d:getlastmodified>${DavXml.formatHttpDate(now - ageMs)}</d:getlastmodified></d:prop>"
+        return multistatus(file("/dav/f", size).replaceFirst("</d:prop>", date)).newBuilder()
+            .addHeader("Date", DavXml.formatHttpDate(now)).build()
+    }
+
+    /** Envoie 10 octets, le proxy répond [code], puis le serveur répond [answers] aux relectures. */
+    private suspend fun WebDavStorageClient.uploadAnswered(code: Int, vararg answers: MockResponse) {
+        server.enqueue(code(code))
+        answers.forEach(server::enqueue)
+        upload("/f", ByteArrayInputStream(ByteArray(10)), 10)
+    }
+
+    @Test
+    fun `envoi - 502 ou 504 du proxy alors que le fichier est arrive`(): Unit = runBlocking {
+        val c = client().apply { recheckDelaysMs = listOf(0, 0, 0) }
+        c.uploadAnswered(504, shown(10))
+        assertEquals(listOf("PUT", "PROPFIND"), server.requests().map { it.method })
+        c.uploadAnswered(502, code(404), code(504), shown(10)) // assemblé un peu après
+        assertEquals(1, server.requests().count { it.method == "PUT" })
+        server.enqueue(code(201)) // connu comme envoyé : déplacé sans être relu
+        c.rename("/f", "/g")
+        assertEquals(listOf("MOVE"), server.requests().map { it.method })
+    }
+
+    @Test
+    fun `envoi - 504 et fichier absent, incomplet ou ancien - ce fichier echoue, pas le stockage`() {
+        val c = client().apply { recheckDelaysMs = listOf(0, 0, 0) }
+        val wrong = listOf(
+            "absent" to code(404),
+            "incomplet" to shown(9),
+            "même taille, mais resté d'un envoi précédent" to shown(10, ageMs = 60_000),
+            "sans date" to multistatus(file("/dav/f", 10)),
+        )
+        for ((why, answer) in wrong) {
+            val e: StorageError = expect<StorageError.Unsupported> { c.uploadAnswered(504, answer, answer, answer) }
+            assertFalse(why, e.connectionLevel || e.transient)
+            assertEquals(why, 1, server.requests().count { it.method == "PUT" })
+        }
+    }
+
+    @Test
+    fun `envoi - 504 et serveur muet, injoignable`() {
+        val c = client().apply { recheckDelaysMs = listOf(0, 0, 0) }
+        expect<StorageError.Unreachable> { c.uploadAnswered(504, code(404), code(502), code(504)) }
+        server.requests()
+        expect<StorageError.Unreachable> { c.uploadAnswered(503) } // maintenance : rien à relire
+        assertEquals(listOf("PUT"), server.requests().map { it.method })
+    }
+
     // -- XML --
 
     @Test

@@ -14,6 +14,7 @@ import com.allsync.storage.StorageSecret
 import com.allsync.storage.tls.NetErrors
 import com.allsync.storage.tls.PinningTrustManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -127,6 +128,9 @@ class WebDavStorageClient(
      */
     private val uploadedFiles = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** Attentes avant chaque relecture de [doneAnyway], réduites par les tests. */
+    internal var recheckDelaysMs = listOf(1_000L, 5_000L, 15_000L)
+
     /** Ce serveur veut un `Destination` sans protocole ni hôte (Apache derrière un proxy qui porte le HTTPS). */
     @Volatile
     private var pathOnlyDestination = false
@@ -230,6 +234,7 @@ class WebDavStorageClient(
             if (password != null && !auth.established) propfind(url(StoragePaths.parent(p), dir = true), 0, DavXml.PROPFIND_ENTRIES).close()
             val body = StreamBody(source, length, onProgress)
             val req = Request.Builder().url(url(p)).put(body).build()
+            val start = System.nanoTime()
             val r = try {
                 execute(req)
             } catch (e: IOException) {
@@ -249,10 +254,50 @@ class WebDavStorageClient(
                     }
                     409 -> throw StorageException(StorageError.NotFound(StoragePaths.parent(p)))
                     405 -> throw StorageException(StorageError.IsADirectory(p))
+                    502, 504 -> {
+                        if (!doneAnyway(it.code, p, "PUT") { arrived(p, body, start) }) {
+                            // L'échec de ce fichier seul : le serveur répond, et tout renvoyer aussitôt ne servirait à rien.
+                            throw StorageException(StorageError.Unsupported("PUT : HTTP ${it.code}, le proxy n'a pas attendu le serveur"))
+                        }
+                        uploadedFiles[p] = body.written
+                        onProgress(body.written)
+                    }
                     else -> throw httpError(it.code, p, "PUT")
                 }
             }
         }
+
+    /**
+     * Un 502 ou un 504 vient du proxy, qui n'a pas attendu le serveur (nginx : 60 s) : ce fichier est peut-être arrivé quand
+     * même, ou le sera dans un instant. On relit donc, sans rien renvoyer. Vrai dès que [done] l'est ; faux si le serveur
+     * répond, mais que ce n'est pas fait ; s'il ne répond pas non plus, il est injoignable.
+     */
+    private suspend fun doneAnyway(code: Int, path: String, method: String, done: suspend () -> Boolean): Boolean {
+        var answered = false
+        for (wait in recheckDelaysMs) {
+            delay(wait)
+            answered = try {
+                if (done()) return true
+                true
+            } catch (e: IOException) {
+                e is StorageException && !e.error.connectionLevel
+            }
+        }
+        if (!answered) throw httpError(code, path, method)
+        return false
+    }
+
+    /**
+     * Le fichier [p] est-il [body] en entier ? Même taille, et daté d'après [start] (nanoTime du début de l'envoi) à l'horloge
+     * du serveur : un envoi précédent, d'un contenu différent de même taille, peut être resté là. Dans le doute, non.
+     */
+    private suspend fun arrived(p: String, body: StreamBody, start: Long): Boolean {
+        var serverNow: Long? = null
+        val e = statBlocking(p) { serverNow = DavXml.parseHttpDate(it.header("Date")) } ?: return false
+        val elapsed = (System.nanoTime() - start) / 1_000_000
+        val since = serverNow?.minus(elapsed) ?: return false
+        return body.ended && !e.isDirectory && e.size == body.written && (e.modifiedAt ?: return false) >= since - DATE_SLACK_MS
+    }
 
     override suspend fun mkdirs(path: String) = op("mkdirs", path) {
         val p = StoragePaths.normalize(path)
@@ -361,6 +406,9 @@ class WebDavStorageClient(
                 }
             }
         }
+        // Jamais de second MOVE après un 504 : le premier est peut-être encore en cours. S'il n'est toujours pas fait, la
+        // synchro s'arrête ici, sans toucher à des fichiers que le serveur est peut-être en train de déplacer.
+        if (code == 504 && doneAnyway(code, f, "MOVE") { moved(src, t) }) return@op
         when (code) {
             201, 204 -> {}
             412 -> throw StorageException(StorageError.AlreadyExists(t))
@@ -452,9 +500,11 @@ class WebDavStorageClient(
 
     // ---------------------------------------------------------------------------------------------------------------
 
-    private suspend fun statBlocking(path: String): RemoteEntry? {
+    /** [onAnswer] : reçoit la réponse avant sa lecture. */
+    private suspend fun statBlocking(path: String, onAnswer: (Response) -> Unit = {}): RemoteEntry? {
         val p = StoragePaths.normalize(path)
         propfind(url(p, dir = p == StoragePaths.ROOT), 0, DavXml.PROPFIND_ENTRIES).use { r ->
+            onAnswer(r)
             return when (r.code) {
                 207 -> {
                     val res = DavXml.parseMultiStatus(r.body.byteStream()).firstOrNull() ?: return null
@@ -630,6 +680,9 @@ class WebDavStorageClient(
         @Volatile var written = 0L
         @Volatile var sourceError: Exception? = null
 
+        /** La source a été lue et envoyée jusqu'au bout. */
+        @Volatile var ended = false
+
         override fun contentType() = OCTET
         override fun contentLength() = length
         override fun writeTo(sink: BufferedSink) {
@@ -654,6 +707,7 @@ class WebDavStorageClient(
                     }
                 }
             }
+            ended = true
         }
 
         /**
@@ -709,6 +763,9 @@ class WebDavStorageClient(
 
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
         private const val MAX_REDIRECTS = 5
+
+        /** Les dates WebDAV sont à la seconde, comme l'en-tête `Date`. */
+        private const val DATE_SLACK_MS = 2_000
 
         /** Sur un fil d'OkHttp, une exception qui n'est pas une IOException tue l'app : elle devient une erreur normale. */
         private val safetyNet = Interceptor { chain ->
