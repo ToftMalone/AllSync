@@ -292,7 +292,7 @@ réessayer plus tard peut marcher. Correspondances à appliquer :
   l'`InputStream`), MKCOL, DELETE, MOVE (`Destination`, `Overwrite: F/T`), `X-OC-Mtime` à l'envoi et PROPPATCH en
   repli, `quota-available-bytes`/`quota-used-bytes`. Auth Basic + Digest. TLS : confiance système, sinon épinglage
   SHA-256 du certificat feuille (`storage.pinnedFingerprint`, hex `AA:BB:…`) via un `X509TrustManager` dédié ;
-  **jamais** de « tout accepter ». Un PUT répondu 502 ou 504 par un proxy est relu (1, 5 puis 15 s après) : fichier
+  **jamais** de « tout accepter ». Un PUT répondu 502 ou 504 par un proxy est relu (attentes de 1, 5 puis 15 s) : fichier
   entier et daté d'après l'envoi → réussi ; serveur qui répond mais fichier absent ou incomplet → échec de ce fichier
   seul, sans nouvel essai ; serveur muet → `Unreachable`. Un MOVE répondu 504 est relu aussi, jamais redemandé.
 - `FtpStorageClient(storage, secret)` — commons-net. `secure` faux → `FTPClient` ; vrai → `FTPSClient(implicit =
