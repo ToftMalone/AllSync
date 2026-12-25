@@ -678,9 +678,9 @@ alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par pr
 | `PermissionRevoked(LocalNetwork / Notifications)` | idem | souci | Réglages système |
 | `Conflicts(jobId, n)` | conflits « À trancher » | souci | « Trancher » → Analyse |
 | `JobInvalid(jobId, reason)` | job v0.1 à recréer | souci | « Recréer » → Nouveau job 1 |
-| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage ; empreinte changée comprise) | **problème** | → Détail du job ; Analyse pour des suppressions ou un dossier vidé à confirmer ; page du stockage pour une identité jamais vérifiée ou changée |
+| `RunFailed(jobId, …)` | dernière exécution Failed (sauf si déjà dite par l'alerte du stockage, même ignorée ; empreinte changée comprise) | **problème** | → Détail du job ; Analyse pour des suppressions ou un dossier vidé à confirmer ; page du stockage pour une identité jamais vérifiée ou changée |
 | `FilesNotCopied(jobId, n, kind)` | dernière exécution réussie mais avec `errors > 0` | souci | → Détail (liste `fileErrors(runId)`) |
-| `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour) |
+| `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour ; ignore aussi les échecs de synchro dus à lui) |
 | `StorageAuth(storageId)` | AuthError et utilisé | **problème** | → modifier le stockage |
 | `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | **problème** | → Stockages |
 | `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés (30 min de marge) **et** ≥ 24 h depuis l'heure attendue = le plus tard de `next_run_at` et dernière exécution + intervalle ; un job « Wi-Fi uniquement » ou « en charge » est signalé aussi, après ce délai | souci | → Détail du job (+ conseil batterie) |

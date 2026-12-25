@@ -99,7 +99,7 @@ object AlertRules {
             val last = lastRuns[job.id]
             if (last != null && last.runId == job.lastRunId) {
                 when {
-                    last.outcome == RunOutcome.Failed && !coveredByStorageAlert(last.failure, alerts) ->
+                    last.outcome == RunOutcome.Failed && !coveredByStorageAlert(last.failure, alerts, storages) ->
                         alerts += Alert.RunFailed(job.id, last.runId, last.failure, last.at)
                     last.outcome != RunOutcome.Failed && last.errors > 0 ->
                         alerts += Alert.FilesNotCopied(job.id, last.runId, last.errors, last.mainErrorKind)
@@ -113,10 +113,13 @@ object AlertRules {
 
     /**
      * Un échec dû à un stockage injoignable ou refusant l'identification est déjà dit par l'alerte du stockage, si
-     * elle est bien affichée (pas ignorée, et ses conditions remplies).
+     * elle est bien affichée (ses conditions remplies). Ignorée, elle l'est avec les échecs qu'elle cachait, sinon
+     * « Ignorer » ne ferait que changer le texte de l'alerte ; elle revient quand le stockage a répondu puis disparu.
      */
-    private fun coveredByStorageAlert(failure: RunFailure?, alerts: List<Alert>): Boolean = when (failure) {
-        is RunFailure.StorageUnreachable -> alerts.any { it is Alert.StorageUnreachable && it.storageId == failure.storageId }
+    private fun coveredByStorageAlert(failure: RunFailure?, alerts: List<Alert>, storages: List<Storage>): Boolean = when (failure) {
+        is RunFailure.StorageUnreachable ->
+            alerts.any { it is Alert.StorageUnreachable && it.storageId == failure.storageId } ||
+                storages.any { it.id == failure.storageId && it.status == StorageStatus.Offline && it.alertIgnoredAt != null }
         is RunFailure.AuthRejected -> alerts.any { it is Alert.StorageAuth && it.storageId == failure.storageId }
         else -> false
     }

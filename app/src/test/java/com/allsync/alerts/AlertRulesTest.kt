@@ -83,9 +83,14 @@ class AlertRulesTest {
         assertTrue(AlertRules.compute(now, jobs, listOf(phone, off), emptyMap(), PermissionState()).isEmpty())
         val needed = mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(3)))
         assertEquals(listOf("storage-offline:3"), AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, off), needed, PermissionState()).map { it.key })
-        // Alerte du stockage ignorée : l'échec de la synchro n'est plus dit par elle, il reste donc affiché.
+        // Ignorée : l'échec de la synchro, dû à ce stockage, ne prend pas sa place.
         val ignored = off.copy(alertIgnoredAt = now)
-        assertEquals(listOf("failed:4"), AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, ignored), needed, PermissionState()).map { it.key })
+        fun after(s: Storage, runs: Map<Long, HistoryEntry>) =
+            AlertRules.compute(now, jobs.map { it.copy(lastRunId = 40) }, listOf(phone, s), runs, PermissionState()).map { it.key }
+        assertEquals(emptyList<String>(), after(ignored, needed))
+        // Un échec d'une autre cause, ou d'un autre stockage, reste dit.
+        assertEquals(listOf("failed:4"), after(ignored, mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.Unexpected("x")))))
+        assertEquals(listOf("failed:4"), after(ignored, mapOf(4L to run(40, 4, RunOutcome.Failed, failure = RunFailure.StorageUnreachable(9)))))
     }
 
     @Test
