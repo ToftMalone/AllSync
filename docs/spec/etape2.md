@@ -342,7 +342,10 @@ le téléphone) est refusé sans créer d'exécution.
    pas absent** : lui et tout ce qui est dessous sont laissés de côté des deux côtés, l'état est gardé, et un dossier qui
    en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Un sous-dossier qui ne se
    lit pas (après les nouveaux essais du §5.8) est inconnu de la même façon, et signalé avec sa vraie raison (`kindOf`) ;
-   supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé. Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
+   supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé. Pareil,
+   sur le téléphone seulement, pour `/Android/data` et `/Android/obb`, qu'Android 11 et plus ferme à toutes les apps : un
+   job sur la racine du téléphone ne les sauvegarde pas et n'y touche pas en face. Chaque entrée : clé
+   `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
    Deux noms d'un même côté qui ont la même clé (« Photo.jpg » et « photo.jpg » sur un NAS sous Linux) : un seul est
    synchronisé, l'autre est signalé. C'est d'abord celui qui a encore la taille et la date de l'état, puis celui qui a le nom
    de l'état, puis celui d'en face, sinon le premier dans l'ordre des noms : un nouveau venu ne remplace jamais en face le
@@ -850,7 +853,7 @@ Questions ajoutées par les lots (le choix prudent est appliqué) :
     l'autre est compté « Ignorés ». *Reco : l'afficher comme une erreur de fichier.* **Fait** (validé) : erreur de
     fichier « nom refusé », la synchro finit « partielle ».
 19. **Sous-dossier illisible** : ignoré et compté « Ignorés ». *Reco : le signaler dans le bilan.* **Fait** (validé) :
-    erreur de fichier « accès refusé » dans le bilan, la synchro finit « partielle ».
+    erreur de fichier dans le bilan, avec sa vraie raison (« accès refusé », « réseau »…), la synchro finit « partielle ».
 20. **Fichier contre dossier du même nom** : reste « À trancher » même après un choix. *Reco : plus tard.*
 21. **Fichier changé entre l'Analyse et la synchro** : sauté, puis conflit (sauf en Miroir). *Reco : oui.*
 22. **Reprise quand « Synchronisation en arrière-plan » est coupée** : rien ne repart seul. *Reco : oui.*

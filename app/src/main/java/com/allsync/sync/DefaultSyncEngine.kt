@@ -148,6 +148,7 @@ class DefaultSyncEngine(
         fun abs(rel: String): String = StoragePaths.join(root, rel)
         fun rel(entry: RemoteEntry): String = StoragePaths.relativize(root, entry.path) ?: entry.path.trimStart('/')
         val scanParallelism: Int get() = if (storage.type == StorageType.FTP) 1 else 4
+        val closed: Set<String> get() = if (storage.type == StorageType.PHONE) PHONE_CLOSED_FOLDERS else emptySet()
     }
 
     private inner class Session(val setup: Setup, val src: Side, val dst: Side) : AutoCloseable {
@@ -402,7 +403,7 @@ class DefaultSyncEngine(
             val srcResult = runCatching {
                 if (srcMissing) SideScan.Empty else on(session.src) {
                     Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
-                        session.src.scanParallelism, retryDelaysMs = retryDelaysMs).scan()
+                        session.src.scanParallelism, retryDelaysMs = retryDelaysMs, closed = session.src.closed).scan()
                 }
             }
             val srcScan = srcResult.getOrElse {
@@ -2428,6 +2429,9 @@ class DefaultSyncEngine(
     companion object {
         /** Une exécution interrompue se reprend pendant 24 h. */
         const val RESUME_WINDOW_MS = 24 * 3_600_000L
+
+        /** Fermés à toutes les apps depuis Android 11, même avec l'accès à tous les fichiers. */
+        private val PHONE_CLOSED_FOLDERS = setOf("/Android/data", "/Android/obb")
 
         /** Garde-fou de suppression massive : plus de 100 fichiers et plus de la moitié d'un côté. */
         const val MASS_DELETE_MIN = 100

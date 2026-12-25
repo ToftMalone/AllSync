@@ -110,4 +110,42 @@ class EngineScanErrorsTest : EngineTestBase() {
         val retries = listed.filterKeys { it.startsWith("/Backup/d") }.values.sum() - 60
         assertTrue("$retries", retries in 2..Scanner.MAX_RETRIES)
     }
+
+    // ---- Dossiers qu'Android ferme à toutes les apps -------------------------------------------------------------------
+
+    @Test
+    fun `job sur la racine du telephone - Android data et obb sont ignores sans erreur et rien n'est supprime en face`() {
+        for (method in SyncMethod.entries) for (root in listOf("/", "/Android")) {
+            tearDownBase()
+            setUpBase()
+            val inside = if (root == "/") "Android/" else ""
+            src.write("/Android/data/com.x/f.txt", "F", t1)
+            src.write("/Android/obb/com.x/o.obb", "O", t1)
+            src.write("/Android/media/com.x/m.jpg", "M", t1)
+            dst.write("/Backup/${inside}data/com.x/vieux.txt", "V", t1)
+            dst.write("/Backup/${inside}media/com.x/m.jpg", "M", t1)
+            hooks.list = { if (it.startsWith("/Android/data") || it.startsWith("/Android/obb")) throw StorageException(StorageError.AccessDenied(it)) }
+            val id = job(method, sourcePath = root)
+            repeat(2) {
+                val out = sync(id)
+                assertEquals("$method $root", RunState.Success, out.state)
+                assertEquals("$method $root", 0, run(out.runId).errors)
+            }
+            assertEquals("$method $root", "V", dst.read("/Backup/${inside}data/com.x/vieux.txt"))
+            assertNull("$method $root", src.read("/Android/data/com.x/vieux.txt"))
+            assertNull("$method $root", dst.read("/Backup/${inside}obb/com.x/o.obb"))
+        }
+    }
+
+    @Test
+    fun `un dossier Android data ailleurs que la - synchronise comme un autre`() {
+        src.write("/Photos/Android/data/f.txt", "F", t1)
+        val id = job(SyncMethod.SendOnly)
+        assertEquals(RunState.Success, sync(id).state)
+        assertEquals("F", dst.read("/Backup/Android/data/f.txt"))
+        dst.write("/Android/data/g.txt", "G", t1) // le NAS n'est pas un téléphone
+        val other = job(SyncMethod.ReceiveOnly, sourcePath = "/Recu", destinationPath = "/")
+        assertEquals(RunState.Success, sync(other).state)
+        assertEquals("G", src.read("/Recu/Android/data/g.txt"))
+    }
 }

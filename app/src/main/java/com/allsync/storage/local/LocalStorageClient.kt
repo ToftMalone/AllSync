@@ -21,6 +21,7 @@ import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
@@ -274,6 +275,9 @@ class LocalStorageClient(
             throw e
         } catch (e: IOException) {
             throw StorageException(errorOf(e, StoragePaths.normalize(path)), e)
+        } catch (e: DirectoryIteratorException) {
+            // Le dossier s'est ouvert, sa lecture a échoué ensuite : pas une IOException.
+            throw StorageException(errorOf(e.cause!!, StoragePaths.normalize(path)), e)
         } catch (e: InvalidPathException) {
             throw StorageException(StorageError.NameNotAllowed(path), e)
         } catch (e: SecurityException) {

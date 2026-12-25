@@ -20,8 +20,8 @@ import kotlinx.coroutines.sync.withPermit
  * filtres excluent. Une erreur de connexion (ou sur la racine) arrête tout : on ne prend **jamais** une liste
  * incomplète pour la vérité (elle ferait supprimer en face). Un sous-dossier illisible (droits, erreur qui reste après
  * les nouveaux essais de [retryDelaysMs]) est noté dans [SideScan] et tout ce qu'il contient est laissé de côté des deux
- * côtés ; de même pour un dossier supprimé pendant le parcours, un lien non suivi ou un nom illisible
- * ([com.allsync.storage.RemoteEntry.skipped]).
+ * côtés ; de même pour un dossier supprimé pendant le parcours, un lien non suivi, un nom illisible
+ * ([com.allsync.storage.RemoteEntry.skipped]) ou un dossier fermé à toutes les apps.
  */
 internal class Scanner(
     private val client: StorageClient,
@@ -31,6 +31,8 @@ internal class Scanner(
     parallelism: Int,
     private val maxEntries: Int = MAX_ENTRIES,
     private val retryDelaysMs: List<Long> = emptyList(),
+    /** Dossiers de ce stockage (chemins absolus) que personne ne peut lire : inconnus d'office, sans être signalés. */
+    closed: Set<String> = emptySet(),
     private val onEntry: () -> Unit = {},
 ) {
     private val permits = Semaphore(parallelism.coerceAtLeast(1))
@@ -45,8 +47,11 @@ internal class Scanner(
     private val aliases = ConcurrentHashMap<String, String>()
     private val seen = AtomicInteger()
     private val retries = AtomicInteger()
+    private val closedRels = closed.mapNotNull { StoragePaths.relativize(root, it) }.filter { it.isNotEmpty() }
 
     suspend fun scan(): SideScan {
+        // Même s'ils ne sont pas dans la liste : absents, ils passeraient pour supprimés.
+        notFollowed += closedRels
         walk("", isRoot = true)
         val items = HashMap<String, ScanItem>()
         val twins = HashMap<String, MutableList<ScanItem>>()
@@ -112,6 +117,7 @@ internal class Scanner(
                         ignored += childRel
                         continue
                     }
+                    if (closedRels.any { it.equals(childRel, ignoreCase = true) }) continue
                     if (filter.isIncluded(childRel, true)) found += ScanItem(childRel, e)
                     if (filter.shouldDescend(childRel)) launch { walk(childRel) }
                 } else {

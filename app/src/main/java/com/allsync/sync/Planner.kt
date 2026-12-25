@@ -31,9 +31,9 @@ internal data class SideScan(
     /** Sous-dossiers illisibles, avec l'erreur : leur contenu n'est ni comparé ni touché, des deux côtés. */
     val unreadable: Map<String, StorageError> = emptyMap(),
     /**
-     * Éléments que le stockage a signalés sans pouvoir les suivre (lien vers un dossier, lien cassé…) et dossiers supprimés
-     * pendant le parcours : ce qui est à ce chemin ou dessous est inconnu, pas absent. Laissé de côté des deux côtés, sans
-     * erreur ; l'état est gardé.
+     * Éléments que le stockage a signalés sans pouvoir les suivre (lien vers un dossier, lien cassé…), dossiers supprimés
+     * pendant le parcours ou qu'Android ferme à toutes les apps : ce qui est à ce chemin ou dessous est inconnu, pas absent.
+     * Laissé de côté des deux côtés, sans erreur ; l'état est gardé.
      */
     val notFollowed: Set<String> = emptySet(),
     /** Comme [notFollowed], pour un nom que le stockage n'a pas su décoder : en plus, signalé comme erreur de fichier. */
