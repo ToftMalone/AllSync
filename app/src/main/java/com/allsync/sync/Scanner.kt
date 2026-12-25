@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -17,9 +18,10 @@ import kotlinx.coroutines.sync.withPermit
 /**
  * Parcours récursif d'un côté (docs/spec/etape2.md §5.1, étape 4). Saute les éléments internes d'AllSync et ce que les
  * filtres excluent. Une erreur de connexion (ou sur la racine) arrête tout : on ne prend **jamais** une liste
- * incomplète pour la vérité (elle ferait supprimer en face). Un sous-dossier illisible (droits) est noté dans
- * [SideScan] et tout ce qu'il contient est laissé de côté des deux côtés ; de même pour un lien non suivi ou un nom
- * illisible ([com.allsync.storage.RemoteEntry.skipped]).
+ * incomplète pour la vérité (elle ferait supprimer en face). Un sous-dossier illisible (droits, erreur qui reste après
+ * les nouveaux essais de [retryDelaysMs]) est noté dans [SideScan] et tout ce qu'il contient est laissé de côté des deux
+ * côtés ; de même pour un dossier supprimé pendant le parcours, un lien non suivi ou un nom illisible
+ * ([com.allsync.storage.RemoteEntry.skipped]).
  */
 internal class Scanner(
     private val client: StorageClient,
@@ -28,20 +30,21 @@ internal class Scanner(
     private val caseInsensitive: Boolean,
     parallelism: Int,
     private val maxEntries: Int = MAX_ENTRIES,
+    private val retryDelaysMs: List<Long> = emptyList(),
     private val onEntry: () -> Unit = {},
 ) {
     private val permits = Semaphore(parallelism.coerceAtLeast(1))
     private val found = ConcurrentLinkedQueue<ScanItem>()
     private val ignored = ConcurrentLinkedQueue<String>()
     private val leftovers = ConcurrentLinkedQueue<ScanItem>()
-    private val unreadable = ConcurrentLinkedQueue<String>()
-
+    private val unreadable = ConcurrentHashMap<String, StorageError>()
     private val notFollowed = ConcurrentLinkedQueue<String>()
     private val undecodable = ConcurrentLinkedQueue<String>()
     private val folders = ConcurrentLinkedQueue<String>()
     private val swapDirs = ConcurrentLinkedQueue<SwapDir>()
     private val aliases = ConcurrentHashMap<String, String>()
     private val seen = AtomicInteger()
+    private val retries = AtomicInteger()
 
     suspend fun scan(): SideScan {
         walk("", isRoot = true)
@@ -58,7 +61,7 @@ internal class Scanner(
             ignored = ignored.map { StoragePaths.matchKey(it, caseInsensitive) }.toSet(),
             leftovers = leftovers.toList(),
             duplicates = duplicates,
-            unreadable = unreadable.toList(),
+            unreadable = unreadable.toMap(),
             notFollowed = notFollowed.toSet(),
             undecodable = undecodable.toSet(),
             folders = realFolders,
@@ -70,15 +73,16 @@ internal class Scanner(
     private suspend fun walk(rel: String, isRoot: Boolean = false) {
         val abs = StoragePaths.join(root, rel)
         val entries = try {
-            permits.withPermit { client.list(abs) }
+            listing(abs)
         } catch (e: StorageException) {
             if (isRoot || e.error.connectionLevel) throw e
-            unreadable += rel
+            // Supprimé depuis la liste de son parent : inconnu cette fois (surtout pas vide), mais ce n'est pas une erreur.
+            if (e.error is StorageError.NotFound && !stillListed(rel)) notFollowed += rel else unreadable[rel] = e.error
             return
         }
         coroutineScope {
             for (e in entries) {
-                val name = e.name.ifEmpty { StoragePaths.name(e.path) }
+                val name = nameOf(e)
                 if (name.isEmpty() || name == "." || name == "..") continue
                 val childRel = if (rel.isEmpty()) name else "$rel/$name"
                 onEntry()
@@ -117,6 +121,31 @@ internal class Scanner(
         }
     }
 
+    private fun nameOf(e: RemoteEntry) = e.name.ifEmpty { StoragePaths.name(e.path) }
+
+    /** La liste de [abs], redemandée après une erreur passagère ; les autres dossiers avancent pendant l'attente. */
+    private suspend fun listing(abs: String): List<RemoteEntry> {
+        var tries = 0
+        while (true) {
+            try {
+                return permits.withPermit { client.list(abs) }
+            } catch (e: StorageException) {
+                if (e.error.connectionLevel || !e.error.transient || tries >= retryDelaysMs.size) throw e
+                if (retries.incrementAndGet() > MAX_RETRIES) throw e
+            }
+            delay(retryDelaysMs[tries++])
+        }
+    }
+
+    /** Le dossier parent montre encore le dossier [rel] : il existe, c'est le serveur qui ne sait pas l'ouvrir. */
+    private suspend fun stillListed(rel: String): Boolean = try {
+        val name = rel.substringAfterLast('/')
+        listing(StoragePaths.join(root, rel.substringBeforeLast('/', ""))).any { it.isDirectory && nameOf(it) == name }
+    } catch (e: StorageException) {
+        if (e.error.connectionLevel) throw e
+        e.error !is StorageError.NotFound
+    }
+
     /** Le chemin que le serveur montrait pour [rel], tous ses dossiers compris. */
     private fun shownAs(rel: String): String {
         var end = rel.length
@@ -130,7 +159,7 @@ internal class Scanner(
 
     /** Ce que contient un dossier d'échange : vide s'il vient de disparaître, null s'il ne se lit pas. */
     private suspend fun swapContent(rel: String): List<RemoteEntry>? = try {
-        permits.withPermit { client.list(StoragePaths.join(root, rel)) }
+        listing(StoragePaths.join(root, rel))
             .takeIf { l -> l.none { it.isDirectory || it.skipped != null } }
     } catch (e: StorageException) {
         if (e.error.connectionLevel) throw e
@@ -146,5 +175,8 @@ internal class Scanner(
 
         /** Éléments par côté : au-delà, la mémoire du téléphone ne suffirait plus. */
         const val MAX_ENTRIES = 1_000_000
+
+        /** Nouveaux essais au plus par parcours : un serveur qui refuse tous ses dossiers ne le fait pas durer des heures. */
+        const val MAX_RETRIES = 20
     }
 }

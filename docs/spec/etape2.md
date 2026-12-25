@@ -340,7 +340,9 @@ le téléphone) est refusé sans créer d'exécution.
    par client sauf FTP : 1), en sautant `.allsync/`, les `…allsync-part` et les dossiers exclus par les filtres
    (§5.4). Un élément rendu avec `RemoteEntry.skipped` (lien vers un dossier, lien cassé, nom illisible…) est **inconnu,
    pas absent** : lui et tout ce qui est dessous sont laissés de côté des deux côtés, l'état est gardé, et un dossier qui
-   en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
+   en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Un sous-dossier qui ne se
+   lit pas (après les nouveaux essais du §5.8) est inconnu de la même façon, et signalé avec sa vraie raison (`kindOf`) ;
+   supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé. Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
 5. **Comparing** : charge `job_file_state` et les `conflicts`, classe chaque clé (§5.2), applique le mode (§5.3) et la
    politique de conflit (§5.5), ordonne le plan (§5.6). L'analyse s'arrête ici et renvoie le `SyncPlan`.
 6. Écrit la ligne `runs` (Running) puis **tout le plan** dans `run_items` (Pending), dans une transaction.
@@ -546,7 +548,8 @@ peut-être la dernière copie (coupure de courant) ; il est gardé, et signalé 
   moins de 24 h) les continue. L'échec nomme toujours le stockage distant, qu'il soit lu ou écrit.
 - Erreur de fichier (NotFound, AccessDenied, NoSpace sur un fichier, NameNotAllowed, Busy…) → `run_items.Failed`
   avec `FileErrorKind`, `errors++`, on continue. `NoSpace` 3 fois de suite → arrêt `Failed(NoSpace)`.
-- Erreur transitoire (`Io`, `Protocol`, `Busy`) : 2 nouveaux essais (1 s puis 5 s) avant Failed.
+- Erreur transitoire (`Io`, `Protocol`, `Busy`) : 2 nouveaux essais (1 s puis 5 s) avant Failed ; pareil pour la liste d'un
+  dossier pendant le parcours (20 nouveaux essais au plus par côté).
 - Nom refusé côté Y (`forbiddenNameChars`, longueur) : détecté au plan → Failed `NameNotAllowed` sans tentative.
 
 ### 5.9 Reprise, pause, annulation

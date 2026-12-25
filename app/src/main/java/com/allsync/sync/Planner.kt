@@ -7,6 +7,7 @@ import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.StorageError
 import kotlin.math.abs
 
 /** Une entrée trouvée par le parcours d'un côté, avec son chemin relatif à la racine du job. */
@@ -24,11 +25,12 @@ internal data class SideScan(
     val leftovers: List<ScanItem>,
     /** Chemins dont la clé était déjà prise (« A.jpg » et « a.jpg » vers un stockage insensible à la casse). */
     val duplicates: List<String>,
-    /** Sous-dossiers illisibles (droits) : leur contenu n'est ni comparé ni touché, des deux côtés. */
-    val unreadable: List<String> = emptyList(),
+    /** Sous-dossiers illisibles, avec l'erreur : leur contenu n'est ni comparé ni touché, des deux côtés. */
+    val unreadable: Map<String, StorageError> = emptyMap(),
     /**
-     * Éléments que le stockage a signalés sans pouvoir les suivre (lien vers un dossier, lien cassé…) : ce qui est à ce
-     * chemin ou dessous est inconnu, pas absent. Laissé de côté des deux côtés, sans erreur ; l'état est gardé.
+     * Éléments que le stockage a signalés sans pouvoir les suivre (lien vers un dossier, lien cassé…) et dossiers supprimés
+     * pendant le parcours : ce qui est à ce chemin ou dessous est inconnu, pas absent. Laissé de côté des deux côtés, sans
+     * erreur ; l'état est gardé.
      */
     val notFollowed: Set<String> = emptySet(),
     /** Comme [notFollowed], pour un nom que le stockage n'a pas su décoder : en plus, signalé comme erreur de fichier. */
@@ -45,7 +47,7 @@ internal data class SideScan(
     val doubled: Map<String, String> = emptyMap(),
 ) {
     /** Chemins dont le contenu est inconnu de ce côté. */
-    val unknown: Set<String> get() = unreadable.toSet() + notFollowed + undecodable
+    val unknown: Set<String> get() = unreadable.keys + notFollowed + undecodable
 
     val fileCount: Int get() = items.values.count { !it.isDirectory }
     val bytes: Long get() = items.values.sumOf { if (it.isDirectory) 0L else it.entry.size }

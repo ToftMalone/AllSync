@@ -9,6 +9,7 @@ import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncMethod
+import com.allsync.storage.RemoteEntry
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageClientFactory
@@ -125,6 +126,9 @@ class Hooks {
     /** Appelé avant `delete` ; peut lever une erreur pour simuler une panne ou une coupure. */
     @Volatile var delete: (suspend (String) -> Unit)? = null
 
+    /** Appelé avant `list` ; peut lever une erreur ou changer le stockage pendant le parcours. */
+    @Volatile var list: ((String) -> Unit)? = null
+
     /** Décalages demandés à `openRead`, par chemin. */
     val reads = CopyOnWriteArrayList<Pair<String, Long>>()
 }
@@ -138,6 +142,11 @@ private class Hooked(private val d: StorageClient, private val hooks: Hooks) : S
     override suspend fun openRead(path: String, offset: Long): InputStream {
         hooks.reads += path to offset
         return d.openRead(path, offset)
+    }
+
+    override suspend fun list(path: String): List<RemoteEntry> {
+        hooks.list?.invoke(path)
+        return d.list(path)
     }
 
     override suspend fun delete(path: String) {

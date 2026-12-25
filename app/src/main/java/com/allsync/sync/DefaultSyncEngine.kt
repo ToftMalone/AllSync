@@ -49,8 +49,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * Le moteur de l'app (docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier après une
- * erreur passagère) et [maxOpenPauseMs] n'existent que pour les tests.
+ * Le moteur de l'app (docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier ou de la liste
+ * d'un dossier après une erreur passagère) et [maxOpenPauseMs] n'existent que pour les tests.
  *
  * @param db jobs, stockages, état de la dernière synchro, exécutions, conflits.
  * @param clients ouvre un client par côté (deux clients distincts même si les deux côtés sont le même stockage).
@@ -287,7 +287,7 @@ class DefaultSyncEngine(
         val where = side.storage.name
         return scan.duplicates.map {
             ScanNote(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
-        } + scan.unreadable.map { ScanNote(it, FileErrorKind.AccessDenied, "dossier illisible ($where)") } +
+        } + scan.unreadable.toSortedMap().map { (rel, error) -> ScanNote(rel, kindOf(error), "dossier illisible ($where) : $error") } +
             scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") } +
             scan.unresolvedSwaps.sorted().map {
                 ScanNote(it, FileErrorKind.Other, "fichier mis de côté, nom d'origine incertain : à renommer ($where)")
@@ -371,14 +371,14 @@ class DefaultSyncEngine(
                 runCatching {
                     if (dstMissing) SideScan.Empty else on(session.dst) {
                         Scanner(session.dst.client, setup.destinationRoot, session.filter, session.caseInsensitive,
-                            session.dst.scanParallelism).scan()
+                            session.dst.scanParallelism, retryDelaysMs = retryDelaysMs).scan()
                     }
                 }
             }
             val srcResult = runCatching {
                 if (srcMissing) SideScan.Empty else on(session.src) {
                     Scanner(session.src.client, setup.sourceRoot, session.filter, session.caseInsensitive,
-                        session.src.scanParallelism).scan()
+                        session.src.scanParallelism, retryDelaysMs = retryDelaysMs).scan()
                 }
             }
             val srcScan = srcResult.getOrElse {
