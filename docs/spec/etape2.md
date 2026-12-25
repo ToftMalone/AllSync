@@ -633,6 +633,8 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   de l'app, si la demande a moins de 24 h et si le job n'est pas en pause. « Synchroniser » un job qui attend le sort de
   la file et le lance tout de suite, une seule fois.
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
+- Écran Synchro en cours : une synchro arrêtée depuis la notification ou interrompue par le système n'a pas de
+  résultat ; la page se ferme après 1,5 s avec « Synchro arrêtée » ou « Synchro interrompue » (`runs.state`).
 
 ### 6.2 Notification de progression (canal « Synchro en cours », priorité basse)
 Titre = nom du job, texte = « 62 % · 12,4 Mo/s · 3 min restantes », barre de progression, actions « Pause »/« Reprendre »

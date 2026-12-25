@@ -3,6 +3,7 @@ package com.allsync.ui.screens.sync
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import com.allsync.sync.RunState
 import com.allsync.sync.SyncPhase
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +38,7 @@ import com.allsync.ui.components.EndpointInfo
 import com.allsync.ui.components.EndpointPair
 import com.allsync.ui.components.FloatingActionBar
 import com.allsync.ui.components.IconActionButton
+import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PairLayout
 import com.allsync.ui.components.Symbol
@@ -50,12 +54,14 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.AppClock
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
+import kotlinx.coroutines.delay
 import java.time.Duration
 
 /**
  * Synchro en cours du job [jobId] (maquette `EnCours.dc.html`) : source ⇄ destination, carte d'avancement dont le
  * pourcentage roule, activité fichier par fichier (les nouvelles lignes montent), `home` → Accueil, Mettre en pause /
- * Reprendre, `schedule` → Historique, ⋮ → Arrêter la synchro (après confirmation, retour à la page d'avant). À la fin,
+ * Reprendre, `schedule` → Historique, ⋮ → Arrêter la synchro (après confirmation, retour à la page d'avant ;
+ * arrêtée d'ailleurs ou interrompue par Android, pareil, avec un message court). À la fin,
  * la navigation remplace cet écran par Synchro terminée (MainViewModel).
  */
 @Composable
@@ -70,6 +76,9 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val live = runs[jobId]
     // Synchro finie ou arrêtée pendant la sortie de l'écran : on garde le dernier état affiché.
     val run = rememberLast(live)
+    // Montrée ici, même avant une rotation : elle ne démarre plus, elle est finie.
+    val shown = vm.shownRuns[jobId]
+    if (live != null) SideEffect { vm.shownRuns[jobId] = live.runId } else if (shown != null) GoneRun(jobId, shown, vm, nav)
     val haptics = AllSyncTheme.haptics
     var menu by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
@@ -78,7 +87,7 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         PageColumn(bottomSpace = BarPageBottom) {
             PageHeader.Detail(job.name, onBack = { nav.back() }) {
                 // En cours, ou demandée et pas encore commencée (file, attente du réseau) : on peut l'arrêter.
-                if (stoppable(live != null, run != null)) {
+                if (stoppable(live != null, run != null || shown != null)) {
                     Box {
                         IconActionButton(Sym.MoreVert, onClick = { menu = true })
                         OverflowMenu(
@@ -100,7 +109,7 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
             if (run == null) {
                 // La synchro vient d'être demandée : elle attend son exécutant (ou la fin d'une autre synchro).
-                Row(
+                if (shown == null) Row(
                     Modifier.padding(top = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -158,6 +167,33 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         )
     }
 }
+
+/**
+ * La synchro montrée n'existe plus. Finie, Synchro terminée remplace la page aussitôt ; arrêtée depuis la notification
+ * ou interrompue par Android, elle n'a pas de résultat : après un court délai, la page se ferme et le dit. Sans effet si
+ * on l'a déjà quittée (« Arrêter la synchro » de la page).
+ */
+@Composable
+private fun GoneRun(jobId: Long, runId: Long, vm: MainViewModel, nav: Navigator) {
+    val toaster = LocalToaster.current
+    val stopped = stringResource(R.string.sync_stopped)
+    val interrupted = stringResource(R.string.sync_interrupted)
+    LaunchedEffect(runId) {
+        delay(GONE_DELAY_MS)
+        val state = vm.repository.runState(runId)
+        when {
+            nav.current != Screen.EnCours(jobId) -> Unit
+            state?.finished == true -> nav.onSyncFinished(jobId, runId)
+            else -> {
+                nav.back()
+                toaster.show(if (state == RunState.Cancelled) stopped else interrupted)
+            }
+        }
+    }
+}
+
+/** Le temps, pour une synchro finie, de laisser la place à Synchro terminée. */
+private const val GONE_DELAY_MS = 1_500L
 
 /** « 1 248 fichiers · 3,4 Go » (le dossier local). */
 @Composable

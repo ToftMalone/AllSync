@@ -37,6 +37,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncRun
 import com.allsync.util.AppClock
+import com.allsync.sync.RunState
 import java.io.IOException
 import java.time.Duration
 import java.time.LocalDateTime
@@ -221,6 +222,12 @@ class FakeRepository(
         return (1..entry.errors).map { i ->
             FileError("IMG_20261219_${"%04d".format(i)}.jpg", entry.mainErrorKind ?: FileErrorKind.AccessDenied)
         }
+    }
+
+    override suspend fun runState(runId: Long): RunState = when {
+        _runs.value.values.any { it.runId == runId } -> RunState.Running
+        historyEntry(runId) != null -> RunState.Success
+        else -> RunState.Cancelled
     }
 
     override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {

@@ -16,6 +16,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.SyncRun
 import com.allsync.storage.StorageSecret
+import com.allsync.sync.RunState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +127,9 @@ interface AllSyncRepository {
 
     /** Fichiers non copiés d'une exécution (détail de « 12 fichiers non copiés · accès refusé »). */
     suspend fun fileErrors(runId: Long): List<FileError>
+
+    /** Où en est une exécution, même arrêtée ou interrompue (hors de l'historique) ; null si elle n'existe plus. */
+    suspend fun runState(runId: Long): RunState?
 
     // ---- Parcourir ----
 

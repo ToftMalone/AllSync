@@ -244,6 +244,9 @@
     <string name="sync_stop_text">Les fichiers déjà copiés restent en place.</string>
     <string name="sync_stop_keep">Continuer</string>
     <string name="sync_stop_confirm">Arrêter</string>
+    <!-- Message court quand la page se ferme : arrêtée depuis la notification, ou interrompue par Android -->
+    <string name="sync_stopped">Synchro arrêtée</string>
+    <string name="sync_interrupted">Synchro interrompue</string>
     <string name="sync_activity_sent">Envoi vers %1$s · %2$s</string>
     <string name="sync_activity_received">Reçu depuis %1$s · %2$s</string>
     <string name="sync_activity_unchanged">Identique · ignoré</string>

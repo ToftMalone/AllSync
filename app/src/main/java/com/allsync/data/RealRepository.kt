@@ -49,6 +49,7 @@ import com.allsync.storage.StoragePaths
 import com.allsync.storage.StorageSecret
 import com.allsync.storage.webdav.DigestMemory
 import com.allsync.sync.DefaultSyncEngine
+import com.allsync.sync.RunState
 import com.allsync.sync.SyncEngine
 import com.allsync.sync.SyncPlan
 import com.allsync.system.SystemStatus
@@ -603,6 +604,9 @@ class RealRepository(
 
     override suspend fun fileErrors(runId: Long): List<FileError> =
         db.runs().failedItems(runId).map { it.toFileError() }
+
+    override suspend fun runState(runId: Long): RunState? =
+        db.runs().get(runId)?.let { run -> RunState.entries.firstOrNull { it.name == run.state } }
 
     // ---- Parcourir --------------------------------------------------------------------------------------------------
 

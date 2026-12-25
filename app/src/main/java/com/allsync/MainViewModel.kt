@@ -142,7 +142,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var draftBaseline: JobDraft = JobDraft()
         private set
 
+    /**
+     * Les synchros que « Synchro en cours » a montrées, par id de job, tant que la page est ouverte : une rotation ou
+     * une page passée par-dessus ne la font pas repartir de « Démarrage… » quand la synchro n'existe plus.
+     */
+    val shownRuns = mutableMapOf<Long, Long>()
+
     init {
+        viewModelScope.launch {
+            nav.state.collect { s -> shownRuns.keys.retainAll { Screen.EnCours(it) in s.stack } }
+        }
         // Une synchro finie remplace son écran « Synchro en cours » par « Synchro terminée ».
         viewModelScope.launch {
             repository.finishedRuns.collect { nav.onSyncFinished(it.jobId, it.runId) }
