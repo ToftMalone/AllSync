@@ -1,11 +1,14 @@
 package com.allsync.ui.screens.sync
 
+import android.net.ConnectivityManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.fake.FakeIds
 import com.allsync.data.fake.FakeRepository
@@ -16,6 +19,8 @@ import com.allsync.ui.ScreenTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
 
 /** Une synchro qui disparaît sans résultat (arrêtée depuis la notification, interrompue) ne laisse pas sa page figée. */
 class EnCoursScreenTest : ScreenTest() {
@@ -83,5 +88,38 @@ class EnCoursScreenTest : ScreenTest() {
         pass(3_000)
         assertEquals(Screen.EnCours(job), vm.nav.current)
         rule.onNodeWithText("Démarrage de la synchro…").assertIsDisplayed()
+    }
+
+    /** Sans réseau, Android ne commence pas la synchro : la page le dit, et suit le retour du réseau. */
+    @Test
+    fun a_missing_network_is_said_and_followed() {
+        vm.nav.open(Screen.Job(FakeIds.JOB_PHOTOS))
+        repo.stopSync(job)
+        vm.nav.open(Screen.EnCours(FakeIds.JOB_PHOTOS))
+        showShell()
+        rule.onNodeWithText("Démarrage de la synchro…").assertIsDisplayed()
+        pass(5_000)
+        rule.onNodeWithText("En attente du réseau…").assertIsDisplayed()
+
+        val connectivity = shadowOf(rule.activity.getSystemService(ConnectivityManager::class.java))
+        val wifi = ShadowNetwork.newInstance(1)
+        connectivity.networkCallbacks.forEach { it.onAvailable(wifi) }
+        pass()
+        rule.onNodeWithText("Démarrage de la synchro…").assertIsDisplayed()
+        connectivity.networkCallbacks.forEach { it.onLost(wifi) }
+        pass()
+        rule.onNodeWithText("Annuler").performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        assertEquals(Screen.Job(FakeIds.JOB_PHOTOS), vm.nav.current)
+    }
+
+    /** Derrière une autre synchro, l'attente n'a rien à voir avec le réseau. */
+    @Test
+    fun a_queued_run_does_not_blame_the_network() {
+        vm.nav.open(Screen.EnCours(FakeIds.JOB_PHOTOS))
+        showShell()
+        pass(6_000)
+        checkNotNull(repo.runs.value[job]) { "l'autre synchro tourne" }
+        rule.onNodeWithText("En attente du réseau…").assertDoesNotExist()
     }
 }

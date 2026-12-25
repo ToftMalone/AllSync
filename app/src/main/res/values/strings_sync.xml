@@ -228,6 +228,7 @@
     <string name="sync_done_open_storage">Ouvrir le stockage</string>
     <string name="sync_done_decide">Trancher les conflits</string>
     <string name="sync_starting">Démarrage de la synchro…</string>
+    <string name="sync_waiting_network">En attente du réseau…</string>
     <string name="sync_rule_both">Garder les deux versions</string>
     <plurals name="sync_sync_files">
         <item quantity="one">Synchroniser %1$s fichier</item>

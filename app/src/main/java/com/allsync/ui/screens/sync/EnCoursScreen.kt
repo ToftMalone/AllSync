@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +45,7 @@ import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.PairLayout
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.SyncProgressCard
+import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.components.pairDirection
 import com.allsync.ui.components.rise
 import com.allsync.ui.components.storageRef
@@ -54,6 +57,7 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.AppClock
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
+import com.allsync.util.rememberOnline
 import kotlinx.coroutines.delay
 import java.time.Duration
 
@@ -108,15 +112,13 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             )
 
             if (run == null) {
-                // La synchro vient d'être demandée : elle attend son exécutant (ou la fin d'une autre synchro).
-                if (shown == null) Row(
-                    Modifier.padding(top = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(20.dp), color = cs.primary, strokeWidth = 2.dp)
-                    Text(stringResource(R.string.sync_starting), style = rf(14, 20), color = cs.onSurfaceVariant)
-                }
+                if (shown == null) StartingRow(
+                    otherRunning = runs.isNotEmpty(),
+                    onCancel = {
+                        repo.stopSync(jobId)
+                        nav.back()
+                    },
+                )
             } else {
                 SyncProgressCard(
                     run, Modifier.padding(top = 12.dp), remaining = remember(run) { estimateRemaining(run) }, method = job.method,
@@ -167,6 +169,36 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         )
     }
 }
+
+/**
+ * La synchro vient d'être demandée : elle attend son exécutant (ou la fin d'une autre synchro). Android ne la commence
+ * pas sans réseau : au bout de quelques secondes, on le dit et on propose d'annuler ; le message suit le réseau.
+ */
+@Composable
+private fun StartingRow(otherRunning: Boolean, onCancel: () -> Unit) {
+    val online by rememberOnline()
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(NO_NETWORK_DELAY_MS)
+        late = true
+    }
+    val waiting = late && !online && !otherRunning
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = cs.primary, strokeWidth = 2.dp)
+        Text(
+            stringResource(if (waiting) R.string.sync_waiting_network else R.string.sync_starting),
+            Modifier.weight(1f), style = rf(14, 20), color = cs.onSurfaceVariant,
+        )
+        if (waiting) TextPillButton(stringResource(R.string.action_cancel), onClick = onCancel)
+    }
+}
+
+/** Le temps de commencer normalement avant de parler du réseau. */
+private const val NO_NETWORK_DELAY_MS = 5_000L
 
 /**
  * La synchro montrée n'existe plus. Finie, Synchro terminée remplace la page aussitôt ; arrêtée depuis la notification

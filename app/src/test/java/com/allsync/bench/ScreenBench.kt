@@ -298,6 +298,12 @@ class ScreenBench {
 
     @Test fun enCours() = shell("EnCours") { open(Screen.EnCours(FakeIds.JOB_DOCUMENTS)) }
 
+    /** Demandée sans réseau : « En attente du réseau… » et Annuler. */
+    @Test fun enCoursSansReseau() {
+        vm.repository.stopSync(FakeIds.JOB_DOCUMENTS)
+        shell("EnCours-sans-reseau", interact = { pass(6_000) }) { open(Screen.EnCours(FakeIds.JOB_PHOTOS)) }
+    }
+
     @Test fun termine() = shell("Termine") { open(Screen.Termine(FakeIds.RUN_DOCUMENTS)) }
 
     /** Une synchro « Envoyer uniquement » (Photos) : envoyés, non copiés, conflits, inchangés. */
