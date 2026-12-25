@@ -23,8 +23,11 @@ internal data class SideScan(
     val ignored: Set<String>,
     /** Fichiers temporaires et échanges laissés par une exécution précédente (`…allsync-part`, `.allsync-swap-*`). */
     val leftovers: List<ScanItem>,
-    /** Chemins dont la clé était déjà prise (« A.jpg » et « a.jpg » vers un stockage insensible à la casse). */
-    val duplicates: List<String>,
+    /**
+     * Éléments de même clé (« A.jpg » et « a.jpg » vers un stockage insensible à la casse), par ordre de nom : [items] n'en
+     * garde qu'un, le premier tant que le moteur n'a pas choisi mieux.
+     */
+    val twins: Map<String, List<ScanItem>>,
     /** Sous-dossiers illisibles, avec l'erreur : leur contenu n'est ni comparé ni touché, des deux côtés. */
     val unreadable: Map<String, StorageError> = emptyMap(),
     /**
@@ -49,11 +52,15 @@ internal data class SideScan(
     /** Chemins dont le contenu est inconnu de ce côté. */
     val unknown: Set<String> get() = unreadable.keys + notFollowed + undecodable
 
+    /** Parmi [twins], les chemins laissés de côté parce qu'un autre a pris leur clé. */
+    val duplicates: List<String>
+        get() = twins.flatMap { (key, all) -> all.map { it.rel }.filter { it != items[key]?.rel } }.sorted()
+
     val fileCount: Int get() = items.values.count { !it.isDirectory }
     val bytes: Long get() = items.values.sumOf { if (it.isDirectory) 0L else it.entry.size }
 
     companion object {
-        val Empty = SideScan(emptyMap(), emptySet(), emptyList(), emptyList())
+        val Empty = SideScan(emptyMap(), emptySet(), emptyList(), emptyMap())
     }
 }
 

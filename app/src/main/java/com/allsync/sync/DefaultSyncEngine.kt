@@ -302,6 +302,30 @@ class DefaultSyncEngine(
         else RunFailure.FolderEmptied(setup.destination.id, setup.destinationRoot)
 
     /**
+     * Des noms de [side] qui ne diffèrent que par la casse ou la forme Unicode : un seul est synchronisé, les autres sont
+     * signalés. Le fichier de la dernière synchro garde sa place, un nouveau venu n'est jamais copié sur lui en face : on
+     * prend celui qui n'a pas changé depuis, sinon celui qui a le nom noté dans l'état ou celui d'en face, sinon le premier.
+     */
+    private fun chooseTwins(side: Side, scan: SideScan, other: SideScan, base: Map<String, FileStateEntity>): SideScan {
+        if (scan.twins.isEmpty()) return scan
+        val chosen = scan.twins.mapValues { (key, all) ->
+            val b = base[key]
+            val synced = all.filter { b != null && unchanged(side, it.entry, b) }.ifEmpty { all }
+            synced.firstOrNull { it.rel == b?.path } ?: synced.firstOrNull { it.rel == other.items[key]?.rel } ?: synced.first()
+        }
+        val folders = chosen.filterValues { it.isDirectory }.mapValues { it.value.rel }
+        return scan.copy(items = scan.items + chosen, folders = scan.folders + folders)
+    }
+
+    /** [entry] a encore, sur [side], la taille et la date de la dernière synchro. */
+    private fun unchanged(side: Side, entry: RemoteEntry, base: FileStateEntity): Boolean {
+        if (entry.isDirectory || base.isDirectory) return entry.isDirectory == base.isDirectory
+        val (size, modified) = if (side.kind == FileComparator.SideKind.Source) base.srcSize to base.srcModified
+        else base.dstSize to base.dstModified
+        return entry.size == size && FileComparator.sameTime(entry.modifiedAt, modified, side.caps.mtimeToleranceMs)
+    }
+
+    /**
      * Une version 0.4 a pu recopier en face un fichier sous le nom que le serveur montrait (« CSHOFG~F » pour « Vol. 2. »).
      * Tant que cette copie est là, le vrai nom et l'autre désignent le même fichier : ni l'un ni l'autre n'est copié ni
      * supprimé, d'aucun côté, et c'est signalé. Sans elle, le fichier est comparé sous son vrai nom.
@@ -387,8 +411,8 @@ class DefaultSyncEngine(
             }
             srcScan to dstJob.await().getOrThrow()
         }
-        var srcScan = scannedSrc
-        var dstScan = scannedDst
+        var srcScan = chooseTwins(session.src, scannedSrc, scannedDst, base)
+        var dstScan = chooseTwins(session.dst, scannedDst, srcScan, base)
         progress.update { it.copy(sourceFiles = srcScan.fileCount, sourceBytes = srcScan.bytes, destinationBytes = dstScan.bytes) }
 
         // Échanges interrompus (`.allsync-swap-*`) : on remet l'original à sa place avant de comparer. L'analyse à blanc

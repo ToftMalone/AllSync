@@ -279,6 +279,45 @@ class EngineResilienceTest : EngineTestBase() {
         assertNull(c.choice)
     }
 
+    @Test
+    fun `un nouveau fichier du NAS au meme nom a la casse pres ne prend pas la place de celui deja synchronise`() {
+        // Le NAS écrit comme le téléphone, ou avec sa propre casse depuis le début (l'intrus a alors le nom du téléphone).
+        for ((synced, intruder) in listOf("photo.jpg" to "Photo.jpg", "photo.jpg" to "PHOTO.JPG", "Photo.jpg" to "photo.jpg")) {
+            tearDownBase()
+            setUpBase()
+            phoneIgnoresCase()
+            dst.write("/Backup/d/$synced", "ma photo", t1)
+            val id = job(SyncMethod.TwoWay, sourcePath = "/photos")
+            sync(id)
+            dst.write("/Backup/d/$intruder", "rien à voir", t2)
+            for (withPlan in listOf(true, false)) {
+                val plan = analyze(id)
+                assertEquals("$synced", 0, plan.toCopy)
+                val out = sync(id, plan = plan.takeIf { withPlan })
+                assertEquals("$synced", RunState.Partial, out.state)
+                assertEquals("$synced", listOf("d/$intruder"), runBlocking { db.runs().failedItems(out.runId) }.map { it.path })
+                assertEquals("$synced", "ma photo", src.read("/photos/d/photo.jpg"))
+            }
+            // Les suites du fichier synchronisé passent toujours, dans les deux sens.
+            src.write("/photos/d/photo.jpg", "ma photo retouchée", t3)
+            sync(id)
+            assertEquals("$synced", "ma photo retouchée", dst.read("/Backup/d/$synced"))
+            assertEquals("$synced", "rien à voir", dst.read("/Backup/d/$intruder"))
+        }
+    }
+
+    @Test
+    fun `deux noms a la casse pres, celui deja synchronise modifie sur le NAS - c'est lui qui est recu`() {
+        phoneIgnoresCase()
+        dst.write("/Backup/photo.jpg", "ma photo", t1)
+        val id = job(SyncMethod.TwoWay, sourcePath = "/photos")
+        sync(id)
+        dst.write("/Backup/photo.jpg", "ma photo retouchée", t2)
+        dst.write("/Backup/Photo.jpg", "rien à voir", t2)
+        sync(id)
+        assertEquals("ma photo retouchée", src.read("/photos/photo.jpg"))
+    }
+
     // ---- Choix périmés -------------------------------------------------------------------------------------------------
 
     @Test

@@ -343,6 +343,10 @@ le téléphone) est refusé sans créer d'exécution.
    en contient un n'est jamais supprimé ; seul un nom illisible est signalé (`NameNotAllowed`). Un sous-dossier qui ne se
    lit pas (après les nouveaux essais du §5.8) est inconnu de la même façon, et signalé avec sa vraie raison (`kindOf`) ;
    supprimé pendant le parcours (introuvable, et son parent ne le montre plus), il est inconnu sans être signalé. Chaque entrée : clé `matchKey(relatif, caseInsensitive = src.caseInsensitive || dst.caseInsensitive)`.
+   Deux noms d'un même côté qui ont la même clé (« Photo.jpg » et « photo.jpg » sur un NAS sous Linux) : un seul est
+   synchronisé, l'autre est signalé. C'est d'abord celui qui a encore la taille et la date de l'état, puis celui qui a le nom
+   de l'état, puis celui d'en face, sinon le premier dans l'ordre des noms : un nouveau venu ne remplace jamais en face le
+   fichier déjà synchronisé.
 5. **Comparing** : charge `job_file_state` et les `conflicts`, classe chaque clé (§5.2), applique le mode (§5.3) et la
    politique de conflit (§5.5), ordonne le plan (§5.6). L'analyse s'arrête ici et renvoie le `SyncPlan`.
 6. Écrit la ligne `runs` (Running) puis **tout le plan** dans `run_items` (Pending), dans une transaction.

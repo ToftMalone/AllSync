@@ -49,10 +49,10 @@ internal class Scanner(
     suspend fun scan(): SideScan {
         walk("", isRoot = true)
         val items = HashMap<String, ScanItem>()
-        val duplicates = ArrayList<String>()
+        val twins = HashMap<String, MutableList<ScanItem>>()
         found.sortedBy { it.rel }.forEach { item ->
             val key = StoragePaths.matchKey(item.rel, caseInsensitive)
-            if (items.putIfAbsent(key, item) != null) duplicates += item.rel
+            items.putIfAbsent(key, item)?.let { first -> twins.getOrPut(key) { mutableListOf(first) } += item }
         }
         val realFolders = HashMap<String, String>()
         folders.sorted().forEach { realFolders.putIfAbsent(StoragePaths.matchKey(it, caseInsensitive), it) }
@@ -60,7 +60,7 @@ internal class Scanner(
             items = items,
             ignored = ignored.map { StoragePaths.matchKey(it, caseInsensitive) }.toSet(),
             leftovers = leftovers.toList(),
-            duplicates = duplicates,
+            twins = twins,
             unreadable = unreadable.toMap(),
             notFollowed = notFollowed.toSet(),
             undecodable = undecodable.toSet(),
