@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,6 +151,38 @@ class MainViewModelTest {
         }
         vm.nav.back()
         assertEquals(listOf<Screen>(Screen.Nouveau1()), vm.nav.state.value.stack)
+        db.close()
+    }
+
+    /** Robolectric n'a pas de Keystore : le coffre refuse tout, comme sur un téléphone où il est en panne. */
+    @Test
+    fun a_password_the_vault_refuses_keeps_the_form_open_and_never_adds_the_storage_twice() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val vm = MainViewModel(app)
+        val db = app.container.database
+        val form = StorageForm.new(StorageType.FTP, "nas.local") { it.name }
+        form.updateUser("moi")
+        suspend fun save() {
+            vm.saveStorageForm(form, null)
+            withTimeout(5_000) {
+                while (form.saving && form.savedId == null) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    delay(10)
+                }
+            }
+        }
+        repeat(2) {
+            form.updatePassword("secret")
+            assertFalse("une saisie efface le message", form.secretNotSaved)
+            save()
+            assertTrue(form.secretNotSaved)
+            assertFalse("le bouton sert de nouveau", form.saving)
+            assertNull("la page reste ouverte", form.savedId)
+        }
+        assertEquals(1, db.storages().all().count { it.host == "nas.local" })
+        form.updatePassword("")
+        assertTrue("sans mot de passe, le coffre n'a rien à fournir", form.missingSecret(null))
         db.close()
     }
 

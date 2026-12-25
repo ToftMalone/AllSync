@@ -436,6 +436,16 @@ class ScreenBench {
         },
     ) { open(Screen.AjoutStockage(editStorageId = FakeIds.NAS)) }
 
+    /** Coffre du téléphone en panne : le message vient à l'écran tout seul, juste au-dessus des boutons. */
+    @Test fun ajoutStockageCoffre() = shell(
+        "AjoutStockage-coffre",
+        interact = {
+            (vm.repository as FakeRepository).vaultBroken = true
+            rule.onNodeWithText("Enregistrer").performClick()
+            pass(1_500)
+        },
+    ) { open(Screen.AjoutStockage(editStorageId = FakeIds.NAS)) }
+
     @Test fun ajoutStockage() = shell("AjoutStockage") {
         selectTab(Tab.Storages)
         open(Screen.AjoutStockage(preset = StorageType.SMB, host = "192.168.1.20"))

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -18,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,6 +129,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     }
     val haptics = AllSyncTheme.haptics
     val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -172,7 +175,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     }
 
     Box(Modifier.fillMaxSize()) {
-        PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE) {
+        PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE, scroll = scroll) {
             PageHeader.DetailSub(
                 title = stringResource(if (existing != null) R.string.cfg_edit_title else R.string.cfg_add_title),
                 onBack = { close(null) },
@@ -189,6 +192,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
             UnencryptedNotice(form.unencrypted(existing))
 
             TestMessage(form)
+            SecretNotSavedMessage(form, scroll)
 
             TextPillButton(
                 stringResource(R.string.cfg_add_search),
@@ -593,6 +597,26 @@ private fun ColumnScope.TestMessage(form: StorageForm) {
             Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
             style = rf(13, 18),
             color = if (state is TestState.Ok) AllSyncTheme.storage.good else cs.error,
+        )
+    }
+}
+
+/** Le stockage est enregistré, mais le coffre du téléphone a refusé son secret : même place et même forme que [TestMessage]. */
+@Composable
+private fun ColumnScope.SecretNotSavedMessage(form: StorageForm, scroll: ScrollState) {
+    val key = form.type == StorageType.SFTP && form.auth == StorageAuth.SshKey
+    val reduceMotion = AllSyncTheme.reduceMotion
+    AnimatedVisibility(form.secretNotSaved, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        // Déplié : le bas du formulaire vient au-dessus des boutons, sinon « Enregistrer » semblerait n'avoir rien fait.
+        LaunchedEffect(transition.currentState) {
+            if (transition.currentState != EnterExitState.Visible) return@LaunchedEffect
+            if (reduceMotion) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue)
+        }
+        Text(
+            stringResource(if (key) R.string.cfg_add_key_not_saved else R.string.cfg_add_password_not_saved),
+            Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            style = rf(13, 18),
+            color = cs.error,
         )
     }
 }

@@ -174,6 +174,8 @@
     <string name="cfg_add_retype_key">Le serveur a changé\u202F: choisis de nouveau la clé SSH. Celle déjà enregistrée ne sert qu’au serveur d’origine.</string>
     <string name="cfg_add_save_failed_title">Enregistrement impossible</string>
     <string name="cfg_add_save_failed_text">Le stockage n’a pas été enregistré. Réessaie.</string>
+    <string name="cfg_add_password_not_saved">Mot de passe non enregistré\u202F: le téléphone n’a pas pu le chiffrer. Le stockage est gardé, réessaie.</string>
+    <string name="cfg_add_key_not_saved">Clé SSH non enregistrée\u202F: le téléphone n’a pas pu la chiffrer. Le stockage est gardé, réessaie.</string>
     <string name="cfg_add_delete">Supprimer ce stockage</string>
     <string name="cfg_add_delete_title">Supprimer ce stockage\u202F?</string>
     <string name="cfg_add_delete_text">%1$s sera retiré d’AllSync. Les fichiers qu’il contient ne sont pas touchés.</string>

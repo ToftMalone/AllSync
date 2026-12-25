@@ -3,6 +3,7 @@ package com.allsync.data.fake
 import com.allsync.alerts.AlertRules
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.HistoryCsv
+import com.allsync.data.SecretNotSavedException
 import com.allsync.data.config.ImportResult
 import com.allsync.data.model.Alert
 import com.allsync.data.model.DashboardSummary
@@ -36,6 +37,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncRun
 import com.allsync.util.AppClock
+import java.io.IOException
 import java.time.Duration
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
@@ -139,10 +141,14 @@ class FakeRepository(
     override fun job(id: Long): Job? = _jobs.value.firstOrNull { it.id == id }
     override fun historyEntry(runId: Long): HistoryEntry? = _history.value.firstOrNull { it.runId == runId }
 
+    /** Coffre en panne : les stockages s'enregistrent sans leur mot de passe. */
+    @Volatile var vaultBroken = false
+
     override suspend fun saveStorage(storage: Storage, secret: StorageSecret?): Long {
         val id = if (storage.id == 0L) ids.incrementAndGet() else storage.id
         val saved = storage.copy(id = id)
         _storages.update { list -> if (list.any { it.id == id }) list.map { if (it.id == id) saved else it } else list + saved }
+        if (vaultBroken) throw SecretNotSavedException(id, IOException("coffre en panne"))
         return id
     }
 

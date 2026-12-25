@@ -93,6 +93,19 @@ internal class StorageForm(
     var savedId by mutableStateOf<Long?>(null)
     var saveFailed by mutableStateOf(false)
 
+    /** Stockage enregistré sans son mot de passe ni sa clé, que le coffre a refusé : à dire jusqu'à la saisie suivante. */
+    var secretNotSaved by mutableStateOf(false)
+
+    /** Son id : « Enregistrer » reprend ce stockage au lieu d'en ajouter un second. */
+    private var keptId: Long? = null
+
+    /** Le stockage [storageId] est enregistré, mais pas son secret : le formulaire reste ouvert pour réessayer. */
+    fun keepWithoutSecret(storageId: Long) {
+        keptId = storageId
+        saving = false
+        secretNotSaved = true
+    }
+
     /** Rang du dernier test : le résultat d'un test plus ancien, ou d'avant une modification, ne compte plus. */
     private var testId = 0
     private var testJob: Job? = null
@@ -103,6 +116,7 @@ internal class StorageForm(
         testJob = null
         fingerprint = null
         test = TestState.Idle
+        secretNotSaved = false
     }
 
     /** Lance [run] dans [scope] et montre son résultat, sauf si le formulaire a changé entre-temps. */
@@ -128,11 +142,12 @@ internal class StorageForm(
 
     /**
      * Il manque de quoi s'identifier, et le coffre ne peut pas l'avoir : nouveau stockage, ou passage du mot de passe à
-     * la clé SSH (ou l'inverse), ou autre serveur ([retypeSecret]). Enregistré ainsi, il échouerait à chaque synchro.
+     * la clé SSH (ou l'inverse), ou autre serveur ([retypeSecret]), ou secret que le coffre vient de refuser. Enregistré
+     * ainsi, il échouerait à chaque synchro.
      */
     fun missingSecret(existing: Storage?): Boolean {
         val auth = toStorage(existing).auth
-        return auth != StorageAuth.None && secret() == null && existing?.auth != auth || retypeSecret(existing)
+        return auth != StorageAuth.None && secret() == null && (existing?.auth != auth || keptId != null) || retypeSecret(existing)
     }
 
     /** Autre serveur ou connexion devenue non chiffrée : le secret du coffre ne le suit pas, il faut le retaper. */
@@ -246,7 +261,7 @@ internal class StorageForm(
         } else portNumber
         val sameTarget = existing != null && existing.type == type && existing.host == newHost && existing.port == newPort
         return Storage(
-            id = existing?.id ?: 0,
+            id = existing?.id ?: keptId ?: 0,
             type = type,
             name = name.trim(),
             host = newHost,

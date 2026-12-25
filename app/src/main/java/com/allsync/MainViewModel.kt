@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
+import com.allsync.data.SecretNotSavedException
 import com.allsync.data.SettingsRepository
 import com.allsync.data.config.ImportResult
 import com.allsync.di.AppContainer
@@ -300,6 +301,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun saveStorageForm(form: StorageForm, existing: Storage?) {
         if (form.saving) return
         form.saving = true
+        form.secretNotSaved = false
         val storage = form.toStorage(existing)
         val secret = form.secret()
         g.appScope.launch(Dispatchers.Main) {
@@ -307,6 +309,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 form.savedId = repository.saveStorage(storage, secret)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SecretNotSavedException) {
+                form.keepWithoutSecret(e.storageId)
             } catch (e: Exception) {
                 form.saving = false
                 form.saveFailed = true
