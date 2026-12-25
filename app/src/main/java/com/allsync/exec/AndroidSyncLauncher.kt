@@ -15,6 +15,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.sync.StopReason
 import com.allsync.sync.SyncPlan
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.launch
@@ -27,7 +28,8 @@ import kotlinx.coroutines.launch
  * - si même le service est refusé (app en arrière-plan) : WorkManager ([WorkSyncScheduler.enqueueNow]).
  *
  * Le plan de l'Analyse passe par une table en mémoire (id du job → plan), jamais par les extras. « Tout lancer » met
- * les jobs dans une file exécutée l'un après l'autre par le même exécutant.
+ * les jobs dans une file exécutée l'un après l'autre par le même exécutant ; la file est aussi écrite sur le téléphone
+ * ([WaitingRuns]), et ce qu'un processus tué ou un redémarrage n'a pas laissé partir est relancé ([resumeLost]).
  */
 class AndroidSyncLauncher(
     private val context: Context,
@@ -44,10 +46,20 @@ class AndroidSyncLauncher(
     /** Synchros demandées mais pas encore commencées (double appui, job UIDT en attente de réseau) : id → heure. */
     private val starting = ConcurrentHashMap<Long, Long>()
 
+    /** Les exécutants au travail : leurs synchros pas encore commencées attendent aussi. */
+    private val executions = CopyOnWriteArraySet<SyncExecution>()
+
+    private val waiting = WaitingRuns(context)
+
+    /** Ce que le processus précédent n'a pas fini de lancer, lu avant toute nouvelle demande. */
+    private val lost = waiting.all()
+
     // ---- SyncLauncher -----------------------------------------------------------------------------------------------
 
     override fun start(jobId: Long, trigger: RunTrigger, plan: SyncPlan?) {
-        if (isBusy(jobId)) return
+        if (isRunning(jobId)) return
+        // En attente derrière une autre dans « Tout lancer » : elle en sort et part maintenant, une seule fois.
+        if (!withdraw(jobId) && isBusy(jobId)) return
         stopRequested.remove(jobId)
         if (plan != null) plans[jobId] = plan
         starting[jobId] = System.currentTimeMillis()
@@ -55,9 +67,10 @@ class AndroidSyncLauncher(
     }
 
     override fun startAll(jobIds: List<Long>) {
-        val ids = jobIds.filterNot { isBusy(it) }.distinct()
+        val ids = jobIds.filterNot { isBusy(it) || isWaiting(it) }.distinct()
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
+        waiting.add(ids, now)
         ids.forEach { stopRequested.remove(it); starting[it] = now }
         val runs = ids.map { QueuedRun(it, RunTrigger.Manual) }
         // Un exécutant de file tourne déjà : il prendra les nouveaux à la suite.
@@ -75,6 +88,8 @@ class AndroidSyncLauncher(
         registry.requestStop(jobId, StopReason.User)
         plans.remove(jobId)
         synchronized(queue) { queue.removeAll { it.jobId == jobId } }
+        withdraw(jobId)
+        waiting.remove(jobId)
         val running = active[jobId]
         if (running != null) {
             running.cancel()
@@ -106,6 +121,15 @@ class AndroidSyncLauncher(
         active.remove(jobId, job)
     }
 
+    /** Un exécutant commence ou finit sa file. */
+    internal fun attach(execution: SyncExecution) {
+        executions += execution
+    }
+
+    internal fun detach(execution: SyncExecution) {
+        executions -= execution
+    }
+
     /** Prochaine synchro ajoutée par « Tout lancer » pendant qu'un exécutant de file tournait. */
     fun pollQueued(): QueuedRun? = synchronized(queue) { queue.removeFirstOrNull() }
 
@@ -135,9 +159,39 @@ class AndroidSyncLauncher(
         return stopped
     }
 
-    /** Un exécutant a fini (ou sauté) cette synchro. */
+    /** Un exécutant a fini (ou sauté) cette synchro, ou WorkManager l'a prise en charge. */
     fun released(jobId: Long) {
         starting.remove(jobId)
+        waiting.remove(jobId)
+    }
+
+    /**
+     * Au démarrage du processus, après la reprise des exécutions interrompues : relance les synchros de « Tout lancer »
+     * que le processus précédent n'a pas pu commencer (téléphone redémarré, app tuée). Comme pour une reprise, rien ne
+     * part plus d'un jour après la demande, ni pour un job mis en pause depuis.
+     */
+    suspend fun resumeLost() {
+        if (lost.isEmpty()) return
+        val left = waiting.all()
+        val planned = plannedByQueueJob()
+        for ((jobId, at) in lost) {
+            // Partie, arrêtée ou redemandée depuis, ou toujours prévue par JobScheduler : rien de perdu.
+            if (jobId !in left || jobId in planned || isBusy(jobId) || isWaiting(jobId)) continue
+            val job = db.jobs().get(jobId)
+            if (job != null && job.enabled && ManualResume.isRecent(at, System.currentTimeMillis()) &&
+                db.runs().unfinishedForJob(jobId) == null
+            ) {
+                scheduler().enqueueResume(jobId, fresh = true, trigger = RunTrigger.Manual)
+            }
+            waiting.remove(jobId)
+        }
+    }
+
+    /** Les synchros du job de file que JobScheduler garde (il survit à la mort du processus, pas à un redémarrage). */
+    private fun plannedByQueueJob(): Set<Long> {
+        if (Build.VERSION.SDK_INT < 34) return emptySet()
+        val pending = context.getSystemService(JobScheduler::class.java)?.getPendingJob(UIDT_QUEUE_ID) ?: return emptySet()
+        return pending.extras.getLongArray(SyncTransferJobService.EXTRA_JOB_IDS)?.toSet().orEmpty()
     }
 
     /** Vrai pendant qu'un exécutant de file (« Tout lancer ») tourne et lit [pollQueued]. */
@@ -147,9 +201,16 @@ class AndroidSyncLauncher(
     private fun isBusy(jobId: Long): Boolean {
         val since = starting[jobId]
         val pending = since != null && System.currentTimeMillis() - since < STARTING_GRACE_MS
-        return pending || registry.isRunning(jobId) || active.containsKey(jobId) ||
-            synchronized(queue) { queue.any { it.jobId == jobId } }
+        return pending || isRunning(jobId) || synchronized(queue) { queue.any { it.jobId == jobId } }
     }
+
+    private fun isRunning(jobId: Long) = registry.isRunning(jobId) || active.containsKey(jobId)
+
+    /** Vrai si un exécutant a cette synchro dans sa file, pas encore commencée. */
+    private fun isWaiting(jobId: Long) = executions.any { e -> e.notStarted().any { it.jobId == jobId } }
+
+    /** Retire une synchro pas encore commencée de la file des exécutants ; faux si aucune ne l'attendait. */
+    private fun withdraw(jobId: Long): Boolean = executions.toList().map { it.withdraw(jobId) }.any { it }
 
     // ---- Choix de l'exécutant ---------------------------------------------------------------------------------------
 
@@ -165,8 +226,8 @@ class AndroidSyncLauncher(
         // Dernier recours : WorkManager (accéléré si possible). La synchro partira dès que les contraintes le permettent.
         Log.w(SyncExecution.TAG, "Ni job UIDT ni service au premier plan : passage par WorkManager")
         runs.forEach {
-            starting.remove(it.jobId)
             runCatching { scheduler().enqueueNow(it.jobId, it.trigger) }
+            released(it.jobId)
         }
     }
 

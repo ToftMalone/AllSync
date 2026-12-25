@@ -67,7 +67,12 @@ class SyncTransferJobService : JobService() {
         val byUser = Build.VERSION.SDK_INT >= 31 && params.stopReason == JobParameters.STOP_REASON_USER
         current?.let { c.registry.requestStop(it.jobId, if (byUser) StopReason.User else StopReason.System) }
         job.cancel()
-        if (byUser) return false
+        val launcher = c.launcher as? AndroidSyncLauncher
+        if (byUser) {
+            // « Arrêter » du système : celles qui attendaient ne doivent pas repartir au prochain démarrage.
+            execution.notStarted().forEach { launcher?.released(it.jobId) }
+            return false
+        }
         // Arrêt par le système : la synchro en cours (et celles pas encore commencées) reprendront via WorkManager
         // dès que les contraintes le permettent — on ne peut pas reprogrammer un job UIDT depuis l'arrière-plan.
         // Pas encore d'exécution écrite (arrêt au tout début) : rien à reprendre, mais à lancer quand même.
@@ -77,7 +82,10 @@ class SyncTransferJobService : JobService() {
         if (scheduler == null || (current == null && waiting.isEmpty())) return current != null || waiting.isNotEmpty()
         appScope.launch {
             current?.let { runCatching { scheduler.enqueueResume(it.jobId, fresh = currentFresh, trigger = it.trigger) } }
-            waiting.forEach { runCatching { scheduler.enqueueResume(it.jobId, fresh = true, trigger = it.trigger) } }
+            waiting.forEach {
+                runCatching { scheduler.enqueueResume(it.jobId, fresh = true, trigger = it.trigger) }
+                launcher?.released(it.jobId)
+            }
         }
         return false
     }

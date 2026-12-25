@@ -12,8 +12,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Démarrage de l'arrière-plan, une fois par processus (docs/spec/etape2.md §6.3) : canaux de notification,
- * reprogrammation de tous les jobs, reprise des exécutions restées en cours, puis reprogrammation à chaque changement
- * de Réglages › Synchronisation en arrière-plan ou Données mobiles.
+ * reprogrammation de tous les jobs, reprise des exécutions restées en cours et de la file « Tout lancer »
+ * ([AndroidSyncLauncher.resumeLost]), puis reprogrammation à chaque changement de Réglages › Synchronisation en
+ * arrière-plan ou Données mobiles.
  *
  * Lancé par `DefaultAppContainer` à la création du planificateur (donc dès que le dépôt ou un worker le demande).
  */
@@ -26,6 +27,7 @@ internal object ExecBootstrap {
         settings: Flow<AppSettings>,
         scheduler: WorkSyncScheduler,
         registry: RunRegistry,
+        resumeLost: suspend () -> Unit = {},
     ) {
         synchronized(this) {
             if (started) return
@@ -45,6 +47,7 @@ internal object ExecBootstrap {
                     if (first) {
                         first = false
                         runCatching { scheduler.resumeUnfinished(registry::isRunning) }
+                        runCatching { resumeLost() }.onFailure { e -> Log.w(SyncExecution.TAG, "File « Tout lancer »", e) }
                     }
                 }
             } catch (e: IllegalStateException) {

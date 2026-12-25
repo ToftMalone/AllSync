@@ -42,12 +42,25 @@ internal class SyncExecution(
     @Synchronized
     fun notStarted(): List<QueuedRun> = remaining.toList()
 
+    /** Retire de la file une synchro pas encore commencée ; faux si elle n'y était pas. */
+    @Synchronized
+    fun withdraw(jobId: Long): Boolean = remaining.removeAll { it.jobId == jobId }
+
     /**
      * Exécute [initial] puis ce que « Tout lancer » a ajouté à la file du lanceur entre-temps ([drainLauncherQueue]).
      * Renvoie le bilan de chaque synchro lancée.
      */
     suspend fun runAll(initial: List<QueuedRun>, drainLauncherQueue: Boolean): List<SyncOutcome> {
         synchronized(this) { remaining.addAll(initial) }
+        launcher.attach(this)
+        try {
+            return drain(drainLauncherQueue)
+        } finally {
+            launcher.detach(this)
+        }
+    }
+
+    private suspend fun drain(drainLauncherQueue: Boolean): List<SyncOutcome> {
         val outcomes = mutableListOf<SyncOutcome>()
         while (true) {
             currentCoroutineContext().ensureActive()

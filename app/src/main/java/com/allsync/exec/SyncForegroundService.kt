@@ -109,7 +109,10 @@ class SyncForegroundService : Service() {
         worker?.cancel()
         val scheduler = c.scheduler as? WorkSyncScheduler
         if (scheduler != null) appScope.launch {
-            leftovers.forEach { (r, fresh) -> runCatching { scheduler.enqueueResume(r.jobId, fresh = fresh, trigger = r.trigger) } }
+            leftovers.forEach { (r, fresh) ->
+                runCatching { scheduler.enqueueResume(r.jobId, fresh = fresh, trigger = r.trigger) }
+                launcher?.released(r.jobId)
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

@@ -5,11 +5,14 @@ import android.app.Application
 import android.app.job.JobScheduler
 import android.net.NetworkCapabilities
 import androidx.work.Configuration
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.allsync.data.AppSettings
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.JobEntity
+import com.allsync.data.db.RunEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.model.RunTrigger
 import com.allsync.sync.RunControl
@@ -154,14 +157,14 @@ class SyncExecutionTest {
     fun stopping_a_running_sync_also_cancels_its_queued_resume() = runBlocking {
         val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()))
         scheduler.enqueueResume(a, delayMs = 60_000)
-        fun state() = androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(a)).get().single().state
-        assertEquals(androidx.work.WorkInfo.State.ENQUEUED, state())
+        fun state() = WorkManager.getInstance(app).getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(a)).get().single().state
+        assertEquals(WorkInfo.State.ENQUEUED, state())
         val exec = SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
         val done = scope.async { exec.runAll(listOf(QueuedRun(a, RunTrigger.Manual)), drainLauncherQueue = false) }
         waitUntil { started.size == 1 }
         launcher.stop(a)
         withTimeout(5_000) { done.await() }
-        waitUntil { state() == androidx.work.WorkInfo.State.CANCELLED }
+        waitUntil { state() == WorkInfo.State.CANCELLED }
     }
 
     @Test
@@ -198,6 +201,65 @@ class SyncExecutionTest {
         assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
         assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
     }
+
+    @Test
+    fun a_sync_waiting_in_the_queue_runs_once_when_started_by_hand() = runBlocking {
+        val exec = SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
+        val done = scope.async { exec.runAll(listOf(a, b, c).map { QueuedRun(it, RunTrigger.Manual) }, drainLauncherQueue = false) }
+        waitUntil { started.size == 1 }
+        fun asked() = generateSequence { shadowOf(app).nextStartedService }
+            .flatMap { it.getLongArrayExtra("com.allsync.extra.JOB_IDS")!!.toList() }.toList()
+        // « Tout lancer » encore une fois : b et c attendent déjà.
+        launcher.startAll(listOf(a, b, c))
+        delay(200)
+        assertEquals(emptyList<Long>(), asked())
+        // « Synchroniser » b : elle part maintenant, et la file ne la refera pas.
+        launcher.start(b)
+        val now = mutableListOf<Long>()
+        waitUntil { now += asked(); now.isNotEmpty() }
+        assertEquals(listOf(b), now)
+        release.getValue(a).complete(Unit)
+        release.getValue(c).complete(Unit)
+        withTimeout(5_000) { done.await() }
+        assertEquals(listOf(a, c), started.toList())
+    }
+
+    @Test
+    fun syncs_still_waiting_when_the_phone_restarts_are_started_again() = runBlocking {
+        val js = app.getSystemService(JobScheduler::class.java)
+        val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()))
+        fun newProcess() = AndroidSyncLauncher(app, scope, db, RunRegistry()) { scheduler }
+        fun resumed(id: Long) = WorkManager.getInstance(app).getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(id)).get()
+            .any { it.state == WorkInfo.State.ENQUEUED }
+        val (first, second, stopped, paused, begun, old) = List(6) { db.jobs().insert(nasJob("j$it")) }
+        launcher.startAll(listOf(first, second, stopped, paused, begun, old))
+        waitUntil { js.getPendingJob(AndroidSyncLauncher.UIDT_QUEUE_ID) != null }
+        launcher.stop(stopped)
+        db.jobs().setEnabled(paused, false)
+        db.runs().insert(RunEntity(jobId = begun, trigger = "Manual", state = "Running", startedAt = 1)) // reprise à part
+        WaitingRuns(app).add(listOf(old), System.currentTimeMillis() - 25 * 3_600_000L)
+
+        // Processus tué : JobScheduler garde la file, rien à refaire.
+        newProcess().resumeLost()
+        assertFalse(resumed(first) || resumed(second))
+        // Téléphone redémarré : il l'a oubliée.
+        js.cancelAll()
+        newProcess().resumeLost()
+        assertEquals(listOf(true, true, false, false, false, false), listOf(first, second, stopped, paused, begun, old).map(::resumed))
+        assertEquals(emptyMap<Long, Long>(), WaitingRuns(app).all())
+    }
+
+    @Test
+    fun a_finished_queue_leaves_nothing_to_start_again() = runBlocking {
+        launcher.startAll(listOf(a, b))
+        assertEquals(setOf(a, b), WaitingRuns(app).all().keys)
+        listOf(a, b).forEach { release.getValue(it).complete(Unit) }
+        val exec = SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
+        withTimeout(5_000) { exec.runAll(listOf(a, b).map { QueuedRun(it, RunTrigger.Manual) }, drainLauncherQueue = false) }
+        assertEquals(emptySet<Long>(), WaitingRuns(app).all().keys)
+    }
+
+    private operator fun <E> List<E>.component6() = this[5]
 
     @Test
     fun a_sync_stopped_before_it_started_can_be_asked_again_at_once() = runBlocking {

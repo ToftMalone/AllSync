@@ -628,7 +628,10 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   seulement si la dernière activité connue de l'exécution a moins de 24 h : plus vieille, elle est fermée (échec
   `Interrupted`, visible dans l'historique, sans alerte ni notification) et rien ne part (`ManualResume`). Un arrêt par
   l'utilisateur n'est jamais repris.
-- « Tout lancer » : file séquentielle dans le même job/service.
+- « Tout lancer » : file séquentielle dans le même job/service. La file est aussi écrite sur le téléphone (`WaitingRuns`) :
+  après un redémarrage ou un processus tué, les jobs qui attendaient encore partent par WorkManager au prochain démarrage
+  de l'app, si la demande a moins de 24 h et si le job n'est pas en pause. « Synchroniser » un job qui attend le sort de
+  la file et le lance tout de suite, une seule fois.
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
 
 ### 6.2 Notification de progression (canal « Synchro en cours », priorité basse)

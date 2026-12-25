@@ -103,7 +103,9 @@ open class DefaultAppContainer(
     // WorkManager (périodique, « nouveau fichier », reprises, maintenance) ; démarre l'arrière-plan.
     private val workScheduler by lazy {
         WorkSyncScheduler(context, database, settings.settings).also {
-            ExecBootstrap.start(context, appScope, settings.settings, it, registry)
+            ExecBootstrap.start(context, appScope, settings.settings, it, registry) {
+                (launcher as? AndroidSyncLauncher)?.resumeLost()
+            }
         }
     }
     override val scheduler: SyncScheduler get() = workScheduler
