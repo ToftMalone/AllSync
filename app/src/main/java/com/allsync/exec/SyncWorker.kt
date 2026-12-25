@@ -14,7 +14,10 @@ import androidx.work.WorkerParameters
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.enumOr
 import com.allsync.data.db.runState
+import com.allsync.data.db.toModel
+import com.allsync.data.model.Job
 import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.SyncMethod
 import com.allsync.notify.SyncNotifications
 import com.allsync.storage.StoragePaths
 import com.allsync.sync.RunState
@@ -83,7 +86,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         try {
-            if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.localPath)) return Result.success()
+            if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.toModel())) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
             // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).
             val outcome = RunLocks.shared.holding(applicationContext, c.registry.pausedFlow(jobId)) {
@@ -191,25 +194,44 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     /**
      * Vrai si un des médias qui ont déclenché le travail est sous le dossier local du job. Sans détail (trop de
      * changements d'un coup) ou si le MediaStore ne répond pas, on synchronise quand même (choix prudent).
+     *
+     * Un média supprimé n'a plus de dossier connu : il ne compte que si la méthode reporte les suppressions du téléphone.
+     * Une photo encore en cours d'écriture paraît supprimée elle aussi ; elle redéclenche une fois finie, et l'autre
+     * créneau, déjà armé, la voit.
      */
-    private fun newFileConcernsJob(sourcePath: String): Boolean {
+    private fun newFileConcernsJob(job: Job): Boolean {
         val uris = triggeredContentUris
         if (uris.isEmpty()) return true
-        val root = StoragePaths.normalize(sourcePath)
+        val root = StoragePaths.normalize(job.local.path)
+        val deletionsMatter = job.method == SyncMethod.TwoWay || job.method == SyncMethod.SendMirror
         for (uri in uris.take(MAX_URIS_CHECKED)) {
-            val rel = relativePathOf(uri) ?: return true
-            if (isUnder(rel, root)) return true
+            when (val media = mediaOf(uri)) {
+                Media.Unknown -> return true
+                Media.Gone -> if (deletionsMatter) return true
+                is Media.At -> if (isUnder(media.relativePath, root)) return true
+            }
         }
         return uris.size > MAX_URIS_CHECKED
     }
 
-    private fun relativePathOf(uri: Uri): String? = runCatching {
-        applicationContext.contentResolver.query(
-            uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else ""
-        }
-    }.getOrNull()
+    /** Ce que le MediaStore dit d'un média : son dossier, plus là, ou rien d'utilisable. */
+    private sealed interface Media {
+        data class At(val relativePath: String) : Media
+        data object Gone : Media
+        data object Unknown : Media
+    }
+
+    private fun mediaOf(uri: Uri): Media {
+        // Une collection entière : aucun média précis à chercher.
+        if (uri.lastPathSegment?.toLongOrNull() == null) return Media.Unknown
+        return runCatching {
+            applicationContext.contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.let(Media::At) else Media.Gone
+            }
+        }.getOrNull() ?: Media.Unknown
+    }
 
     companion object {
         const val KEY_JOB_ID = "job_id"
@@ -259,7 +281,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * Vrai si [relativePath] du MediaStore (« DCIM/Camera/ », vide pour la racine) est dans le dossier [root] du
-         * job (chemin du téléphone normalisé, « /DCIM »). Un média supprimé (chemin vide) compte : la racine.
+         * job (chemin du téléphone normalisé, « /DCIM »). Un chemin vide compte toujours : on ne sait pas mieux.
          */
         fun isUnder(relativePath: String, root: String): Boolean {
             val media = "/" + relativePath.trim('/')

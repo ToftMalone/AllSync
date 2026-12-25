@@ -3,7 +3,14 @@ package com.allsync.exec
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.work.Configuration
 import androidx.work.ForegroundInfo
 import androidx.work.ForegroundUpdater
@@ -43,10 +50,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -202,6 +211,51 @@ class SyncWorkerRunTest {
         // Le nouvel essai lui-même réessaie, 3 fois au plus.
         assertEquals(Result.retry(), worker(RunTrigger.NewFile, SyncWorker.RETRY_SLOT, attempt = 2).doWork())
         assertEquals(Result.success(), worker(RunTrigger.NewFile, SyncWorker.RETRY_SLOT, attempt = 3).doWork())
+    }
+
+    /** Un MediaStore où seul le média n° 1 (DCIM) existe encore ; le n° 3 donne une erreur. */
+    class Medias : ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sort: String?): Cursor {
+            if (uri.lastPathSegment == "3") error("panne")
+            return MatrixCursor(arrayOf(MediaStore.MediaColumns.RELATIVE_PATH)).apply {
+                when (uri.lastPathSegment) {
+                    "1" -> addRow(arrayOf("DCIM/Camera/"))
+                    "2" -> addRow(arrayOf("Pictures/WhatsApp/"))
+                }
+            }
+        }
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
+    }
+
+    @Test
+    fun a_deleted_media_only_starts_a_method_that_carries_deletions() = runBlocking {
+        Robolectric.buildContentProvider(Medias::class.java).create(MediaStore.AUTHORITY)
+        val files = MediaStore.Files.getContentUri("external")
+        suspend fun starts(method: String, vararg uris: Uri): Boolean {
+            db.jobs().upsert(db.jobs().get(jobId)!!.copy(method = method))
+            runs.clear()
+            TestListenableWorkerBuilder<SyncWorker>(app)
+                .setInputData(SyncWorker.input(jobId, RunTrigger.NewFile)).setTriggeredContentUris(uris.toList())
+                .build().doWork()
+            return runs.isNotEmpty()
+        }
+        fun media(id: Long) = ContentUris.withAppendedId(files, id)
+        val gone = media(99)
+        assertFalse(starts("SendOnly", gone))
+        assertFalse(starts("SendThenDelete", gone, media(2))) // sa propre suppression, et une photo d'ailleurs
+        assertTrue(starts("SendMirror", gone))
+        assertTrue(starts("TwoWay", gone))
+        assertTrue(starts("SendOnly", gone, media(1)))
+        // Rien de sûr : erreur du MediaStore, collection entière, aucun détail.
+        assertTrue(starts("SendOnly", media(3)))
+        assertTrue(starts("SendOnly", files))
+        assertTrue(starts("SendOnly"))
+        // L'autre créneau est armé dans tous les cas : une photo finie d'écrire ensuite est vue.
+        assertEquals(WorkInfo.State.ENQUEUED, infos(WorkSyncScheduler.newFileName(jobId, 1)).single().state)
     }
 
     @Test
