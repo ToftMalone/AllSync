@@ -48,6 +48,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
@@ -142,7 +144,7 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
 
     var listing by remember { mutableStateOf<Listing?>(null) }
     var slow by remember { mutableStateOf(false) }
-    // « Réessayer » relance la lecture du même dossier.
+    // « Réessayer » (ou l'accès aux fichiers donné) relance la lecture du même dossier.
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(storageId, path, attempt) {
         slow = false
@@ -186,6 +188,10 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val failed = ready?.error
+    // Retour des réglages d'Android où « Autoriser » a mené : le dossier se relit, seulement si c'était ça qui manquait.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (failed is StorageError.AllFilesAccessMissing) attempt++
+    }
 
     Box(Modifier.fillMaxSize()) {
         PageLazyColumn(bottomSpace = DossierBottomSpace, state = list) {
@@ -254,7 +260,6 @@ fun DossierScreen(side: Side, vm: MainViewModel, nav: Navigator) {
                                         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)),
                                     )
                                 }
-                                attempt++
                             },
                         )
                     }
