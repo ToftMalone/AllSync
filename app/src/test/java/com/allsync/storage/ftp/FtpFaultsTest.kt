@@ -66,7 +66,8 @@ class FtpFaultsTest {
         /** Non nul : accepte `AUTH TLS`, puis chiffre aussi les données. */
         var tls: SSLContext? = null
 
-        private fun encrypted(s: Socket): Socket = (tls!!.socketFactory.createSocket(s, null, s.port, true) as SSLSocket)
+        // Le nom est donné : Conscrypt, laissé en place par Robolectric, le chercherait sinon par un accès interdit au JDK.
+        private fun encrypted(s: Socket): Socket = (tls!!.socketFactory.createSocket(s, "127.0.0.1", s.port, true) as SSLSocket)
             .apply { useClientMode = false; startHandshake() }
 
         init {
