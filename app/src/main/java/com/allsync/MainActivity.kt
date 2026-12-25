@@ -13,10 +13,10 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.window.SplashScreenView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.allsync.notify.UpdateNotifier
 import com.allsync.ui.AllSyncApp
+import com.allsync.ui.edgeToEdge
 import com.allsync.util.inAppLocale
 
 class MainActivity : ComponentActivity() {
@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // L'écran de lancement s'efface en fondu sur l'app (themes.xml pour son contenu).
         splashScreen.setOnExitAnimationListener { leaveSplashScreen(it, window.decorView) }
-        enableEdgeToEdge()
+        edgeToEdge(vm)
         setContent { AllSyncApp(vm) }
         if (savedInstanceState == null && !intent.isReplayed) openFrom(intent)
     }

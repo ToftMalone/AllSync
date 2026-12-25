@@ -1,10 +1,13 @@
 package com.allsync.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,6 +26,8 @@ fun AllSyncApp(vm: MainViewModel) {
     val settings = vm.settings.collectAsStateWithLifecycle().value ?: return
     // Un seul message court pour toute l'app ; chaque coquille le dessine au-dessus de ses barres du bas.
     val toaster = remember { Toaster() }
+    val activity = LocalActivity.current as? ComponentActivity
+    LaunchedEffect(activity, settings.theme) { activity?.edgeToEdge(vm) }
     AllSyncTheme(settings) {
         CompositionLocalProvider(LocalToaster provides toaster) {
             Box(Modifier.fillMaxSize().background(cs.surface)) {
