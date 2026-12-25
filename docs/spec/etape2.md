@@ -915,7 +915,8 @@ Cette section décrit l'état réel du code là où il s'écarte des sections pr
   pour une session invitée. Le repli est retenu dans `storages.last_error = 'Unencrypted'` (schéma gelé) et
   effacé à la connexion chiffrée suivante.
 - **WebDAV** : `setModified` essaie PROPPATCH `lastmodified` (Nextcloud) puis `getlastmodified`, relit la date et
-  renvoie `false` si le serveur l'a ignorée.
+  renvoie `false` si le serveur l'a ignorée. Un nom qui n'est pas de l'UTF-8 (Apache montre les noms bruts du
+  disque) est signalé comme en SFTP et FTP (`UndecodableName`), jamais pris pour un fichier absent.
 - **Données mobiles « Petits fichiers »** : traitée comme « Jamais » pour les synchros automatiques (WorkManager ne
   filtre pas par taille).
 - **Interface** : l'Analyse ouvre un dialogue « règle pour tous les conflits » et montre les suppressions de chaque

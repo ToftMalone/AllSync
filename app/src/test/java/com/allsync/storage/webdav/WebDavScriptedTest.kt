@@ -4,6 +4,7 @@ import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageType
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
@@ -222,6 +223,22 @@ class WebDavScriptedTest {
         val e: StorageError = expect<StorageError.TooLarge> { runBlocking { anonymous().upload("/x", ByteArrayInputStream(ByteArray(1)), 1) } }
         assertFalse(e.transient || e.connectionLevel)
         assertEquals(FileErrorKind.TooLarge, DefaultSyncEngine.kindOf(e))
+    }
+
+    @Test
+    fun undecodableNamesAreReportedOneByOne(): Unit = runBlocking {
+        fun file(name: String) = "<d:response><d:href>/remote.php/dav/files/thomas/$name</d:href><d:propstat><d:prop><d:resourcetype/>" +
+            "<d:getcontentlength>1</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+        // « café » et « cafè » en Latin-1, le premier aussi en UTF-8, et un vrai caractère U+FFFD.
+        server.enqueue(
+            multistatus(
+                "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">" + file("caf%E9.jpg") + file("caf%E8.jpg") +
+                    file("caf%C3%A9.jpg") + file("a%ef%bf%bd.jpg") + "</d:multistatus>",
+            ),
+        )
+        val l = anonymous().list("/")
+        assertEquals(listOf("/café.jpg", "/a\uFFFD.jpg"), l.filter { it.skipped == null }.map { it.path })
+        assertEquals(2, l.count { it.skipped == SkippedEntry.UndecodableName })
     }
 
     @Test

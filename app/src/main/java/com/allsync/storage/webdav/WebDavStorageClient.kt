@@ -4,6 +4,7 @@ import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.storage.ConnectionInfo
 import com.allsync.storage.RemoteEntry
+import com.allsync.storage.SkippedEntry
 import com.allsync.storage.SpaceInfo
 import com.allsync.storage.StorageCapabilities
 import com.allsync.storage.StorageClient
@@ -183,6 +184,7 @@ class WebDavStorageClient(
     private fun listing(p: String, requestUrl: HttpUrl, all: List<DavResource>): List<RemoteEntry> {
         var answered = false
         val children = LinkedHashMap<String, RemoteEntry>()
+        val unreadable = ArrayList<RemoteEntry>() // plusieurs peuvent porter le même chemin : jamais fondus
         for (res in all) {
             if (res.status == 404 || res.status == 410) continue // supprimé pendant le listage
             fun unusable(why: String): Nothing =
@@ -193,12 +195,26 @@ class WebDavStorageClient(
             answered = true
             when {
                 e.path == p -> if (!e.isDirectory) throw StorageException(StorageError.NotADirectory(p))
-                StoragePaths.parent(e.path) == p -> children.putIfAbsent(e.path, e)
+                StoragePaths.parent(e.path) == p -> if (undecodable(requestUrl, res)) {
+                    unreadable += RemoteEntry(e.path, isDirectory = false, skipped = SkippedEntry.UndecodableName)
+                } else {
+                    children.putIfAbsent(e.path, e)
+                }
                 StoragePaths.relativize(p, e.path) == null -> unusable("adresse hors du dossier")
             }
         }
         if (!answered) throw StorageException(StorageError.Protocol("Liste de $p : réponse vide"))
-        return children.values.toList()
+        return children.values + unreadable
+    }
+
+    /**
+     * Le nom de [res] n'est pas de l'UTF-8 (serveur qui montre les noms bruts du disque, comme Apache) : OkHttp en a
+     * remplacé des octets par U+FFFD, et ce chemin ne désigne plus rien. Un vrai U+FFFD, lui, est écrit `%EF%BF%BD`.
+     */
+    private fun undecodable(requestUrl: HttpUrl, res: DavResource): Boolean {
+        val url = resolve(requestUrl, res.href) ?: return false
+        val i = url.pathSegments.indexOfLast { it.isNotEmpty() }
+        return i >= 0 && url.pathSegments[i].count { it == '\uFFFD' } > REAL_FFFD.findAll(url.encodedPathSegments[i]).count()
     }
 
     override suspend fun openRead(path: String, offset: Long): InputStream = op("openRead", path) {
@@ -764,6 +780,8 @@ class WebDavStorageClient(
 
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
         private const val MAX_REDIRECTS = 5
+
+        private val REAL_FFFD = Regex("%EF%BF%BD", RegexOption.IGNORE_CASE)
 
         /** Les dates WebDAV sont à la seconde, comme l'en-tête `Date`. */
         private const val DATE_SLACK_MS = 2_000
