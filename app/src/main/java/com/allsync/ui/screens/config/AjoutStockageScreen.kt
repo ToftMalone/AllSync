@@ -3,6 +3,7 @@ package com.allsync.ui.screens.config
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -87,6 +88,7 @@ import com.allsync.ui.components.pop
 import com.allsync.ui.components.shapeSpec
 import com.allsync.ui.components.storageRef
 import com.allsync.ui.pages.PageColumn
+import com.allsync.ui.pages.ToolBack
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Motion
 import com.allsync.ui.theme.Sym
@@ -123,6 +125,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                         args.deviceName ?: names.getValue(args.preset), args.preset, args.host, args.port, args.path, args.secure,
                     )
                     applyDevice(device) { names.getValue(it) }
+                    markOpened()
                 }
                 else -> StorageForm.new(args.preset, args.host) { names.getValue(it) }
             }
@@ -145,6 +148,13 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     fun close(savedId: Long?) {
         if (vm.releaseStorageForm(form)) onClose(savedId)
     }
+    // Retour (flèche ou geste) avec une saisie en cours : on demande, comme l'assistant de job.
+    var abandoning by rememberSaveable { mutableStateOf(false) }
+    val unsaved = form.hasUnsavedInput
+    ToolBack(enabled = unsaved) { abandoning = true }
+    // Le parcours d'accueil n'a pas la pile de pages : son retour passe par ici tant qu'il y a une saisie.
+    val onboarding by vm.onboardingStorage.collectAsStateWithLifecycle()
+    BackHandler(enabled = unsaved && onboarding != null) { abandoning = true }
     // Une page ouverte par-dessus (notification touchée) : on se refermera en y revenant, pas elle.
     val navState by vm.nav.state.collectAsStateWithLifecycle()
     LaunchedEffect(form.savedId, navState) { form.savedId?.let { if (vm.isShowing(args)) close(it) } }
@@ -180,7 +190,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
         PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE, scroll = scroll) {
             PageHeader.DetailSub(
                 title = stringResource(if (existing != null) R.string.cfg_edit_title else R.string.cfg_add_title),
-                onBack = { close(null) },
+                onBack = { if (unsaved) abandoning = true else close(null) },
             ) {
                 if (existing != null) {
                     IconActionButton(Sym.Delete, onClick = { deleting = true }, label = stringResource(R.string.cfg_add_delete))
@@ -225,6 +235,26 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
                 enabled = form.canSave && !form.saving,
             )
         }
+    }
+
+    if (abandoning) {
+        AlertDialog(
+            onDismissRequest = { abandoning = false },
+            title = { Text(stringResource(if (existing != null) R.string.create_abandon_edit_title else R.string.cfg_add_abandon_title)) },
+            text = {
+                Text(
+                    stringResource(if (existing != null) R.string.cfg_edit_abandon_text else R.string.create_abandon_text),
+                    style = rf(14, 20),
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    abandoning = false
+                    close(null)
+                }) { Text(stringResource(R.string.create_abandon_confirm)) }
+            },
+            dismissButton = { TextButton({ abandoning = false }) { Text(stringResource(R.string.create_abandon_dismiss)) } },
+        )
     }
 
     form.fingerprint?.let { fp ->

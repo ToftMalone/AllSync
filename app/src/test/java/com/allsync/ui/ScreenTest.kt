@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.allsync.MainViewModel
 import com.allsync.bench.BenchApplication
@@ -80,6 +81,8 @@ abstract class ScreenTest(private val scenario: FakeScenario = FakeScenario.Step
         while (left > 0) {
             val step = minOf(left, 50)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step))
+            // Compose l'envoie par un message du fil principal, que la fin d'un test précédent peut avoir jeté.
+            Snapshot.sendApplyNotifications()
             rule.mainClock.advanceTimeBy(step)
             left -= step
         }

@@ -133,6 +133,9 @@
     <!-- ==================== Ajouter un stockage ==================== -->
     <string name="cfg_add_title">Ajouter un stockage</string>
     <string name="cfg_edit_title">Modifier le stockage</string>
+    <!-- Retour avec une saisie en cours -->
+    <string name="cfg_add_abandon_title">Abandonner ce stockage\u202F?</string>
+    <string name="cfg_edit_abandon_text">Le stockage restera tel qu’il était.</string>
     <string name="cfg_add_type_group">Type de stockage</string>
     <string name="cfg_add_name">Nom</string>
     <string name="cfg_add_host">Adresse</string>

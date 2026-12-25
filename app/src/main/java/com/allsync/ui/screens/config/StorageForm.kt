@@ -109,6 +109,19 @@ internal class StorageForm(
     private var testId = 0
     private var testJob: Job? = null
 
+    /** Tout ce qu'on peut saisir, empreinte acceptée comprise. */
+    private fun content() = listOf(
+        type, name, host, port, share, url, user, password, auth, keyName, ftp, domain, passive, passphrase, pinnedFingerprint,
+    )
+
+    private var opened = content()
+
+    /** Le formulaire vient d'être pré-rempli : c'est son état de départ, il n'y a rien à perdre. */
+    fun markOpened() { opened = content() }
+
+    /** Quelque chose a été saisi et serait perdu en fermant (un enregistrement lancé, lui, va au bout). */
+    val hasUnsavedInput: Boolean get() = !saving && savedId == null && content() != opened
+
     private fun edited() {
         testId++
         testJob?.cancel()
