@@ -81,6 +81,8 @@ class AndroidSyncLauncher(
         } else {
             // Pas encore commencée : l'exécutant la sautera ; un job UIDT en attente de réseau est annulé.
             stopRequested += jobId
+            // L'exécutant annulé ne viendra pas le dire : « Synchroniser » doit pouvoir la redemander tout de suite.
+            starting.remove(jobId)
             if (Build.VERSION.SDK_INT >= 34) {
                 context.getSystemService(JobScheduler::class.java)?.cancel(uidtJobId(jobId))
             }

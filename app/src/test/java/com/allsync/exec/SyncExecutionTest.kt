@@ -176,16 +176,20 @@ class SyncExecutionTest {
         control.resume()
     }
 
+    /** Un job vers un NAS : il passe par un job UIDT. */
+    private suspend fun nasJob(n: String): JobEntity {
+        val storages = db.storages().all()
+        val nas = storages.firstOrNull { it.type == "SMB" }?.id
+            ?: db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        return JobEntity(
+            name = n, localStorageId = storages.first { it.type == "PHONE" }.id, localPath = "/$n", remoteStorageId = nas,
+            remotePath = "/", method = "SendOnly",
+        )
+    }
+
     @Test
     fun the_user_initiated_job_accepts_a_vpn_and_a_network_without_internet() = runBlocking {
-        val phone = db.storages().all().first().id
-        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
-        val id = db.jobs().insert(
-            JobEntity(
-                name = "n", localStorageId = phone, localPath = "/n", remoteStorageId = nas,
-                remotePath = "/", method = "SendOnly",
-            ),
-        )
+        val id = db.jobs().insert(nasJob("n"))
         launcher.start(id)
         val js = app.getSystemService(JobScheduler::class.java)
         waitUntil { js.getPendingJob(AndroidSyncLauncher.uidtJobId(id)) != null }
@@ -196,12 +200,21 @@ class SyncExecutionTest {
     }
 
     @Test
+    fun a_sync_stopped_before_it_started_can_be_asked_again_at_once() = runBlocking {
+        val id = db.jobs().insert(nasJob("n"))
+        val js = app.getSystemService(JobScheduler::class.java)
+        fun pending() = js.getPendingJob(AndroidSyncLauncher.uidtJobId(id)) != null
+        launcher.start(id) // pas de réseau : le job attend
+        waitUntil { pending() }
+        launcher.stop(id)
+        waitUntil { !pending() }
+        launcher.start(id)
+        waitUntil { pending() }
+        assertFalse(launcher.consumeStopRequest(id))
+    }
+
+    @Test
     fun runs_added_while_the_queue_job_finishes_get_a_new_job() = runBlocking {
-        val phone = db.storages().all().first().id
-        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
-        fun nasJob(n: String) = JobEntity(
-            name = n, localStorageId = phone, localPath = "/$n", remoteStorageId = nas, remotePath = "/", method = "SendOnly",
-        )
         val x = db.jobs().insert(nasJob("x"))
         val y = db.jobs().insert(nasJob("y"))
         val js = app.getSystemService(JobScheduler::class.java)
