@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -118,5 +119,24 @@ class MainShellTest {
         nav { back() }
         rule.onNodeWithText("Voir").assertExists()
         rule.onNodeWithText("À vérifier").assertDoesNotExist()
+    }
+
+    @Test
+    fun `apres la mort du processus, la premiere page s ouvre avec son animation`() {
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Shell(vm) }
+        nav { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+        // L'app est tuée page ouverte : l'état d'Android revient, la navigation (ViewModel) repart de l'Accueil.
+        vm = MainViewModel(rule.activity.application)
+        rule.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        rule.mainClock.autoAdvance = false
+        pass()
+        rule.onNodeWithText("Voir").assertExists()
+        rule.runOnUiThread { vm.nav.open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+        pass(100)
+        rule.onNodeWithText("Voir").assertExists() // l'Accueil se voit encore sous la page qui grandit
+        pass()
+        rule.onNodeWithText("Voir").assertDoesNotExist()
     }
 }

@@ -99,8 +99,11 @@ fun MainShell(vm: MainViewModel) {
             launch { contentAlpha.animateTo(1f, tween(300, if (closing) 0 else 120, Motion.Emphasized)) }
             progress.animateTo(1f, tween(520, easing = Motion.Emphasized))
             settled = true
-        } else if (shown != null) {
+        } else {
+            // Aussi sans page affichée : après la mort du processus, l'état gardé est celui d'une page oubliée depuis, et
+            // la prochaine doit s'ouvrir normalement.
             settled = false
+            if (shown == null) return@LaunchedEffect
             // Après un retour prédictif, la page garde la taille où le geste l'a laissée en rentrant dans sa carte.
             launch { contentAlpha.animateTo(0f, tween(120)) }
             progress.animateTo(0f, tween(380, easing = Motion.EmphasizedAccelerate))
