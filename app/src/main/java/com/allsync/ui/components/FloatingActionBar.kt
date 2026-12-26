@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -56,7 +57,7 @@ private val BUTTONS_FADE = 70.dp
 
 /**
  * La barre d'actions flottante des pages (Détail du job, Analyse, Synchro en cours, Choisir un dossier) : la pilule du
- * dock en pleine largeur. 64 dp, rayon 32, `surfaceContainerHigh`, ombre 0 8 24 à 22 %, 16 dp des bords et 24 dp
+ * dock en pleine largeur. 64 dp (plus avec un grand texte système), rayon 32, `surfaceContainerHigh`, ombre 0 8 24 à 22 %, 16 dp des bords et 24 dp
  * au-dessus de la barre de navigation (et du clavier). À poser en bas de la page (aligné `BottomCenter`) : elle prend
  * toute la largeur, avec derrière elle le dégradé qui fond la page.
  *
@@ -80,7 +81,7 @@ fun FloatingActionBar(
                 .dropShadow(BarShape, Shadow(radius = 24.dp, color = Shadows.Dock, offset = DpOffset(0.dp, 8.dp)))
                 .clip(BarShape)
                 .background(cs.surfaceContainerHigh)
-                .height(64.dp)
+                .heightIn(min = 64.dp)
                 .padding(contentPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing),
@@ -141,7 +142,7 @@ fun BarButton(
     }
     Row(
         modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

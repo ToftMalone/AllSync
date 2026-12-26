@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -169,8 +168,10 @@ private fun VerticalCard(side: Side, info: EndpointInfo?, shape: Shape, onBrowse
     val fg = roles?.onContainer ?: cs.onSurface
     CompositionLocalProvider(LocalContentColor provides fg) {
         Column(
-            Modifier.fillMaxWidth().height(132.dp).clip(shape).background(bg)
+            // 132 dp, plus avec un grand texte système : le chemin reste alors 12 dp sous le nom.
+            Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape).background(bg)
                 .padding(start = 20.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (info != null && roles != null) {
@@ -190,8 +191,10 @@ private fun VerticalCard(side: Side, info: EndpointInfo?, shape: Shape, onBrowse
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     info?.path ?: stringResource(
                         if (side == Side.Remote) R.string.contenu_endpoint_remote_hint else R.string.contenu_endpoint_local_hint,

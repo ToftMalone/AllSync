@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -203,7 +203,10 @@ internal fun RoundIcon(icon: String, bg: Color, fg: Color, size: Int, iconSize: 
     }
 }
 
-/** Ligne de liste nue du parcours : vignette 40 r12, titre 14/20/600, sous-titre 12/16, élément de fin. */
+/**
+ * Ligne de liste nue du parcours : vignette 40 r12, titre 14/20/600, sous-titre 12/16, élément de fin. [height] est un
+ * minimum : un grand texte système agrandit la ligne.
+ */
 @Composable
 internal fun ListRowFrame(
     icon: String,
@@ -219,10 +222,10 @@ internal fun ListRowFrame(
     Row(
         modifier
             .fillMaxWidth()
-            .height(height.dp)
+            .heightIn(min = height.dp)
             .clip(RoundedCornerShape(radius.dp))
             .background(cs.surfaceContainerLow)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

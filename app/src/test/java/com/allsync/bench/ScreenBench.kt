@@ -163,7 +163,7 @@ class ScreenBench {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
-            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite" -> FakeScenario.AllGood
+            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
         val activity = rule.activity
@@ -420,6 +420,14 @@ class ScreenBench {
         open(Screen.Nouveau1())
         open(Screen.Dossier(Side.Remote))
     }
+
+    /** Les cartes des deux dossiers et la ligne des suppressions, en très grand texte. */
+    @Test fun nouveau1GrandTexte() = shell("Nouveau1-grand-texte", fontScale = 2f) {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+    }
+
+    @Test fun analyseGrandTexte() = shell("Analyse-grand-texte", fontScale = 2f) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
     @Test fun stockages() = shell("Stockages") { selectTab(Tab.Storages) }
 
