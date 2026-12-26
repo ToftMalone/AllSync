@@ -1,10 +1,13 @@
 package com.allsync.data.db
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /*
  * DAO d'AllSync (docs/spec/etape2.md §3). Ownership : StorageDao/JobDao → dépôt (RealRepository) ; FileStateDao,
@@ -144,6 +147,14 @@ interface FileStateDao {
     suspend fun clear(jobId: Long)
 }
 
+/** Résumé des exécutions terminées, bien moins cher à relire que leurs lignes ([RunDao.observeHistory]). */
+data class HistoryMark(
+    val count: Int,
+    @ColumnInfo(name = "last_ended_at") val lastEndedAt: Long?,
+    val ids: Double,
+    val retries: Double,
+)
+
 /** Exécutions (historique et reprise) et leurs actions (`run_items`). */
 @Dao
 interface RunDao {
@@ -165,7 +176,21 @@ interface RunDao {
         """SELECT * FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')
            ORDER BY ended_at DESC, id DESC LIMIT :limit""",
     )
-    fun observeHistory(limit: Int = 2_000): Flow<List<RunEntity>>
+    suspend fun history(limit: Int): List<RunEntity>
+
+    /**
+     * [history], relue seulement quand [observeHistoryMark] change : une synchro réécrit sa ligne à chaque fichier, et
+     * relire 2 000 lignes chaque fois occupait le processeur du début à la fin pour un résultat identique.
+     */
+    fun observeHistory(limit: Int = 2_000): Flow<List<RunEntity>> =
+        observeHistoryMark().distinctUntilChanged().map { history(limit) }
+
+    /** Change dès qu'une exécution terminée arrive, disparaît ou reçoit un nouvel essai ([setRetryAt]). */
+    @Query(
+        """SELECT COUNT(*) AS count, MAX(ended_at) AS last_ended_at, TOTAL(id) AS ids, TOTAL(retry_at) AS retries
+           FROM runs WHERE state IN ('Success', 'Partial', 'Conflicts', 'Failed')""",
+    )
+    fun observeHistoryMark(): Flow<HistoryMark>
 
     /** La dernière exécution terminée de chaque job, même sortie de [observeHistory] (plafonné) ; absente si purgée. */
     @Query("SELECT runs.* FROM runs INNER JOIN jobs ON jobs.last_run_id = runs.id")
