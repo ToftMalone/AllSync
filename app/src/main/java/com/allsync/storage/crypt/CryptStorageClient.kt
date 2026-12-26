@@ -53,17 +53,16 @@ class CryptStorageClient(
      * Un dossier vide, ou pas encore créé, convient. À appeler avant de lire ou d'écrire quoi que ce soit.
      */
     suspend fun checkFolder() {
-        val entries = try {
-            inner.list(root)
-        } catch (e: StorageException) {
-            // Pas encore de dossier : le moteur décide s'il peut le créer.
-            if (e.error is StorageError.NotFound || e.error is StorageError.NotADirectory) return
-            throw e
-        }.map { it.name }.filterNot(::isClutter)
+        // Pas encore de dossier : le moteur décide s'il peut le créer.
+        val entries = inner.namesIn(root) ?: return
         if (entries.isNotEmpty() && entries.none { clearName(it) != null }) {
             throw StorageException(StorageError.EncryptedFolderUnreadable(root))
         }
     }
+
+    /** Vrai si au moins un nom du dossier se déchiffre avec ce mot de passe ; null si le dossier est absent ou vide. */
+    suspend fun holdsReadableNames(): Boolean? =
+        inner.namesIn(root)?.takeIf { it.isNotEmpty() }?.any { clearName(it) != null }
 
     override suspend fun testConnection(): ConnectionInfo = inner.testConnection()
 
@@ -173,8 +172,6 @@ class CryptStorageClient(
 
     private fun unknown(path: String, why: SkippedEntry) = RemoteEntry(path, isDirectory = false, skipped = why)
 
-    private fun isClutter(name: String) = name.startsWith("._") || name.lowercase() in CLUTTER
-
     // -- erreurs : le chemin en clair, le chiffré ne dirait rien à personne --
 
     private inline fun <T> at(path: String, block: () -> T): T = try {
@@ -204,13 +201,58 @@ class CryptStorageClient(
         }
     }
 
-    private companion object {
-        val CLUTTER = setOf(
+    companion object {
+        private val CLUTTER = setOf(
             ".ds_store", "thumbs.db", "desktop.ini", "@eadir", "#recycle", "#snapshot", ".@__thumb", "lost+found",
             ".fseventsd", ".spotlight-v100", ".trashes", ".temporaryitems", ".apdisk",
+            // Racine d'un disque Windows, d'un partage QNAP.
+            "\$recycle.bin", "system volume information", "@recycle", "@recently-snapshot",
         )
 
-        fun StorageException.at(path: String): StorageException {
+        private val ENCRYPTED_NAME = Regex("[0-9a-v]{26,}", RegexOption.IGNORE_CASE)
+
+        /** Dossiers ouverts au plus par [holdsEncryptedFiles]. */
+        private const val MAX_PROBED = 20
+
+        private fun isClutter(name: String) = name.startsWith("._") || name.lowercase() in CLUTTER
+
+        /** Les noms bruts de [folder], sans ceux que [isClutter] écarte ; null s'il n'existe pas. */
+        private suspend fun StorageClient.namesIn(folder: String): List<String>? = try {
+            list(folder).map { it.name }.filterNot(::isClutter)
+        } catch (e: StorageException) {
+            if (e.error is StorageError.NotFound || e.error is StorageError.NotADirectory) null else throw e
+        }
+
+        /**
+         * Vrai si [folder], lu sans chiffrement par [client], ne contient que des noms chiffrés et que le premier fichier
+         * trouvé dessous commence comme un fichier de `rclone crypt`. Un dossier où du clair est déjà mêlé n'est pas reconnu.
+         * Un dossier ordinaire ne coûte qu'une liste.
+         */
+        internal suspend fun holdsEncryptedFiles(client: StorageClient, folder: String): Boolean = try {
+            val names = client.namesIn(folder)
+            !names.isNullOrEmpty() && names.all(ENCRYPTED_NAME::matches) && firstFile(client, folder)?.let { file ->
+                val start = ByteArray(CryptFormat.MAGIC.size)
+                withContext(Dispatchers.IO) { client.openRead(file, 0).use { it.readUpTo(start, start.size) } }
+                start.contentEquals(CryptFormat.MAGIC)
+            } == true
+        } catch (e: StorageException) {
+            // Illisible : le parcours le dira comme d'habitude.
+            if (e.error.connectionLevel) throw e
+            false
+        }
+
+        private suspend fun firstFile(client: StorageClient, folder: String): String? {
+            val folders = ArrayDeque(listOf(folder))
+            repeat(MAX_PROBED) {
+                val entries = client.list(folders.removeFirstOrNull() ?: return null)
+                    .filter { it.skipped == null && ENCRYPTED_NAME.matches(it.name) }
+                entries.firstOrNull { !it.isDirectory }?.let { return it.path }
+                entries.forEach { folders += it.path }
+            }
+            return null
+        }
+
+        private fun StorageException.at(path: String): StorageException {
             val clear = when (val e = error) {
                 is StorageError.NotFound -> e.copy(path = path)
                 is StorageError.AlreadyExists -> e.copy(path = path)

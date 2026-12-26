@@ -86,6 +86,7 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
                 RunFailure.JOB_INVALID -> stringResource(R.string.dash_failure_job_invalid)
                 RunFailure.ENCRYPTION_PASSWORD_MISSING -> stringResource(R.string.dash_failure_encryption_password)
                 RunFailure.ENCRYPTED_FOLDER_UNREADABLE -> stringResource(R.string.dash_failure_encrypted_folder)
+                RunFailure.FOLDER_ENCRYPTED -> stringResource(R.string.dash_failure_folder_encrypted)
                 else -> stringResource(R.string.dash_failure_unexpected)
             }
         }
@@ -172,6 +173,7 @@ private fun storageErrorText(error: StorageError, capital: String, plain: String
     StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
     StorageError.EncryptionPasswordMissing -> stringResource(R.string.dash_error_encryption_password)
     is StorageError.EncryptedFolderUnreadable -> stringResource(R.string.dash_error_encrypted_folder, error.path)
+    is StorageError.FolderEncrypted -> stringResource(R.string.dash_error_folder_encrypted, error.path)
     is StorageError.Undecryptable -> stringResource(R.string.dash_error_undecryptable, error.path)
     is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)
     is StorageError.AlreadyExists -> stringResource(R.string.dash_error_exists, error.path)

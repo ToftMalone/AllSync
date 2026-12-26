@@ -262,6 +262,7 @@ class DefaultSyncEngine(
             }
             // Avant de lire ou d'écrire quoi que ce soit : mauvais mot de passe, ou dossier de fichiers non chiffrés.
             (client as? CryptStorageClient)?.checkFolder()
+            if (kind == FileComparator.SideKind.Destination) refuseEncryptedFolder(setup.job, client, root)
         } catch (e: StorageException) {
             runCatching { client.close() }
             if (mark) markFailed(storage, e.error)
@@ -271,6 +272,17 @@ class DefaultSyncEngine(
             throw e
         }
         return Side(kind, storage, client, root)
+    }
+
+    /**
+     * Un job non chiffré qui n'a encore rien synchronisé ici, sur un dossier rempli par un job chiffré : les fichiers
+     * illisibles viendraient sur le téléphone, et ceux du téléphone partiraient en clair au milieu.
+     */
+    private suspend fun refuseEncryptedFolder(job: JobEntity, client: StorageClient, root: String) {
+        if (job.encrypt || job.lastSuccessAt.let { it != null && it != DELETIONS_TO_REVIEW && it != DELETIONS_APPROVED }) return
+        if (db.fileStates().forJob(job.id).isEmpty() && CryptStorageClient.holdsEncryptedFiles(client, root)) {
+            throw StorageException(StorageError.FolderEncrypted(root))
+        }
     }
 
     private suspend fun markFailed(storage: Storage, error: StorageError) {
@@ -3128,6 +3140,7 @@ class DefaultSyncEngine(
             StorageError.NoSpace -> RunFailure.NoSpace(storageId)
             StorageError.EncryptionPasswordMissing -> RunFailure.Unexpected(RunFailure.ENCRYPTION_PASSWORD_MISSING)
             is StorageError.EncryptedFolderUnreadable -> RunFailure.Unexpected(RunFailure.ENCRYPTED_FOLDER_UNREADABLE)
+            is StorageError.FolderEncrypted -> RunFailure.Unexpected(RunFailure.FOLDER_ENCRYPTED)
             else -> RunFailure.Unexpected(error.toString())
         }
     }

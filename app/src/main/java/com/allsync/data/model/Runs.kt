@@ -148,6 +148,9 @@ sealed interface RunFailure {
 
         /** [Unexpected.message] d'un job chiffré dont rien, dans le dossier distant, ne se déchiffre : rien n'est touché. */
         const val ENCRYPTED_FOLDER_UNREADABLE = "encrypted-folder-unreadable"
+
+        /** [Unexpected.message] d'un job non chiffré dont le dossier distant l'est : rien n'est touché. */
+        const val FOLDER_ENCRYPTED = "folder-encrypted"
     }
 }
 
@@ -156,10 +159,11 @@ val RunFailure?.needsDeletionReview: Boolean
     get() = this is RunFailure.FolderEmptied ||
         (this as? RunFailure.Unexpected)?.guard is RunFailure.Guard.MassDeletion
 
-/** Job chiffré sans mot de passe, ou dossier illisible avec lui : l'étape « Options » du job permet de le saisir. */
+/** Job chiffré sans mot de passe, dossier illisible avec lui, ou dossier chiffré sans l'option : l'étape « Options » du job permet de le saisir. */
 val RunFailure?.needsEncryptionPassword: Boolean
     get() = this is RunFailure.Unexpected &&
-        (message == RunFailure.ENCRYPTION_PASSWORD_MISSING || message == RunFailure.ENCRYPTED_FOLDER_UNREADABLE)
+        (message == RunFailure.ENCRYPTION_PASSWORD_MISSING || message == RunFailure.ENCRYPTED_FOLDER_UNREADABLE ||
+            message == RunFailure.FOLDER_ENCRYPTED)
 
 /** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */
 enum class RunTrigger {

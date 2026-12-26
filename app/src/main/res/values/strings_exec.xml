@@ -110,6 +110,7 @@
     <string name="exec_fail_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
     <string name="exec_fail_encryption_password">Mot de passe de chiffrement manquant\u202F: saisis-le dans les options du job</string>
     <string name="exec_fail_encrypted_folder">Dossier distant illisible\u202F: autre mot de passe de chiffrement, ou fichiers non chiffrés</string>
+    <string name="exec_fail_folder_encrypted">Dossier distant chiffré\u202F: active «\u00A0Chiffrer sur le stockage\u00A0» dans les options du job, ou choisis un autre dossier</string>
 
     <!-- Mise à jour dans l'app (portage d'All Radio Tools). -->
     <string name="update_github_answered">GitHub a répondu %1$d</string>

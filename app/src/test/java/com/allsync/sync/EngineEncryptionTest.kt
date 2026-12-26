@@ -99,6 +99,18 @@ class EngineEncryptionTest : EngineTestBase() {
         }
     }
 
+    @Test
+    fun `job non chiffre sur un dossier chiffre - refuse sans rien toucher, quelle que soit la methode`() {
+        putRemote("a.jpg", "A du serveur")
+        putRemote("sous/b.jpg", "B du serveur")
+        src.write("/Photos/c.jpg", "C", now - 3_600_000)
+        for (method in SyncMethod.entries) assertRefused(job(method), RunFailure.FOLDER_ENCRYPTED, StorageError.FolderEncrypted("/Backup"))
+        // Un job qui synchronisait déjà ce dossier tel quel continue.
+        val job = job(SyncMethod.ReceiveOnly)
+        runBlocking { db.jobs().setLastSuccessAt(job, now - 1_000) }
+        assertEquals(RunState.Success, sync(job).state)
+    }
+
     private fun assertRefused(job: Long, failure: String, error: StorageError) {
         val before = src.snapshot() to dst.snapshot()
         val outcome = sync(job)

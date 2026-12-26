@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -179,6 +180,8 @@ class EngineRoundTripsTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         dst.write("/Backup/b.txt", "B", t1)
         val id = job(SyncMethod.TwoWay)
+        // Déjà synchronisé : sinon le dossier distant est listé une fois avant le parcours (est-il chiffré ?).
+        runBlocking { db.jobs().setLastSuccessAt(id, t1) }
         val dstListed = CompletableDeferred<Unit>()
         val srcListed = CompletableDeferred<Unit>()
         val inner = HookedFactory(mapOf(1L to src, 2L to dst), hooks)

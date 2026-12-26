@@ -146,6 +146,35 @@ class CryptStorageClientTest {
     }
 
     @Test
+    fun `racine d'un partage vide, avec les dossiers du serveur - acceptee`(): Unit = runBlocking {
+        for (name in listOf("\$RECYCLE.BIN", "System Volume Information", "@Recycle", "@Recently-Snapshot")) storage.dirs += "/Backup/$name"
+        client.checkFolder()
+        assertNull(client.holdsReadableNames())
+        put("/Backup/a.txt", ByteArray(3))
+        assertEquals(true, client.holdsReadableNames())
+    }
+
+    @Test
+    fun `dossier chiffre reconnu sans mot de passe - meme avec tout dans des sous-dossiers, jamais sur les seuls noms`(): Unit = runBlocking {
+        suspend fun found() = CryptStorageClient.holdsEncryptedFiles(storage.client(), "/Backup")
+        assertFalse(found())
+        assertFalse(CryptStorageClient.holdsEncryptedFiles(storage.client(), "/Absent"))
+        client.mkdirs("/Backup/vide")
+        assertFalse(found())
+        client.mkdirs("/Backup/2026/Été")
+        put("/Backup/2026/Été/a.jpg", ByteArray(0))
+        storage.write("/Backup/.DS_Store", "x")
+        assertTrue(found())
+        storage.write("/Backup/en clair.txt", "x")
+        assertFalse(found())
+        storage.files.clear()
+        storage.write("/Backup/0123456789abcdef0123456789abcdef", "une photo nommée par son empreinte")
+        assertFalse(found())
+        storage.write("/Backup/0123456789abcdef0123456789abcdef", "court")
+        assertFalse(found())
+    }
+
+    @Test
     fun `fichiers en clair seulement, ou autre mot de passe - refuse`(): Unit = runBlocking {
         storage.write("/Backup/en clair.txt", "x")
         assertEquals(StorageError.EncryptedFolderUnreadable("/Backup"), error { client.checkFolder() })

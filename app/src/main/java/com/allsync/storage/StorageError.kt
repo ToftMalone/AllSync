@@ -99,6 +99,11 @@ sealed interface StorageError {
         override val connectionLevel get() = true
     }
 
+    /** Le dossier [path] d'un job non chiffré ne contient que des fichiers chiffrés : rien n'est touché. */
+    data class FolderEncrypted(val path: String) : StorageError {
+        override val connectionLevel get() = true
+    }
+
     /**
      * Le contenu chiffré de [path] est abîmé ou d'un autre mot de passe : rien n'en est rendu. [cut] : il finit trop tôt,
      * peut-être seulement parce que la connexion s'est coupée.
