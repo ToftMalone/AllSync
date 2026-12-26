@@ -60,6 +60,11 @@
         <item quantity="many">%1$d synchros en cours</item>
         <item quantity="other">%1$d synchros en cours</item>
     </plurals>
+    <plurals name="dash_runs_paused">
+        <item quantity="one">%1$d synchro en pause</item>
+        <item quantity="many">%1$d synchros en pause</item>
+        <item quantity="other">%1$d synchros en pause</item>
+    </plurals>
     <string name="dash_run_paused">en pause</string>
     <string name="dash_phase_connecting">connexion…</string>
     <string name="dash_phase_scanning">lecture des dossiers…</string>

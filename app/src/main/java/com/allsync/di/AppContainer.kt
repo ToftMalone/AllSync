@@ -20,6 +20,7 @@ import com.allsync.notify.AndroidSyncNotifier
 import com.allsync.secrets.TinkSecretStore
 import com.allsync.update.GitHubAppUpdater
 import com.allsync.BuildConfig
+import com.allsync.exec.PausedRuns
 import com.allsync.exec.RunRegistry
 import com.allsync.exec.SyncLauncher
 import com.allsync.exec.SyncNotifier
@@ -88,7 +89,7 @@ open class DefaultAppContainer(
     private fun installId(): String =
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
 
-    override val registry by lazy { RunRegistry() }
+    override val registry by lazy { RunRegistry(PausedRuns(context)) }
 
     // Notifications de fin (« Notifier à la fin », Réglages › Conflits et erreurs).
     override val notifier: SyncNotifier by lazy { AndroidSyncNotifier(context, database, settings.settings) }
@@ -97,12 +98,12 @@ open class DefaultAppContainer(
 
     // Job UIDT (Android 14+) / service dataSync / WorkManager en dernier recours.
     override val launcher: SyncLauncher by lazy {
-        AndroidSyncLauncher(context, appScope, database, registry) { workScheduler }
+        AndroidSyncLauncher(context, appScope, database, registry, engine::abandon) { workScheduler }
     }
 
     // WorkManager (périodique, « nouveau fichier », reprises, maintenance) ; démarre l'arrière-plan.
     private val workScheduler by lazy {
-        WorkSyncScheduler(context, database, settings.settings).also {
+        WorkSyncScheduler(context, database, settings.settings, registry::isPaused).also {
             ExecBootstrap.start(context, appScope, settings.settings, it, registry) {
                 (launcher as? AndroidSyncLauncher)?.resumeLost()
             }

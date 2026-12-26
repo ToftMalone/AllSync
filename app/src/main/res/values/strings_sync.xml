@@ -72,6 +72,7 @@
 
     <!-- Accueil -->
     <string name="sync_home_running">%1$d en cours</string>
+    <string name="sync_home_paused">%1$d en pause</string>
     <string name="sync_hero_title">%1$s se synchronise</string>
     <string name="sync_start_all">Tout lancer</string>
     <string name="sync_no_jobs">Aucun job pour l’instant. Touche + pour en créer un.</string>

@@ -312,18 +312,26 @@ private fun StateShape(state: DashboardState, modifier: Modifier) {
 
 /**
  * Les synchros en cours, en une pastille de 40 dp (`primaryContainer`, icône `sync` 18, 14/600) : « Documents se
- * synchronise · 62 % », ou « 2 synchros en cours ».
+ * synchronise · 62 % », ou « 2 synchros en cours ». En pause : « Documents · en pause », icône `pause` ; « 1 synchro en
+ * cours · 1 en pause ».
  */
 @Composable
 private fun RunningPill(running: List<Pair<Job, SyncRun>>, modifier: Modifier, onClick: () -> Unit) {
-    val text = if (running.size == 1) {
+    val paused = running.count { (_, run) -> run.paused }
+    val text = if (running.size == 1 && paused == 1) {
+        stringResource(R.string.dash_two_parts, running.single().first.name, stringResource(R.string.dash_run_paused))
+    } else if (running.size == 1) {
         val (job, run) = running.single()
         val title = stringResource(R.string.sync_hero_title, job.name)
-        val state = if (run.phase == SyncPhase.Transferring && !run.paused) stringResource(R.string.contenu_percent, run.percent)
+        val state = if (run.phase == SyncPhase.Transferring) stringResource(R.string.contenu_percent, run.percent)
         else runStateText(run)
         if (state != null) stringResource(R.string.dash_two_parts, title, state) else title
+    } else if (paused == running.size) {
+        pluralStringResource(R.plurals.dash_runs_paused, paused, paused)
     } else {
-        pluralStringResource(R.plurals.dash_runs_title, running.size, running.size)
+        val active = running.size - paused
+        val title = pluralStringResource(R.plurals.dash_runs_title, active, active)
+        if (paused == 0) title else stringResource(R.string.dash_two_parts, title, stringResource(R.string.sync_home_paused, paused))
     }
     Row(
         modifier
@@ -335,15 +343,14 @@ private fun RunningPill(running: List<Pair<Job, SyncRun>>, modifier: Modifier, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-        Symbol(Sym.Sync, size = 18.dp, filled = true, tint = cs.onPrimaryContainer, description = null)
+        Symbol(if (paused == running.size) Sym.Pause else Sym.Sync, size = 18.dp, filled = true, tint = cs.onPrimaryContainer, description = null)
         Text(text, style = rf(14, 20, 600), color = cs.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** « 12,4 Mo/s », « en pause », « connexion… », « comparaison… » (après le trajet du job). */
+/** « 12,4 Mo/s », « connexion… », « comparaison… » (après le trajet du job). */
 @Composable
 private fun runStateText(run: SyncRun): String? = when {
-    run.paused -> stringResource(R.string.dash_run_paused)
     run.phase == SyncPhase.Connecting -> stringResource(R.string.dash_phase_connecting)
     run.phase == SyncPhase.Scanning -> stringResource(R.string.dash_phase_scanning)
     run.phase == SyncPhase.Comparing -> stringResource(R.string.dash_phase_comparing)

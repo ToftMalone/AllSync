@@ -179,6 +179,63 @@ class SyncExecutionTest {
         control.resume()
     }
 
+    @Test
+    fun a_paused_sync_cut_by_the_system_waits_for_the_user_even_in_a_new_process() = runBlocking {
+        val wm = WorkManager.getInstance(app)
+        fun resumes(id: Long) = wm.getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(id)).get().size
+        val abandoned = Collections.synchronizedList(mutableListOf<Long>())
+
+        /** Un processus : ce qu'il sait des pauses vient du téléphone. */
+        class Process {
+            val registry = RunRegistry(PausedRuns(app))
+            val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()), registry::isPaused)
+            val launcher = AndroidSyncLauncher(app, scope, db, registry, { abandoned += it }) { scheduler }
+            fun run(id: Long) = scope.async {
+                SyncExecution(app, db, SyncRunner(engine, registry, SyncNotifier.None), registry, launcher, notificationId = 42)
+                    .runAll(listOf(QueuedRun(id, RunTrigger.Manual)), drainLauncherQueue = false)
+            }
+        }
+
+        val before = Process()
+        val work = before.run(a)
+        waitUntil { a in before.registry.runs.value }
+        before.launcher.pause(a)
+        db.runs().insert(RunEntity(jobId = a, trigger = "Manual", state = "Running", startedAt = System.currentTimeMillis()))
+        db.runs().insert(RunEntity(jobId = b, trigger = "Manual", state = "Running", startedAt = System.currentTimeMillis()))
+        before.registry.requestStop(a, StopReason.System)
+        before.scheduler.enqueueResume(a)
+        work.cancel()
+        waitUntil { !before.registry.isRunning(a) }
+        assertEquals(0, resumes(a))
+
+        // Nouveau processus : b reprend, a attend toujours, « Tout lancer » compris.
+        val after = Process()
+        after.scheduler.resumeUnfinished(after.registry::isRunning)
+        assertEquals(listOf(0, 1), listOf(resumes(a), resumes(b)))
+        after.launcher.startAll(listOf(a, c))
+        assertEquals(setOf(c), WaitingRuns(app).all().keys)
+        withTimeout(5_000) { after.run(a).await() }
+        assertEquals(listOf(a), started.toList())
+
+        // « Reprendre » : elle repart, et n'est plus en pause pour le processus suivant.
+        after.launcher.resume(a)
+        assertEquals(mapOf(a to false), after.registry.held.value)
+        val resumed = after.run(a)
+        waitUntil { started.size == 2 }
+        release.getValue(a).complete(Unit)
+        withTimeout(5_000) { resumed.await() }
+        assertEquals(emptyMap<Long, Boolean>(), after.registry.held.value)
+        assertEquals(emptySet<Long>(), PausedRuns(app).all())
+
+        // « Arrêter » pendant la pause : l'exécution interrompue est abandonnée.
+        PausedRuns(app).add(b)
+        val last = Process()
+        last.launcher.stop(b)
+        waitUntil { !last.registry.isRunning(b) }
+        assertEquals(listOf(b), abandoned.toList())
+        assertEquals(emptySet<Long>(), PausedRuns(app).all())
+    }
+
     /** Un job vers un NAS : il passe par un job UIDT. */
     private suspend fun nasJob(n: String): JobEntity {
         val storages = db.storages().all()

@@ -32,6 +32,12 @@ interface SyncEngine {
      * d'exception pour un échec de stockage : il est dans [SyncOutcome.failure].
      */
     suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener = SyncListener.None): SyncOutcome
+
+    /**
+     * « Arrêter » pour une synchro déjà coupée (mise en pause, puis arrêtée par le système) : même effet que sur une synchro
+     * qui tourne. L'appelant garantit qu'aucune synchro du job ne tourne.
+     */
+    suspend fun abandon(jobId: Long) {}
 }
 
 /**

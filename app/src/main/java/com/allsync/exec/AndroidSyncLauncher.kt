@@ -16,6 +16,7 @@ import com.allsync.sync.StopReason
 import com.allsync.sync.SyncPlan
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.launch
@@ -36,6 +37,8 @@ class AndroidSyncLauncher(
     private val scope: CoroutineScope,
     private val db: AllSyncDatabase,
     private val registry: RunRegistry,
+    /** Abandonne la synchro interrompue d'un job arrêté pendant sa pause (`SyncEngine.abandon`). */
+    private val abandon: suspend (Long) -> Unit = {},
     private val scheduler: () -> WorkSyncScheduler,
 ) : SyncLauncher {
     private val plans = ConcurrentHashMap<Long, SyncPlan>()
@@ -58,6 +61,8 @@ class AndroidSyncLauncher(
 
     override fun start(jobId: Long, trigger: RunTrigger, plan: SyncPlan?) {
         if (isRunning(jobId)) return
+        // Demandée à la main : elle lève la pause d'une synchro arrêtée par le système.
+        registry.letGo(jobId)
         // En attente derrière une autre dans « Tout lancer » : elle en sort et part maintenant, une seule fois.
         if (!withdraw(jobId) && isBusy(jobId)) return
         stopRequested.remove(jobId)
@@ -67,7 +72,7 @@ class AndroidSyncLauncher(
     }
 
     override fun startAll(jobIds: List<Long>) {
-        val ids = jobIds.filterNot { isBusy(it) || isWaiting(it) }.distinct()
+        val ids = jobIds.filterNot { isBusy(it) || isWaiting(it) || registry.isPaused(it) }.distinct()
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
         waiting.add(ids, now)
@@ -82,10 +87,21 @@ class AndroidSyncLauncher(
     }
 
     override fun pause(jobId: Long) = registry.pause(jobId)
-    override fun resume(jobId: Long) = registry.resume(jobId)
+
+    override fun resume(jobId: Long) {
+        if (!isRunning(jobId)) {
+            if (registry.isPaused(jobId)) start(jobId)
+            return
+        }
+        val cut = registry.isPaused(jobId) && registry.control(jobId)?.stopReason == StopReason.System
+        registry.resume(jobId)
+        // Le système vient d'arrêter cette synchro en pause : personne d'autre ne programmera sa reprise.
+        if (cut) scope.launch { runCatching { scheduler().enqueueResume(jobId, trigger = RunTrigger.Manual) } }
+    }
 
     override fun stop(jobId: Long) {
         registry.requestStop(jobId, StopReason.User)
+        val held = registry.forgetPause(jobId)
         plans.remove(jobId)
         synchronized(queue) { queue.removeAll { it.jobId == jobId } }
         withdraw(jobId)
@@ -100,6 +116,20 @@ class AndroidSyncLauncher(
             starting.remove(jobId)
             if (Build.VERSION.SDK_INT >= 34) {
                 context.getSystemService(JobScheduler::class.java)?.cancel(uidtJobId(jobId))
+            }
+        }
+        // En pause mais plus en cours : son exécution interrompue est abandonnée, job réservé pendant ce temps.
+        if (held && registry.tryStart(jobId) != null) {
+            scope.launch {
+                try {
+                    abandon(jobId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(SyncExecution.TAG, "Abandon de la synchro du job $jobId", e)
+                } finally {
+                    registry.finish(jobId, null)
+                }
             }
         }
         // Aussi quand elle tourne : une reprise déjà en attente la relancerait quelques minutes plus tard.
@@ -163,6 +193,7 @@ class AndroidSyncLauncher(
     fun released(jobId: Long) {
         starting.remove(jobId)
         waiting.remove(jobId)
+        registry.notResuming(jobId)
     }
 
     /**

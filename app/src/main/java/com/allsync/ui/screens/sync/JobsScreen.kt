@@ -72,7 +72,7 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
         val startable = jobs.filter { it.enabled && it.id !in runs }
         PageHeader.Tab(
             title = stringResource(R.string.tab_jobs),
-            subtitle = jobsSubtitle(jobs.size, runs.size, toCheck),
+            subtitle = jobsSubtitle(jobs.size, runs.values.count { !it.paused }, runs.values.count { it.paused }, toCheck),
             actions = {
                 if (jobs.isNotEmpty()) {
                     StartAllButton(enabled = startable.isNotEmpty()) {
@@ -128,12 +128,13 @@ internal fun Alert.jobIdOrNull(): Long? = when (this) {
     else -> null
 }
 
-/** « 4 jobs · 1 en cours · 2 à vérifier ». */
+/** « 4 jobs · 1 en cours · 1 en pause · 2 à vérifier ». */
 @Composable
-private fun jobsSubtitle(total: Int, running: Int, toCheck: Int): String {
+private fun jobsSubtitle(total: Int, running: Int, paused: Int, toCheck: Int): String {
     val parts = buildList {
         add(pluralStringResource(R.plurals.dash_jobs_count, total, formatCount(total)))
         if (running > 0) add(stringResource(R.string.sync_home_running, running))
+        if (paused > 0) add(stringResource(R.string.sync_home_paused, paused))
         if (toCheck > 0) add(stringResource(R.string.dash_jobs_to_check, toCheck))
     }
     return parts.joinToString(stringResource(R.string.cfg_separator))
@@ -172,7 +173,8 @@ private fun cardDescription(job: Job, storages: Map<Long, Storage>): String {
 
 @Composable
 private fun cardStatus(job: Job, run: SyncRun?, notCopied: Int?, now: LocalDateTime): JobCardStatus = when {
-    run != null -> JobCardStatus.Running(run.percent)
+    // En pause avant la fin de la comparaison : rien n'est fait, le nombre de fichiers n'est pas connu.
+    run != null -> JobCardStatus.Running(if (run.paused && run.totalFiles == 0) 0 else run.percent, run.paused)
     !job.isValid -> JobCardStatus.Failed(stringResource(R.string.dash_job_to_recreate))
     job.status == JobStatus.Conflicts -> JobCardStatus.Conflicts(job.pendingConflicts)
     job.hasChoicesToApply -> JobCardStatus.ChoicesToApply(job.choicesToApply)

@@ -582,6 +582,14 @@ peut-être la dernière copie (coupure de courant) ; il est gardé, et signalé 
 - **Pause** : `RunControl.checkpoint()` suspend ; `runs.state = Paused`. La pause ne libère pas le job UIDT (simple).
   Au milieu d'un fichier, au bout de 20 s, le transfert est fermé (le serveur finirait par le couper) ; à la reprise, la
   copie continue le temporaire si les deux côtés le permettent, sinon recommence, sans compter comme une erreur.
+- **Pause et arrêt par le système** (décidé le 26/12/2026) : la pause est écrite sur le téléphone (`PausedRuns`, tenu par
+  `RunRegistry`). Service arrêté, processus tué, téléphone redémarré : la synchro reste en pause, montrée comme telle là où
+  elle en était (`SyncRun.atRest`), et rien ne la relance : `tryStart` refuse le job, donc ni reprise, ni planification, ni
+  nouveau fichier, ni « Tout lancer ». « Reprendre », « Synchroniser » ou une Analyse confirmée lèvent la pause ;
+  « Arrêter » abandonne l'exécution comme un arrêt utilisateur (`SyncEngine.abandon`). Changer la méthode, les filtres, les
+  dossiers ou l'adresse du stockage arrête la synchro en pause comme une synchro qui tourne ; supprimer le job aussi ;
+  renommer ou désactiver le job ne la touche pas. La pause n'expire pas : après 24 h, elle attend toujours, et « Reprendre »
+  fait une synchro normale (nouvelle comparaison) au lieu de continuer l'ancienne.
 - **Arrêt utilisateur** : l'exécutant appelle `registry.requestStop(jobId, User)` puis annule la coroutine ; le moteur,
   dans `finally` / `withContext(NonCancellable)`, passe la ligne en `Cancelled`, garde les fichiers déjà copiés et leur
   état, laisse le `.allsync-part` (supprimé au prochain passage).
@@ -662,6 +670,8 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   (`updateWork`), un passage en cours finit avec les siennes, sans être coupé. Autres
   dossiers : `FileObserver` seulement tant que l'app vit (limite connue, notée). Source distante : non proposé
   (l'interface masque l'option).
+- Un job mis en pause pendant sa synchro (§5.9) ne part pas : le passage se termine sans rien faire, la planification et
+  les déclencheurs restent en place.
 - `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS
   dataSync depuis le démarrage).
 - Worker de maintenance quotidien : purge de l'historique > 90 jours, `.allsync-part` orphelins laissés tels quels

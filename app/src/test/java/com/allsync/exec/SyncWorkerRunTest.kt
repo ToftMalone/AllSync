@@ -315,6 +315,30 @@ class SyncWorkerRunTest {
     }
 
     @Test
+    fun nothing_automatic_starts_a_sync_the_user_paused() = runBlocking {
+        val registry = app.container.registry
+        registry.tryStart(jobId)
+        registry.pause(jobId)
+        registry.finish(jobId, null) // coupée par le système
+        val old = System.currentTimeMillis() - 48 * 3_600_000L
+        val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Interrupted", startedAt = old))
+        for (trigger in listOf(RunTrigger.Scheduled, RunTrigger.NewFile, RunTrigger.Resume)) {
+            assertEquals(Result.success(), worker(trigger).doWork())
+        }
+        worker(RunTrigger.NewFile, SyncWorker.CATCH_UP_SLOT).doWork()
+        worker(RunTrigger.Resume, fresh = true, manual = true).doWork()
+        // Job désactivé : l'exécution, même vieille de plus de 24 h, attend « Reprendre » au lieu d'être fermée.
+        db.jobs().setEnabled(jobId, false)
+        worker(RunTrigger.Resume, manual = true).doWork()
+        assertEquals(0, runs.size)
+        assertEquals("Interrupted", db.runs().get(id)!!.state)
+        db.jobs().setEnabled(jobId, true)
+        registry.letGo(jobId)
+        worker(RunTrigger.Resume).doWork()
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun a_resume_left_waiting_too_long_does_not_start_on_a_paused_job() = runBlocking {
         val old = System.currentTimeMillis() - 25 * 3_600_000L
         val id = db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Interrupted", startedAt = old))

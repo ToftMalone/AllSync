@@ -299,6 +299,28 @@ class ScreenBench {
 
     @Test fun enCours() = shell("EnCours") { open(Screen.EnCours(FakeIds.JOB_DOCUMENTS)) }
 
+    /** En pause : la page, la carte du job et la pastille du tableau de bord ; puis avec une autre synchro en cours. */
+    @Test fun enCoursPause() {
+        vm.repository.pauseSync(FakeIds.JOB_DOCUMENTS)
+        shell("EnCours-pause") { open(Screen.EnCours(FakeIds.JOB_DOCUMENTS)) }
+    }
+
+    @Test fun jobsPause() {
+        vm.repository.pauseSync(FakeIds.JOB_DOCUMENTS)
+        shell("Jobs-pause") { selectTab(Tab.Jobs) }
+    }
+
+    @Test fun tableauDeBordPause() {
+        vm.repository.pauseSync(FakeIds.JOB_DOCUMENTS)
+        shell("TableauDeBord-pause")
+    }
+
+    @Test fun tableauDeBordPauseEtEnCours() {
+        vm.repository.pauseSync(FakeIds.JOB_DOCUMENTS)
+        vm.repository.startSync(FakeIds.JOB_PHOTOS)
+        shell("TableauDeBord-pause-et-en-cours")
+    }
+
     /** Demandée sans réseau : « En attente du réseau… » et Annuler. */
     @Test fun enCoursSansReseau() {
         vm.repository.stopSync(FakeIds.JOB_DOCUMENTS)

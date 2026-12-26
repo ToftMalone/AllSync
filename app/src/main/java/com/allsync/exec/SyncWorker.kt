@@ -60,6 +60,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val background = !manual
         if (background && (settings?.backgroundSync == false || !entity.enabled)) return Result.success()
         // Le travail a pu attendre le réseau des jours, ou avoir été planifié par une version sans cette limite.
+        // En pause, l'exécution interrompue attend « Reprendre », même au-delà de 24 h : elle n'est pas fermée ici.
+        if (manual && trigger == RunTrigger.Resume && c.registry.isPaused(jobId)) return Result.success()
         if (manual && trigger == RunTrigger.Resume && (settings?.backgroundSync == false || !entity.enabled) &&
             !c.registry.isRunning(jobId)
         ) {
@@ -86,6 +88,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         try {
+            // Mise en pause par l'utilisateur, puis arrêtée par le système : elle attend « Reprendre » ou « Arrêter ».
+            if (c.registry.isPaused(jobId) && !c.registry.isRunning(jobId)) return Result.success()
             if (trigger == RunTrigger.NewFile && !newFileConcernsJob(entity.toModel())) return Result.success()
             val launcher = c.launcher as? AndroidSyncLauncher
             // Processeur et Wi-Fi éveillés pendant la synchro (rendus à la fin, même sur arrêt ou erreur).

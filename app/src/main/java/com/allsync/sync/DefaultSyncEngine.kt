@@ -101,6 +101,22 @@ class DefaultSyncEngine(
             Execution(setup, request, control, listener).execute()
         }
 
+    override suspend fun abandon(jobId: Long): Unit = withContext(Dispatchers.IO) {
+        db.runs().unfinished().filter { it.jobId == jobId }.forEach { cancelRun(it, clock()) }
+        forgetApproval(jobId)
+    }
+
+    /** « Arrêter » : l'exécution ne se reprendra pas (les fichiers déjà copiés et leur état restent). */
+    private suspend fun cancelRun(run: RunEntity, now: Long) {
+        db.runs().pruneItems(run.id)
+        db.runs().upsert(run.copy(state = RunState.Cancelled.name, endedAt = now, failureDetail = null))
+    }
+
+    /** « Arrêter » pendant les suppressions voulues : celles qui restent ne se feront pas toutes seules ensuite. */
+    private suspend fun forgetApproval(jobId: Long) {
+        if (db.jobs().get(jobId)?.lastSuccessAt == DELETIONS_APPROVED) db.jobs().setLastSuccessAt(jobId, DELETIONS_TO_REVIEW)
+    }
+
     // ---- Préparation --------------------------------------------------------------------------------------------
 
     /**
@@ -1018,8 +1034,7 @@ class DefaultSyncEngine(
                     chosen = r
                 } else {
                     if (ok) carried += pendingTemps(r.id)
-                    db.runs().pruneItems(r.id)
-                    db.runs().upsert(r.copy(state = RunState.Cancelled.name, endedAt = now, failureDetail = null))
+                    cancelRun(r, now)
                 }
             }
             return chosen
@@ -2447,10 +2462,7 @@ class DefaultSyncEngine(
             if (state == RunState.Cancelled) run = run.copy(failureDetail = null)
             db.runs().upsert(run)
             if (state == RunState.Cancelled) db.runs().pruneItems(run.id)
-            // « Arrêter » pendant ces suppressions : celles qui restent ne se feront pas toutes seules à la synchro suivante.
-            if (state == RunState.Cancelled && db.jobs().get(jobId)?.lastSuccessAt == DELETIONS_APPROVED) {
-                db.jobs().setLastSuccessAt(jobId, DELETIONS_TO_REVIEW)
-            }
+            if (state == RunState.Cancelled) forgetApproval(jobId)
         }
     }
 

@@ -7,6 +7,7 @@ import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictDao
 import com.allsync.data.db.DELETIONS_APPROVED
 import com.allsync.data.db.DELETIONS_TO_REVIEW
+import com.allsync.data.db.RunEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
 import com.allsync.data.db.targetDiffers
@@ -16,6 +17,7 @@ import com.allsync.data.db.toFileError
 import com.allsync.data.db.toHistoryEntry
 import com.allsync.data.db.toLocalDateTime
 import com.allsync.data.db.toModel
+import com.allsync.data.db.toSyncRun
 import com.allsync.data.model.Alert
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.ConflictChoice
@@ -79,6 +81,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -147,10 +150,26 @@ class RealRepository(
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    override val runs: StateFlow<Map<Long, SyncRun>> = registry.runs
+    /**
+     * Les synchros en cours, et celles que l'utilisateur a mises en pause et que le système a arrêtées depuis : elles
+     * restent en pause, là où elles en étaient.
+     */
+    override val runs: StateFlow<Map<Long, SyncRun>> = combine(
+        registry.runs,
+        registry.held,
+        registry.held.map { it.isNotEmpty() }.distinctUntilChanged()
+            .flatMapLatest { if (it) db.runs().observeUnfinished() else flowOf(emptyList()) },
+    ) { live, held, unfinished ->
+        held.filterKeys { it !in live }.mapValues { (jobId, paused) ->
+            // Coupée avant d'avoir écrit son exécution, ou exécution close depuis : la pause se voit quand même.
+            val run = unfinished.lastOrNull { it.jobId == jobId }
+                ?: RunEntity(jobId = jobId, trigger = RunTrigger.Manual.name, state = RunState.Interrupted.name, startedAt = nowMs())
+            run.toSyncRun(paused)
+        } + live
+    }.stateIn(scope, SharingStarted.Eagerly, registry.runs.value)
 
     override val jobs: StateFlow<List<Job>> = combine(
-        db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, registry.runs,
+        db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, runs,
     ) { entities, lastByJob, conflicts, running ->
         entities.map { e ->
             val pending = conflicts[e.id]?.pending ?: 0
@@ -195,7 +214,7 @@ class RealRepository(
 
     override val dashboard: StateFlow<DashboardSummary> = combine(
         jobs, storages, combine(history, lastRuns.filterNotNull(), ::Pair), system.permissions,
-        combine(registry.runs, minuteTick) { r, _ -> r.keys },
+        combine(runs, minuteTick) { r, _ -> r.keys },
     ) { j, s, (h, last), p, running ->
         AlertRules.summary(clock(), j, s, h, p, running, last)
     }.stateIn(scope, SharingStarted.Eagerly, DashboardSummary())
@@ -300,9 +319,9 @@ class RealRepository(
         return id
     }
 
-    /** Arrête la synchro du job si elle tourne et attend qu'elle ait fini d'écrire (30 s au plus). */
+    /** Arrête la synchro du job si elle tourne ou attend en pause, et attend qu'elle ait fini d'écrire (30 s au plus). */
     private suspend fun stopAndWait(jobId: Long) {
-        if (!registry.isRunning(jobId)) return
+        if (!registry.isRunning(jobId) && !registry.isPaused(jobId)) return
         launcher.stop(jobId)
         withTimeoutOrNull(30_000) { while (registry.isRunning(jobId)) delay(50) }
     }
@@ -584,7 +603,11 @@ class RealRepository(
     }
 
     override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {
-        runs.value[jobId]?.let { return it.runId }
+        // Une synchro en pause que le système a arrêtée ne tourne pas : en demander une lève sa pause.
+        registry.runs.value[jobId]?.let {
+            if (it.paused) launcher.resume(jobId)
+            return it.runId
+        }
         // Seulement depuis l'Analyse : ailleurs, le plan d'avant oublierait les fichiers ajoutés ou modifiés depuis.
         val plan = plans.remove(jobId)?.takeIf { fromAnalysis && nowMs() - it.createdAt < SyncPlan.MAX_AGE_MS }
             ?.copy(deletionsConfirmed = true)

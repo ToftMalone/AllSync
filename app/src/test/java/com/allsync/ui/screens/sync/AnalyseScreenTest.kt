@@ -13,6 +13,7 @@ import com.allsync.data.fake.FakeRepository
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.Conflict
 import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.SyncRun
 import com.allsync.nav.Screen
 import com.allsync.ui.ScreenTest
 import com.allsync.util.AppClock
@@ -25,8 +26,15 @@ import java.time.Duration
 class AnalyseScreenTest : ScreenTest() {
     private val analyses = MutableStateFlow<Map<Long, Analysis>>(emptyMap())
 
+    private var runs: MutableStateFlow<Map<Long, SyncRun>>? = null
+    private val analyzed = mutableListOf<Long>()
+
     override fun repository(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
         override val analyses = this@AnalyseScreenTest.analyses
+        override val runs get() = this@AnalyseScreenTest.runs ?: fake.runs
+        override fun analyze(jobId: Long) {
+            analyzed += jobId
+        }
     }
 
     private fun conflicts(n: Int) = Analysis(
@@ -68,5 +76,17 @@ class AnalyseScreenTest : ScreenTest() {
         rule.onNodeWithText("Voir la synchro").performSemanticsAction(SemanticsActions.OnClick)
         pass()
         assertEquals(Screen.EnCours(FakeIds.JOB_DOCUMENTS), vm.nav.current)
+    }
+
+    /** En pause mais arrêtée par Android, rien ne tourne : comparer reste possible (et « Synchroniser » lève la pause). */
+    @Test
+    fun a_pause_at_rest_does_not_prevent_the_comparison() {
+        val job = FakeIds.JOB_DOCUMENTS
+        val run = repo.runs.value.getValue(job).copy(paused = true, atRest = true)
+        runs = MutableStateFlow(mapOf(job to run))
+        vm.nav.open(Screen.Analyse(job))
+        showShell()
+        rule.onNodeWithText("Comparaison en cours…").assertIsDisplayed()
+        assertTrue(job in analyzed)
     }
 }

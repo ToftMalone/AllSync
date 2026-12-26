@@ -24,9 +24,11 @@ import com.allsync.data.model.StorageType
 import com.allsync.data.model.keepingPin
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.SyncRun
 import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.Triggers
 import com.allsync.sync.RunState
+import com.allsync.sync.SyncPhase
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -231,6 +233,29 @@ fun runFailureOf(kind: String?, storageId: Long?, detail: String?): RunFailure? 
 }
 
 fun RunEntity.runState(): RunState = enumOr(state, RunState.Failed)
+
+/** Une exécution interrompue, telle que l'interface la montre en attendant sa reprise. */
+fun RunEntity.toSyncRun(paused: Boolean) = SyncRun(
+    runId = id,
+    jobId = jobId,
+    startedAt = startedAt.toLocalDateTime(),
+    totalFiles = totalFiles,
+    doneFiles = doneFiles,
+    sentFiles = sent,
+    receivedFiles = received,
+    conflicts = conflicts,
+    bytesPerSecond = 0,
+    sourceFiles = sourceFiles,
+    sourceBytes = sourceBytes,
+    destinationBytes = destinationBytes,
+    paused = paused,
+    phase = if (paused) enumOr(phase, SyncPhase.Connecting) else SyncPhase.Connecting,
+    deletedFiles = deleted,
+    errors = errors,
+    totalBytes = totalBytes,
+    doneBytes = doneBytes,
+    atRest = true,
+)
 
 /** Ligne d'historique d'une exécution terminée. */
 fun RunEntity.toHistoryEntry(): HistoryEntry {

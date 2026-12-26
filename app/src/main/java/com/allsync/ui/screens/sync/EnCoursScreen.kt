@@ -113,7 +113,7 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
             if (run == null) {
                 if (shown == null) StartingRow(
-                    otherRunning = runs.isNotEmpty(),
+                    otherRunning = runs.values.any { !it.atRest },
                     onCancel = {
                         repo.stopSync(jobId)
                         nav.back()

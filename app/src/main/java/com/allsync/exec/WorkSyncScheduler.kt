@@ -125,6 +125,8 @@ class WorkSyncScheduler(
     private val context: Context,
     private val db: AllSyncDatabase,
     private val settings: Flow<AppSettings>,
+    /** Mis en pause par l'utilisateur ([RunRegistry.isPaused]) : aucune reprise ne part à sa place. */
+    private val isPaused: (Long) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SyncScheduler {
     private val wm: WorkManager get() = WorkManager.getInstance(context)
@@ -358,7 +360,8 @@ class WorkSyncScheduler(
     /**
      * Reprise d'une synchro interrompue (fin du service, job UIDT arrêté, processus tué) dès que le réseau le permet.
      * Synchronisation en arrière-plan coupée ou job en pause : une synchro lancée par l'utilisateur est reprise quand même
-     * si son interruption a moins de 24 h ([ManualResume]) ; une automatique, non.
+     * si son interruption a moins de 24 h ([ManualResume]) ; une automatique, non. Une synchro que l'utilisateur a mise en
+     * pause attend « Reprendre ».
      *
      * @param fresh la synchro n'avait pas commencé : elle part même s'il n'y a aucune exécution à reprendre.
      * @param trigger ce qui l'avait lancée, quand l'appelant le sait ; sinon lu dans l'exécution interrompue.
@@ -369,6 +372,7 @@ class WorkSyncScheduler(
         fresh: Boolean = false,
         trigger: RunTrigger? = null,
     ) = withContext(Dispatchers.IO) {
+        if (isPaused(jobId)) return@withContext
         val s = currentSettings()
         val job = db.jobs().get(jobId) ?: return@withContext
         val interrupted = db.runs().unfinishedForJob(jobId)?.let { enumOr(it.trigger, RunTrigger.Manual) }

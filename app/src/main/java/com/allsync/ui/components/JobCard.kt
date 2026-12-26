@@ -41,8 +41,8 @@ sealed interface JobCardStatus {
     /** Dernière synchro réussie : `check` + « il y a 8 min », sur fond blanc. */
     data class Done(val label: String) : JobCardStatus
 
-    /** Synchro en cours : « En cours · 62 % » aux couleurs du stockage, le pourcentage roule. */
-    data class Running(val percent: Int) : JobCardStatus
+    /** Synchro en cours : « En cours · 62 % » aux couleurs du stockage, le pourcentage roule ; ou « En pause · 62 % ». */
+    data class Running(val percent: Int, val paused: Boolean = false) : JobCardStatus
 
     /** Conflits à trancher : `warning` + « 2 conflits » sur fond d'erreur. */
     data class Conflicts(val count: Int) : JobCardStatus
@@ -164,7 +164,10 @@ private fun StatusChip(status: JobCardStatus, roles: AccentRoles) {
                 ChipText(pluralStringResource(R.plurals.dash_not_copied_short, status.count, status.count), fg)
             // Seuls les chiffres qui changent roulent : RollingText apparie les caractères depuis la droite.
             is JobCardStatus.Running ->
-                RollingText(stringResource(R.string.contenu_job_running, status.percent), style = style, color = fg)
+                RollingText(
+                    stringResource(if (status.paused) R.string.contenu_job_paused else R.string.contenu_job_running, status.percent),
+                    style = style, color = fg,
+                )
         }
     }
 }

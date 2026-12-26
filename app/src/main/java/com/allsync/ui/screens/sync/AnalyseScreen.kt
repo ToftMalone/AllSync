@@ -124,7 +124,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val haptics = AllSyncTheme.haptics
     val runs by repo.runs.collectAsStateWithLifecycle()
     // Rien ne se compare pendant une synchro du job : la page le dit et mène à la synchro, l'analyse part à sa fin.
-    val run = runs[jobId]
+    // En pause et arrêtée par Android, rien ne tourne : la comparaison est possible, et « Synchroniser » lève la pause.
+    val run = runs[jobId]?.takeUnless { it.pausedAtRest }
     // « Synchroniser » touché : la page s'en va, elle garde son contenu et ne relance rien.
     var leaving by remember { mutableStateOf(false) }
     // Date de l'analyse trop vieille qu'on est en train de refaire : son contenu ne se montre plus.
@@ -138,13 +139,13 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
 
     // Une analyse trop vieille ne dit plus l'état des dossiers (le moteur ne la rejouerait pas) : on la refait.
     LaunchedEffect(jobId) {
-        if (jobId in repo.runs.value) return@LaunchedEffect
+        if (repo.runs.value[jobId]?.pausedAtRest == false) return@LaunchedEffect
         val ready = repo.analyses.value[jobId]
         if (ready == null || ready.expired()) renew(ready)
     }
     // Analyse périmée sous nos yeux (une synchro planifiée est passée) : on la refait une fois la synchro finie. Après un
     // échec, c'est « Réessayer » qui relance.
-    val missing = current == null && failed == null && jobId !in runs && !leaving
+    val missing = current == null && failed == null && run == null && !leaving
     LaunchedEffect(jobId, missing) { if (missing) repo.analyze(jobId) }
     // analyze() efface l'échec précédent : s'il y en a un, il est plus récent que l'analyse en mémoire.
     val fresh = leaving || current != null && failed == null && (renewing == null || current.createdAt != renewing)

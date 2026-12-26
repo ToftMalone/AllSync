@@ -43,9 +43,14 @@ data class SyncRun(
     val errors: Int = 0,
     val totalBytes: Long = 0,
     val doneBytes: Long = 0,
+    /** Rien ne tourne : en pause mais arrêtée par Android, ou reprise demandée et pas encore repartie. */
+    val atRest: Boolean = false,
 ) {
     /** Avancement 0..1. */
     val fraction: Float get() = if (totalFiles == 0) 1f else doneFiles.toFloat() / totalFiles
+
+    /** Mise en pause par l'utilisateur, puis arrêtée par Android : elle attend « Reprendre » sans rien occuper. */
+    val pausedAtRest: Boolean get() = atRest && paused
 
     /** Avancement en pour cent, arrondi vers le bas (« 62 % »). */
     val percent: Int get() = (fraction * 100).toInt().coerceIn(0, 100)

@@ -132,7 +132,8 @@ class RealRepositoryTest {
                     delay(300)
                     beforeRunEnds()
                     try {
-                        db.runs().upsert(run.copy(state = "Cancelled"))
+                        val state = if (control.stopReason == StopReason.System) "Interrupted" else "Cancelled"
+                        db.runs().upsert(run.copy(state = state, totalFiles = 10, doneFiles = 6))
                     } catch (e: Exception) {
                         endError = e
                     }
@@ -141,9 +142,12 @@ class RealRepositoryTest {
             }
             return SyncOutcome(run.id, request.jobId, RunState.Success)
         }
+
+        override suspend fun abandon(jobId: Long) = real.abandon(jobId)
     }
 
     private lateinit var registry: RunRegistry
+    private lateinit var launcher: InProcessSyncLauncher
 
     /** Toute connexion à un stockage échoue ainsi. */
     @Volatile private var connectError: StorageError? = null
@@ -180,9 +184,10 @@ class RealRepositoryTest {
         registry = RunRegistry()
         engine = GatedEngine(DefaultSyncEngine(db, clients))
         val runner = SyncRunner(engine, registry, SyncNotifier.None)
+        launcher = InProcessSyncLauncher(scope, runner, registry, engine::abandon)
         repo = RealRepository(
             scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
-            launcher = InProcessSyncLauncher(scope, runner, registry), scheduler = SyncScheduler.None,
+            launcher = launcher, scheduler = SyncScheduler.None,
             discovery = DeviceDiscovery.None, system = SystemStatus.Fixed(), config = NoConfig,
             phoneStorageName = "Téléphone", clock = { now },
         )
@@ -288,6 +293,79 @@ class RealRepositoryTest {
         repo.deleteJob(jobId)
         assertTrue(repo.deleteStorage(nasId))
         assertEquals(null, secrets.get(nasId))
+    }
+
+    /** Une synchro mise en pause, puis arrêtée par Android. */
+    private suspend fun pausedThenCut(): Long {
+        val (_, jobId) = nasJob()
+        runGate = CompletableDeferred()
+        repo.startSync(jobId)
+        waitUntil { runStarted }
+        repo.pauseSync(jobId)
+        launcher.cutBySystem(jobId)
+        waitUntil { !registry.isRunning(jobId) }
+        waitUntil { repo.runs.value[jobId]?.doneFiles == 6 }
+        return jobId
+    }
+
+    @Test
+    fun `une synchro en pause arretee par le systeme se voit toujours en pause`() = runBlocking {
+        val jobId = pausedThenCut()
+        with(repo.runs.value.getValue(jobId)) {
+            assertTrue(pausedAtRest)
+            assertEquals(60, percent)
+        }
+        waitUntil { repo.job(jobId)!!.status == JobStatus.Running }
+        // « Tout lancer » la laisse en pause ; renommer ou désactiver le job aussi.
+        lastRequest = null
+        repo.startAll()
+        repo.saveJob(repo.job(jobId)!!.copy(name = "Autre nom"))
+        repo.setJobEnabled(jobId, false)
+        delay(200)
+        assertEquals(null, lastRequest)
+        assertTrue(registry.isPaused(jobId))
+        // « Reprendre » relance la même exécution.
+        repo.resumeSync(jobId)
+        waitUntil { lastRequest != null }
+        assertFalse(registry.isPaused(jobId))
+        runGate!!.complete(Unit)
+        waitUntil { repo.runs.value.isEmpty() }
+    }
+
+    @Test
+    fun `arreter une synchro en pause que le systeme a deja arretee l'abandonne`() = runBlocking {
+        val jobId = pausedThenCut()
+        repo.stopSync(jobId)
+        waitUntil { !registry.isRunning(jobId) && repo.runs.value.isEmpty() }
+        assertEquals(null, db.runs().unfinishedForJob(jobId))
+        waitUntil { repo.job(jobId)!!.status == JobStatus.Idle }
+    }
+
+    @Test
+    fun `changer les reglages, les dossiers ou supprimer le job ne laisse pas de pause fantome`() = runBlocking {
+        val jobId = pausedThenCut()
+        repo.saveJob(repo.job(jobId)!!.copy(method = SyncMethod.SendMirror))
+        assertFalse(registry.isPaused(jobId))
+        assertEquals(null, db.runs().unfinishedForJob(jobId))
+        // De nouveau en pause et coupée, puis le job est supprimé.
+        registry.tryStart(jobId)
+        registry.pause(jobId)
+        registry.finish(jobId, null)
+        assertTrue(registry.isPaused(jobId))
+        repo.deleteJob(jobId)
+        assertEquals(emptyMap<Long, Boolean>(), registry.held.value)
+        waitUntil { repo.runs.value.isEmpty() }
+    }
+
+    @Test
+    fun `synchroniser a la main leve la pause`() = runBlocking {
+        val jobId = pausedThenCut()
+        lastRequest = null
+        repo.startSync(jobId)
+        waitUntil { lastRequest != null }
+        assertFalse(registry.isPaused(jobId))
+        runGate!!.complete(Unit)
+        waitUntil { repo.runs.value.isEmpty() }
     }
 
     @Test

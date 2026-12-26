@@ -206,6 +206,10 @@ interface RunDao {
     @Query("SELECT * FROM runs WHERE state IN ('Running', 'Paused', 'Interrupted') ORDER BY started_at")
     suspend fun unfinished(): List<RunEntity>
 
+    /** [unfinished], observées : l'avancement montré d'une synchro en pause que le système a arrêtée. */
+    @Query("SELECT * FROM runs WHERE state IN ('Running', 'Paused', 'Interrupted') ORDER BY started_at")
+    fun observeUnfinished(): Flow<List<RunEntity>>
+
     @Query("SELECT * FROM runs WHERE job_id = :jobId AND state IN ('Running', 'Paused', 'Interrupted') ORDER BY started_at DESC LIMIT 1")
     suspend fun unfinishedForJob(jobId: Long): RunEntity?
 

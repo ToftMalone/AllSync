@@ -335,6 +335,8 @@ Tailles maquette : JobCard boîte 56 (forme 46-50, icône 24) ; Stockages 48 (fo
 - En cours : fond `roles.accent`, texte `roles.onAccent`, « En cours · 62 % » (sans icône, % en RollingText) ;
 - Conflits : fond `cs.error`, `onError`, `warning` + « 2 conflits ».
 Bounds → `cardBounds[job.id]`. Pas d'état sélection/dimmed ART (pas de sélection dans AllSync) ; press = ripple. Entrée `rise(i)`.
+En pause (même si Android a arrêté la synchro depuis) : carte « En pause · 62 % », « 1 en pause » sous le titre de Jobs, pastille du
+tableau de bord « Documents · en pause » avec l'icône `pause`.
 **RunningHero** (Accueil, dans `ui/home/`) : r28, `primaryContainer`/`onPrimaryContainer`, padding 20, Row gap 16 ; pastille 56 cercle `primary` + `sync` 24 `onPrimary` (rotation continue ? Q5) ; titre `gs(22,28,500)` « Documents se synchronise » ; mt4 `rf(13,18)` « 62 % · ensuite : Photos dans 12 min » ; mt10 `SyncProgress(Compact)`.
 
 ### 5.5 EndpointPair
