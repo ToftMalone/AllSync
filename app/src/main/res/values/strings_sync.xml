@@ -78,10 +78,18 @@
     <!-- Synchro prévue pour le Wi-Fi, lancée à la main en données mobiles ou sur un réseau facturé à l’usage -->
     <string name="sync_mobile_title">Tu es en données mobiles</string>
     <string name="sync_mobile_text">Cette synchro est prévue pour le Wi-Fi. Elle peut utiliser ton forfait.</string>
-    <string name="sync_mobile_text_all">Des synchros prévues pour le Wi-Fi vont partir. Elles peuvent utiliser ton forfait.</string>
+    <plurals name="sync_mobile_text_all">
+        <item quantity="one">Une synchro prévue pour le Wi-Fi va partir. Elle peut utiliser ton forfait.</item>
+        <item quantity="many">Des synchros prévues pour le Wi-Fi vont partir. Elles peuvent utiliser ton forfait.</item>
+        <item quantity="other">Des synchros prévues pour le Wi-Fi vont partir. Elles peuvent utiliser ton forfait.</item>
+    </plurals>
     <string name="sync_metered_title">Ce réseau est facturé à l’usage</string>
     <string name="sync_metered_text">C’est souvent un partage de connexion. Cette synchro est prévue pour un Wi-Fi sans limite et peut utiliser un forfait.</string>
-    <string name="sync_metered_text_all">C’est souvent un partage de connexion. Des synchros prévues pour un Wi-Fi sans limite vont partir et peuvent utiliser un forfait.</string>
+    <plurals name="sync_metered_text_all">
+        <item quantity="one">C’est souvent un partage de connexion. Une synchro prévue pour un Wi-Fi sans limite va partir et peut utiliser un forfait.</item>
+        <item quantity="many">C’est souvent un partage de connexion. Des synchros prévues pour un Wi-Fi sans limite vont partir et peuvent utiliser un forfait.</item>
+        <item quantity="other">C’est souvent un partage de connexion. Des synchros prévues pour un Wi-Fi sans limite vont partir et peuvent utiliser un forfait.</item>
+    </plurals>
     <string name="sync_no_jobs">Aucun job pour l’instant. Touche + pour en créer un.</string>
     <string name="sync_card_line">%1$s %2$s %3$s</string>
     <string name="sync_status_just_now">à l’instant</string>

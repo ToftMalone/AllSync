@@ -174,6 +174,18 @@ class ManualStartTest : ScreenTest() {
         rule.onNodeWithText(title).assertDoesNotExist()
     }
 
+    /** Un seul des jobs lancés est réservé au Wi-Fi : la question ne parle que de lui. */
+    @Test
+    fun start_all_counts_only_the_jobs_meant_for_wifi() {
+        settings = settings.copy(mobileData = MobileDataUse.Always)
+        runBlocking { repo.jobs.value.forEach { repo.saveJob(it.copy(triggers = it.triggers.copy(wifiOnly = it.id == photos))) } }
+        mobileData()
+        vm.nav.selectTab(Tab.Jobs)
+        showShell()
+        tap("Tout lancer")
+        rule.onNodeWithText("Une synchro prévue pour le Wi-Fi va partir. Elle peut utiliser ton forfait.").assertExists()
+    }
+
     /** La question survit à une rotation, et la réponse lance bien le plan confirmé dans l'Analyse. */
     @Test
     fun the_question_survives_a_rotation_and_keeps_the_confirmed_plan() {

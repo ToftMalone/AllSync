@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.work.NetworkType
 import com.allsync.R
@@ -59,12 +60,15 @@ internal fun rememberManualStart(jobs: List<Job>, about: Any? = null, onStart: (
         val mobile = network == MeteredNetwork.MobileData
         ConfirmDialog(
             title = stringResource(if (mobile) R.string.sync_mobile_title else R.string.sync_metered_title),
-            text = stringResource(
-                when {
-                    jobs.size > 1 -> if (mobile) R.string.sync_mobile_text_all else R.string.sync_metered_text_all
-                    else -> if (mobile) R.string.sync_mobile_text else R.string.sync_metered_text
-                },
-            ),
+            text = if (jobs.size > 1) {
+                // Seulement celles que le Wi-Fi attend : les autres ont le droit aux données mobiles.
+                pluralStringResource(
+                    if (mobile) R.plurals.sync_mobile_text_all else R.plurals.sync_metered_text_all,
+                    jobs.count { it.waitsForFreeNetwork(settings) },
+                )
+            } else {
+                stringResource(if (mobile) R.string.sync_mobile_text else R.string.sync_metered_text)
+            },
             confirm = stringResource(R.string.action_sync),
             onConfirm = onStart,
             onDismiss = { asked = null },
