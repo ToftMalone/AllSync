@@ -61,6 +61,7 @@ class EngineResilienceTest : EngineTestBase() {
     fun `connexion perdue au milieu d'un fichier - la synchro suivante continue le temporaire, meme apres un echec de plus`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/big.bin", big, t1)
+        rebuildEngine(transfers = 1) // a.txt finie quand big.bin est coupée ; à plusieurs : EngineParallelTest
         val id = job(SyncMethod.SendOnly)
         cutUpload("big.bin", 4000, ::lost)
         val first = sync(id)

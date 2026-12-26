@@ -22,6 +22,7 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
   et classe chaque fichier : à copier, à supprimer, identique, filtré ou en conflit. Comparaison par date et taille,
   ou par empreinte SHA-256 en option. Filtres glob d'inclusion et d'exclusion.
   Un fichier ou un dossier renommé ou déplacé d'un côté est renommé de l'autre, sans le recopier (à double sens et miroirs).
+  Trois fichiers sont copiés à la fois (un seul en FTP).
 - **Sécurité des données** :
   - chaque fichier est écrit sous un nom temporaire, vérifié, puis renommé ;
   - un fichier remplacé ou supprimé est d'abord déplacé dans `.allsync/versions` (0 à 10 versions, 5 par défaut, 30 jours au plus) ;

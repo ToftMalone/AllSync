@@ -284,6 +284,33 @@ abstract class EndToEndScenario {
         with(db.runs().get(r3)!!) { assertEquals(listOf(0, 0, 0, 0), listOf(renamed, sent, received, deleted)) }
     }
 
+    /** Plus de fichiers que de copies simultanées, dans des dossiers communs : envoi, remplacement avec versions, réception. */
+    @Test
+    fun plusieursFichiersALaFois() = runBlocking {
+        val names = List(30) { "d${it % 4}/s${it % 3}/f%02d.bin".format(it) }
+        fun content(i: Int, v: Int) = "v$v fichier $i ".repeat(500 + 200 * i)
+        names.forEachIndexed { i, n -> writePhone(n, content(i, 1), ageSeconds = 7200) }
+        val jobId = newJob(SyncMethod.TwoWay)
+        val (s1, r1) = sync(jobId)
+        assertEquals(RunState.Success, s1)
+        with(db.runs().get(r1)!!) { assertEquals(listOf(30, 0), listOf(sent, errors)); assertEquals(totalBytes, doneBytes) }
+        names.forEachIndexed { i, n -> assertEquals(n, content(i, 1), readRemote(n)) }
+
+        names.forEachIndexed { i, n -> if (i % 2 == 0) writePhone(n, content(i, 2)) else writeRemote(n, content(i, 3)) }
+        val (s2, r2) = sync(jobId)
+        assertEquals(RunState.Success, s2)
+        with(db.runs().get(r2)!!) { assertEquals(listOf(15, 15, 0), listOf(sent, received, errors)) }
+        names.forEachIndexed { i, n ->
+            val expected = content(i, if (i % 2 == 0) 2 else 3)
+            assertEquals(n, expected, readRemote(n))
+            assertEquals(n, expected, phone(n).readText())
+        }
+        val all = remote { c -> listTree(c, remoteFolder) }
+        assertEquals("anciennes versions : $all", 15, all.count { "/.allsync/versions/" in it })
+        assertTrue(all.none { it.endsWith("allsync-part") || "allsync-swap" in it })
+        with(db.runs().get(sync(jobId).second)!!) { assertEquals(listOf(0, 0, 0, 0), listOf(sent, received, deleted, errors)) }
+    }
+
     @Test
     fun envoiMiroirSupprimeEtGardeLAncienneVersion() = runBlocking {
         writePhone("a.jpg", "A", ageSeconds = 3600)

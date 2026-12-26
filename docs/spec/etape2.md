@@ -363,9 +363,9 @@ le téléphone) est refusé sans créer d'exécution.
 5. **Comparing** : charge `job_file_state` et les `conflicts`, classe chaque clé (§5.2), applique le mode (§5.3) et la
    politique de conflit (§5.5), ordonne le plan (§5.6). L'analyse s'arrête ici et renvoie le `SyncPlan`.
 6. Écrit la ligne `runs` (Running) puis **tout le plan** dans `run_items` (Pending), dans une transaction.
-7. **Transferring** : exécute les actions dans l'ordre (§5.7), une à une (parallélisme = 1 à l'étape 2), en mettant à
-   jour `run_items`, les compteurs et `job_file_state` **après chaque action**. `control.checkpoint()` entre deux
-   actions et tous les 1 Mio dans une copie.
+7. **Transferring** : exécute les actions dans l'ordre (§5.7), en mettant à jour `run_items`, les compteurs et
+   `job_file_state` **après chaque action**. `control.checkpoint()` entre deux actions et tous les 1 Mio dans une copie.
+   Les copies se font à plusieurs (§5.1 bis), tout le reste une action à la fois.
 8. **Finalizing** : purge des versions au-delà de `keepVersions` et de plus de 30 jours (§5.7), `pruneItems`, état final (§5.10), `jobs.setLastRun`,
    `runs` terminé, retour `SyncOutcome`.
 
@@ -374,6 +374,27 @@ le téléphone) est refusé sans créer d'exécution.
 
 Une exécution du plan de l'Analyse signale les mêmes éléments laissés de côté (`SyncPlan.notes` : dossiers illisibles,
 doublons de casse, noms illisibles) que si elle avait fait le parcours elle-même.
+
+### 5.1 bis Plusieurs fichiers à la fois (26/12/2026)
+
+- **Trois fichiers** se copient en même temps (`MAX_TRANSFERS`), un seul si un côté est en FTP. Seulement les copies simples et
+  « … puis supprimer » qui se suivent dans le plan (`TransferGroups`) ; dossier, renommage, « Les deux » et suppression sont
+  des barrières. Deux chemins qui pourraient désigner le même fichier ne vont jamais ensemble.
+- **Connexions** : chaque copie de plus a sa propre paire de clients, ouverte par le même chemin que la première
+  (`openSession` : épinglage, chiffrement…), seulement s'il y a au moins deux fichiers. Refusée ou trop lente : on continue avec
+  moins, sans erreur et sans marquer le stockage.
+- **Erreur qui arrête tout** (connexion perdue, réglages changés, stockage plein) : la première compte ; les autres copies ne
+  commencent plus rien, s'arrêtent au bloc suivant et ont 5 s pour finir une mise en place et noter leur état, puis sont
+  annulées. La synchro ne rend la main qu'une fois toutes arrêtées. Chaque temporaire reste noté, donc repris.
+- **Place** : sur le téléphone, ce que les copies en cours vont encore écrire est compté ; un fichier qui ne tient pas à cause
+  d'elles attend la fin des autres, seul. Un « plus de place » reçu pendant que d'autres copiaient ne compte pas : ce fichier
+  est refait seul, et on reste à un fichier à la fois jusqu'à ce que l'un passe. Trois échecs de suite arrêtent la synchro.
+- **Avancement** : somme de toutes les copies en cours ; ne recule jamais (nouvel essai compris) et ne dépasse pas le total.
+- **État partagé** : le code de l'exécution tourne sur un seul fil à la fois, seuls les clients travaillent en parallèle ;
+  la ligne `runs`, la pause, la place et la création de dossiers ont chacune leur verrou.
+- **Mesure** (`TransferBench`, 100 fichiers de 50 Ko, 20 ms d'aller-retour, serveurs de test locaux), 1 puis 3 à la fois :
+  SFTP 24,7 → 8,5 s en envoi et 24,2 → 8,5 s en réception ; WebDAV 20,6 → 6,8 s et 5,4 → 2,0 s ; SMB 29,4 → 10,2 s et
+  16,0 → 5,8 s. Un gros fichier limité par le débit du réseau ne va pas plus vite.
 
 ### 5.2 Classement d'un chemin (comparaison à trois points)
 
@@ -922,7 +943,7 @@ Tests de bout en bout : §13.
 6. **« À chaque nouveau fichier »** n'est fiable en arrière-plan que pour les médias du téléphone (DCIM, Images,
    Vidéos). Pour d'autres dossiers, seulement quand l'app tourne. *Reco : masquer l'option pour une source distante.*
 7. **Renommages** : détectés depuis le 26/12/2026 (§5.2).
-8. **Parallélisme** : un fichier à la fois par job à l'étape 2. *Reco : 2–4 en parallèle plus tard (sauf FTP).*
+8. **Parallélisme** : trois fichiers à la fois depuis le 26/12/2026, un seul en FTP (§5.1 bis).
 9. **`keepVersions = 0`** : aucune ancienne version, l'écrasement est définitif. *Reco : laisser 5 par défaut.*
    **Fait** (validé) : 5 par défaut pour un nouveau job (modèle, entité, assistant et import).
 10. **Pause** : une synchro en pause garde son job UIDT ; au-delà de 30 min, faut-il l'interrompre (reprise plus tard) ?

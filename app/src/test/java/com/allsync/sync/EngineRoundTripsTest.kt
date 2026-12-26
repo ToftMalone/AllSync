@@ -157,6 +157,7 @@ class EngineRoundTripsTest : EngineTestBase() {
         mkdir(dst, "/Backup/2025")
         src.write("/Photos/2025/a.jpg", "AAA", t1)
         src.write("/Photos/2025/b.jpg", "BB", t1)
+        rebuildEngine(transfers = 1) // à plusieurs : EngineParallelTest
         val id = job(SyncMethod.SendOnly)
         var removed = false
         hooks.upload = { c, path, stream, _, _ ->

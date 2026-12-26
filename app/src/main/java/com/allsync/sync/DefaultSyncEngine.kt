@@ -46,22 +46,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
  * Le moteur de l'app (docs/spec/etape2.md §5). [retryDelaysMs] (délais des nouveaux essais d'un fichier ou de la liste
- * d'un dossier après une erreur passagère) et [maxOpenPauseMs] n'existent que pour les tests.
+ * d'un dossier après une erreur passagère), [maxOpenPauseMs] et [maxTransfers] n'existent que pour les tests.
  *
  * @param db jobs, stockages, état de la dernière synchro, exécutions, conflits.
- * @param clients ouvre un client par côté (deux clients distincts même si les deux côtés sont le même stockage).
+ * @param clients ouvre un client par côté (deux clients distincts même si les deux côtés sont le même stockage), et une
+ *   autre paire pour chaque fichier copié en même temps qu'un autre.
  * @param clock heure courante en ms epoch (figée dans les tests).
  * @param installId identifiant stable de cette installation : avec le job, il marque les fichiers temporaires, pour ne pas
  *   toucher à ceux qu'un autre job ou un autre téléphone est en train d'écrire au même endroit. Vide = pas de marque.
  * @param confirmations suppressions confirmées d'une synchro pas encore finie ; null = redemandées à chaque reprise.
  * @param maxOpenPauseMs au-delà, une pause au milieu d'un fichier ferme le transfert, repris ensuite.
+ * @param maxTransfers fichiers copiés en même temps (1 quand un côté est en FTP).
  */
 class DefaultSyncEngine(
     private val db: AllSyncDatabase,
@@ -71,6 +81,7 @@ class DefaultSyncEngine(
     private val installId: String = "",
     private val maxOpenPauseMs: Long = 20_000L,
     private val confirmations: ConfirmedDeletions? = null,
+    private val maxTransfers: Int = MAX_TRANSFERS,
 ) : SyncEngine {
 
     // ---- API ----------------------------------------------------------------------------------------------------
@@ -247,6 +258,9 @@ class DefaultSyncEngine(
             runCatching { client.close() }
             if (mark) markFailed(storage, e.error)
             throw SideFailure(storage.id, root, e.error, e)
+        } catch (e: Throwable) {
+            runCatching { client.close() } // arrêt pendant la connexion
+            throw e
         }
         return Side(kind, storage, client, root)
     }
@@ -959,6 +973,12 @@ class DefaultSyncEngine(
 
         /** Rien n'a été renommé : à copier sous le nouveau nom, puis à supprimer sous l'ancien. */
         data object NotRenamed : ItemResult
+
+        /**
+         * Pas assez de place pendant que d'autres fichiers se copiaient : rien n'est décidé, à refaire seul. [next] : tout de
+         * suite (le stockage est plein), sinon après les autres.
+         */
+        data class Alone(val next: Boolean) : ItemResult
     }
 
     private sealed interface CopyResult {
@@ -973,11 +993,20 @@ class DefaultSyncEngine(
     }
 
     /** Un arrêt de toute l'exécution pendant les transferts. */
-    private class FatalError(val failure: RunFailure) : Exception(failure.toString())
+    private class FatalError(val failure: RunFailure, val settingsChanged: Boolean = false) : Exception(failure.toString())
+
+    /** Une autre copie a échoué pour toute la synchro ([FatalError]) : celle-ci s'arrête, reprise plus tard. */
+    private class StoppedCopy : Exception("arrêt")
 
     /** La copie en cours a été arrêtée par une longue pause : à refaire (ou à continuer) après la reprise. */
     private class PausedCopy : Exception("pause")
 
+    /**
+     * Une exécution. Pendant les transferts, plusieurs fichiers se copient à la fois ([transferAll]) : tout le code de cette
+     * classe tourne alors sur un seul fil à la fois (seuls les clients passent sur d'autres), et ses champs n'ont pas besoin
+     * de verrou tant qu'aucune suspension ne sépare une lecture de l'écriture qui en dépend. Le reste a le sien : [runLock],
+     * [pauseLock], [roomLock], [dirLock], et [Progress], appelé aussi depuis les fils des transferts.
+     */
     private inner class Execution(
         private val setup: Setup,
         private val request: SyncRequest,
@@ -985,7 +1014,19 @@ class DefaultSyncEngine(
         listener: SyncListener,
     ) {
         private val jobId = setup.job.id
+
+        /** Changé pendant les transferts par [saveRun] seulement. */
         private lateinit var run: RunEntity
+        private val runLock = Mutex()
+        private val pauseLock = Mutex()
+        private val roomLock = Mutex()
+        private val dirLock = Mutex()
+
+        /** Place que prendront encore les copies en cours vers le téléphone, par ligne de `run_items`. */
+        private val rooms = HashMap<Long, RoomTaken>()
+
+        /** Ce qui arrête toute l'exécution pendant que d'autres fichiers se copient ([FatalError], ou un arrêt). */
+        @Volatile private var fatal: Exception? = null
         private lateinit var progress: Progress
         private val listener = listener
         private var session: Session? = null
@@ -1270,7 +1311,12 @@ class DefaultSyncEngine(
 
             // 7. Transferts.
             try {
-                work.forEachIndexed { i, a -> perform(a, items[i]) }
+                withContext(Dispatchers.IO.limitedParallelism(1)) {
+                    for (group in TransferGroups.of(work.zip(items)) { it.first }) {
+                        val workers = minOf(transfersAtOnce(s), group.size)
+                        if (workers > 1) transferAll(group, workers) else group.forEach { (a, item) -> perform(a, item, s) }
+                    }
+                }
             } catch (e: FatalError) {
                 // Plus de place : nos vieux temporaires en prennent peut-être.
                 if (e.failure is RunFailure.NoSpace) cleanLeftovers(leftovers)
@@ -1505,17 +1551,149 @@ class DefaultSyncEngine(
             )
         }
 
+        // -- plusieurs fichiers à la fois --
+
+        /** FTP n'a qu'un canal, et souvent peu de connexions permises : un fichier à la fois. */
+        private fun transfersAtOnce(s: Session): Int =
+            if (s.src.storage.type == StorageType.FTP || s.dst.storage.type == StorageType.FTP) 1 else maxTransfers
+
+        /** Un fichier d'un groupe. [shared] : un autre s'est copié en même temps ; [alone] : à faire seul. */
+        private inner class Transfer(val action: PlannedAction, val item: RunItemEntity) {
+            var shared = false
+            var alone = false
+        }
+
+        /**
+         * Les fichiers d'un groupe, distribués dans l'ordre. Dès qu'un stockage n'a plus de place, un seul fichier à la fois
+         * jusqu'à ce que l'un d'eux passe : « trois échecs de suite » garde son sens.
+         */
+        private inner class TransferQueue(group: List<Pair<PlannedAction, RunItemEntity>>) {
+            private val waiting = ArrayDeque(group.map { (a, item) -> Transfer(a, item) })
+            private val running = HashSet<Transfer>()
+            private val changes = MutableStateFlow(0)
+
+            /** Le prochain fichier, quand il peut commencer ; null quand tout est fini, ou arrêté. */
+            suspend fun next(): Transfer? {
+                while (true) {
+                    if (fatal != null || waiting.isEmpty() && running.isEmpty()) return null
+                    val first = waiting.firstOrNull()
+                    if (first != null && (running.isEmpty() ||
+                            !first.alone && noSpaceStreak == 0 && running.none { it.alone })
+                    ) {
+                        waiting.removeFirst()
+                        first.shared = false
+                        running += first
+                        if (running.size > 1) running.forEach { it.shared = true }
+                        return first
+                    }
+                    val seen = changes.value
+                    changes.first { it != seen }
+                }
+            }
+
+            fun done(t: Transfer, result: ItemResult?) {
+                running -= t
+                if (result is ItemResult.Alone) {
+                    t.alone = true
+                    if (result.next) waiting.addFirst(t) else waiting.addLast(t)
+                }
+                changed()
+            }
+
+            fun changed() {
+                changes.value++
+            }
+        }
+
+        /**
+         * Copie les fichiers de [group], [workers] à la fois. Chaque copie de plus a sa propre paire de clients, ouverte ici ;
+         * si le serveur la refuse, on continue avec moins, sans que ce soit une erreur. Une erreur qui arrête la synchro laisse
+         * aux autres copies le temps de s'arrêter proprement ([STOP_GRACE_MS]), puis les annule. Au retour, plus rien
+         * n'écrit, d'aucun côté.
+         */
+        private suspend fun transferAll(group: List<Pair<PlannedAction, RunItemEntity>>, workers: Int) {
+            val queue = TransferQueue(group)
+            val grace = CompletableDeferred<Long>()
+            suspend fun work(s: Session) {
+                while (true) {
+                    val t = queue.next() ?: return
+                    var result: ItemResult? = null
+                    try {
+                        result = perform(t.action, t.item, s, t)
+                    } catch (e: FatalError) {
+                        if (fatal == null) fatal = e
+                        grace.complete(if (e.settingsChanged) 0 else STOP_GRACE_MS)
+                    } catch (e: CancellationException) {
+                        // Un arrêt vu par un client avant nous vaut pour toute la synchro, pas pour ce seul fichier.
+                        if (fatal == null) fatal = e
+                        grace.complete(0)
+                        throw e
+                    } catch (_: StoppedCopy) {
+                        // Reste à faire : la prochaine synchro continue son temporaire.
+                    } finally {
+                        queue.done(t, result)
+                    }
+                }
+            }
+            coroutineScope {
+                val opening = HashSet<Job>()
+                val jobs = List(workers - 1) {
+                    launch {
+                        val s = try {
+                            extraSession()
+                        } finally {
+                            opening -= currentCoroutineContext()[Job]!!
+                        } ?: return@launch
+                        try {
+                            work(s)
+                        } finally {
+                            withContext(NonCancellable + Dispatchers.IO) { s.close() }
+                        }
+                    }
+                }
+                opening += jobs // aucune n'a commencé : elles attendent ce fil
+                val main = launch { work(session!!) }
+                val all = jobs + main
+                val guard = launch {
+                    delay(grace.await())
+                    all.forEach { it.cancel() }
+                }
+                main.join()
+                // Tout est copié (ou arrêté) avant qu'une connexion de plus soit prête : elle ne servirait à rien.
+                opening.toList().forEach { it.cancel() }
+                all.joinAll()
+                guard.cancel()
+            }
+            fatal?.let { throw it }
+        }
+
+        /** Une paire de clients de plus, ouverte comme la première ; null si ça ne se peut pas (connexions limitées…). */
+        private suspend fun extraSession(): Session? {
+            var s: Session? = null
+            return try {
+                withContext(Dispatchers.IO) { s = openSession(setup, markStorages = false) }
+                s
+            } catch (e: Exception) {
+                withContext(NonCancellable + Dispatchers.IO) { s?.close() }
+                currentCoroutineContext().ensureActive()
+                null
+            }
+        }
+
         // -- une action --
 
-        private suspend fun perform(a: PlannedAction, item: RunItemEntity): ItemResult {
+        /** [transfer] : pendant [transferAll] seulement ; le résultat peut alors être [ItemResult.Alone]. */
+        private suspend fun perform(a: PlannedAction, item: RunItemEntity, s: Session, transfer: Transfer? = null): ItemResult {
             checkpoint()
-            progress.update { it.copy(currentPath = a.path) }
+            progress.start(item.id, a.path)
             progress.emit()
             val result = try {
-                attempt(a, item)
+                attempt(a, item, s)
             } catch (e: FatalError) {
                 throw e
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: StoppedCopy) {
                 throw e
             } catch (e: StorageException) {
                 if (e.error.connectionLevel) {
@@ -1527,8 +1705,19 @@ class DefaultSyncEngine(
                 throw FatalError(RunFailure.Unexpected(e.message ?: "état inattendu"))
             } catch (e: Exception) {
                 ItemResult.Failed(FileErrorKind.Other, e.toString(), null)
+            } finally {
+                rooms -= item.id
             }
-            if (result == ItemResult.NotRenamed) return copyInstead(a, item)
+            if (result == ItemResult.NotRenamed) {
+                progress.drop(item.id)
+                return copyInstead(a, item)
+            }
+            // La place prise par les copies voisines manquait peut-être seulement le temps qu'elles finissent ou échouent.
+            val full = transfer?.shared == true && (result as? ItemResult.Failed)?.error == StorageError.NoSpace
+            if (full || result is ItemResult.Alone) {
+                progress.drop(item.id)
+                return result as? ItemResult.Alone ?: ItemResult.Alone(next = true)
+            }
             finish(a, item, result)
             return result
         }
@@ -1553,15 +1742,14 @@ class DefaultSyncEngine(
             suspend fun added(x: PlannedAction) = itemOf(x, nextSeq++).let { it.copy(id = db.runs().insertItem(it)) }
             val copyItem = added(copy)
             val deletionItem = added(deletion)
-            run = run.copy(totalFiles = run.totalFiles + 1, totalBytes = run.totalBytes + copy.size)
-            db.runs().upsert(run)
+            saveRun { it.copy(totalFiles = it.totalFiles + 1, totalBytes = it.totalBytes + copy.size) }
             progress.update { it.copy(totalFiles = run.totalFiles, totalBytes = run.totalBytes) }
-            val copied = perform(copy, copyItem)
+            val copied = perform(copy, copyItem, session!!)
             if (copied != ItemResult.Done) {
                 finish(deletion, deletionItem, ItemResult.Skipped("gardé : le nouveau nom n'a pas été copié"))
                 return copied
             }
-            return perform(deletion, deletionItem)
+            return perform(deletion, deletionItem, session!!)
         }
 
         /** Le stockage écrit par l'action (celui qui n'a plus de place). */
@@ -1572,12 +1760,19 @@ class DefaultSyncEngine(
             else -> setup.destination.id
         }
 
+        /** Change la ligne `runs` ; jamais deux écritures dans le désordre. */
+        private suspend fun saveRun(change: (RunEntity) -> RunEntity) = runLock.withLock {
+            run = change(run)
+            db.runs().upsert(run)
+        }
+
         private suspend fun finish(a: PlannedAction, item: RunItemEntity, result: ItemResult) {
             val now = clock()
             val (status, kind, message) = when (result) {
                 ItemResult.Done -> Triple(ItemStatus.Done, null, null)
                 is ItemResult.Skipped -> Triple(ItemStatus.Skipped, null, result.reason)
-                ItemResult.NotRenamed -> Triple(ItemStatus.Skipped, null, null) // fait par [copyInstead]
+                // Refaits autrement par [perform] : n'arrivent pas ici.
+                ItemResult.NotRenamed, is ItemResult.Alone -> error("résultat inattendu : $result")
                 is ItemResult.Failed -> Triple(ItemStatus.Failed, result.kind, result.message)
             }
             db.runs().updateItem(item.id, status.name, if (status == ItemStatus.Done) a.size else 0, null, kind?.name, message, now)
@@ -1603,20 +1798,21 @@ class DefaultSyncEngine(
             // Un déplacement fini a supprimé le fichier du côté qui envoie, même si sa copie était déjà faite.
             val movedFile = done && !a.isDirectory && (a.type == ActionType.MoveToDestination || a.type == ActionType.MoveToSource)
             val bytes = if (done) a.size else 0
-            run = run.copy(
-                doneFiles = run.doneFiles + 1,
-                doneBytes = run.doneBytes + a.size,
-                sent = run.sent + if (sent) 1 else 0,
-                sentBytes = run.sentBytes + if (sent) bytes else 0,
-                received = run.received + if (received) 1 else 0,
-                receivedBytes = run.receivedBytes + if (received) bytes else 0,
-                deleted = run.deleted + if (deleted) 1 else 0,
-                moved = run.moved + if (movedFile) 1 else 0,
-                renamed = run.renamed + if (done && a.type.renames) 1 else 0,
-                errors = run.errors + if (result is ItemResult.Failed) 1 else 0,
-            )
-            db.runs().upsert(run)
-            progress.fileDone(a.size)
+            saveRun {
+                it.copy(
+                    doneFiles = it.doneFiles + 1,
+                    doneBytes = it.doneBytes + a.size,
+                    sent = it.sent + if (sent) 1 else 0,
+                    sentBytes = it.sentBytes + if (sent) bytes else 0,
+                    received = it.received + if (received) 1 else 0,
+                    receivedBytes = it.receivedBytes + if (received) bytes else 0,
+                    deleted = it.deleted + if (deleted) 1 else 0,
+                    moved = it.moved + if (movedFile) 1 else 0,
+                    renamed = it.renamed + if (done && a.type.renames) 1 else 0,
+                    errors = it.errors + if (result is ItemResult.Failed) 1 else 0,
+                )
+            }
+            progress.fileDone(item.id, a.size)
             progress.update { p ->
                 val recent = when {
                     sent -> listOf(ActivityItem(nextActivity(), StoragePaths.name(a.path), ActivityDirection.Sent, a.size))
@@ -1629,7 +1825,6 @@ class DefaultSyncEngine(
                     receivedFiles = run.received,
                     deletedFiles = run.deleted,
                     errors = run.errors,
-                    currentPath = null,
                     recent = (recent + p.recent).take(MAX_RECENT),
                 )
             }
@@ -1644,12 +1839,12 @@ class DefaultSyncEngine(
          * Essaie l'action, avec deux nouveaux essais après une erreur passagère (1 s puis 5 s). Une copie arrêtée par une
          * longue pause est refaite après la reprise, sans compter comme un essai.
          */
-        private suspend fun attempt(a: PlannedAction, item: RunItemEntity): ItemResult {
+        private suspend fun attempt(a: PlannedAction, item: RunItemEntity, s: Session): ItemResult {
             var tries = 0
             var firstTry = true
             while (true) {
                 try {
-                    return doAction(a, item, firstTry)
+                    return doAction(a, item, s, firstTry)
                 } catch (e: StorageException) {
                     if (e.error.connectionLevel) throw e
                     if (!e.error.transient || tries >= retryDelaysMs.size) {
@@ -1666,8 +1861,8 @@ class DefaultSyncEngine(
             }
         }
 
-        private suspend fun doAction(a: PlannedAction, item: RunItemEntity, firstTry: Boolean): ItemResult {
-            val s = session!!
+        /** [s] : les clients de cette copie. Seules les copies et « … puis supprimer » en ont d'autres que [session]. */
+        private suspend fun doAction(a: PlannedAction, item: RunItemEntity, s: Session, firstTry: Boolean): ItemResult {
             return when (a.type) {
                 ActionType.CopyToDestination -> copyAction(a, s.src, s.dst, a.source, a.destination, item, firstTry)
                 ActionType.CopyToSource -> copyAction(a, s.dst, s.src, a.destination, a.source, item, firstTry)
@@ -1739,6 +1934,8 @@ class DefaultSyncEngine(
             val dst = if (srcIsFrom) r.to else r.from
             val path = if (srcIsFrom) r.fromRel else r.toRel
             val hashFrom = r.hash
+            // Réglages changés pendant cette copie, ou vus par une copie voisine : cet état vaudrait pour l'ancien dossier.
+            ensureSetupCurrent()
             db.fileStates().upsert(stateOf(key, path, src, dst, hashFrom, hashFrom, clock()))
         }
 
@@ -1763,10 +1960,14 @@ class DefaultSyncEngine(
         /** Crée le dossier [path] de [side] s'il n'est pas déjà connu ; renvoie vrai s'il l'était (aucun appel). */
         private suspend fun ensureDir(side: Side, path: String): Boolean {
             if (dirKey(side, path) in knownDirs) return true
-            side.client.mkdirs(path)
-            knowDir(side, path)
-            StoragePaths.relativize(side.root, path)?.let { if (it.isNotEmpty()) learnFolder(side, it) }
-            return false
+            // Une création à la fois : deux clients qui créent le même dossier ensemble font échouer certains serveurs.
+            return dirLock.withLock {
+                if (dirKey(side, path) in knownDirs) return true
+                side.client.mkdirs(path)
+                knowDir(side, path)
+                StoragePaths.relativize(side.root, path)?.let { if (it.isNotEmpty()) learnFolder(side, it) }
+                false
+            }
         }
 
         private suspend fun mkdirAction(a: PlannedAction, to: Side): ItemResult {
@@ -2126,7 +2327,6 @@ class DefaultSyncEngine(
          */
         private suspend fun changedConflict(key: String, a: Side, aRel: String, b: Side, bRel: String) {
             if (setup.method.isMirror) return
-            val s = session!!
             val existing = db.conflicts().get(jobId, key)
             suspend fun look(side: Side) = try {
                 side.client.stat(side.abs(if (side === a) aRel else bRel))
@@ -2134,9 +2334,10 @@ class DefaultSyncEngine(
                 if (e.error.connectionLevel) throw e
                 null
             }
-            val src = look(s.src)
-            val dst = look(s.dst)
-            val rel = if (src != null || dst == null) (if (s.src === a) aRel else bRel) else (if (s.dst === a) aRel else bRel)
+            val aIsSource = a.kind == FileComparator.SideKind.Source
+            val src = look(if (aIsSource) a else b)
+            val dst = look(if (aIsSource) b else a)
+            val rel = if ((src != null || dst == null) == aIsSource) aRel else bRel
             db.conflicts().upsert(
                 ConflictEntity(
                     id = existing?.id ?: 0, jobId = jobId, key = key, path = rel,
@@ -2216,7 +2417,8 @@ class DefaultSyncEngine(
                     }
                 }
             }
-            noRoom(to, parentPath, tempPath, src.size, offset)?.let { return CopyResult.NotCopied(it) }
+            val id = item?.id ?: 0
+            noRoom(id, to, parentPath, tempPath, src.size, offset)?.let { return CopyResult.NotCopied(it) }
             if (item != null) {
                 db.runs().updateItem(item.id, ItemStatus.Pending.name, offset, tempPath, null, null, clock())
             }
@@ -2224,13 +2426,18 @@ class DefaultSyncEngine(
             suspend fun transfer(base: Long) {
                 val job = currentCoroutineContext()[Job]
                 val input = from.client.openRead(from.abs(fromRel), base)
-                val stream = TransferInputStream(input, digest, job, control.paused, maxOpenPauseMs) { n -> progress.live(base + n) }
+                val room = rooms[id]
+                val stream = TransferInputStream(input, digest, job, control.paused, maxOpenPauseMs, { fatal != null }) { n ->
+                    room?.wrote(n)
+                    progress.live(id, base + n)
+                }
                 try {
                     to.client.upload(tempPath, stream, src.size - base, append = base > 0)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     if (stream.pausedTooLong) throw PausedCopy()
+                    if (stream.stopped) throw StoppedCopy()
                     // Un temporaire qui a rempli le stockage le laisserait plein.
                     if ((e as? StorageException)?.error == StorageError.NoSpace) {
                         withContext(NonCancellable) { runCatching { to.client.delete(tempPath) } }
@@ -2239,7 +2446,8 @@ class DefaultSyncEngine(
                 } finally {
                     // Des octets lus : le temporaire a été ouvert par cet essai, son contenu est à nous.
                     if (stream.count > 0) sentTemps[tempKey] = base + stream.count
-                    runCatching { input.close() }
+                    // Fermer attend parfois le serveur : pas sur le fil que partagent les autres copies.
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { input.close() } }
                 }
             }
             if (offset < src.size || src.size == 0L) {
@@ -2250,11 +2458,11 @@ class DefaultSyncEngine(
                     // d'autre : on le recrée et on recommence l'envoi, comme quand `mkdirs` passait à chaque fichier.
                     if (!parentKnown || e.error.connectionLevel) throw e
                     forgetDir(to, parentPath)
-                    if (to.client.stat(parentPath)?.isDirectory == true) throw e
+                    // Il est là : l'erreur vient d'ailleurs, sauf si une copie voisine vient de le recréer (« introuvable »).
+                    if (to.client.stat(parentPath)?.isDirectory == true && e.error !is StorageError.NotFound) throw e
                     ensureDir(to, parentPath)
                     offset = 0
                     digest = if (hashing) MessageDigest.getInstance("SHA-256") else null
-                    progress.live(0)
                     transfer(0)
                 }
             }
@@ -2370,19 +2578,19 @@ class DefaultSyncEngine(
             if (start > 0 && !to.caps.resumeRead) return false
             val job = currentCoroutineContext()[Job]
             return try {
-                from.client.openRead(fromPath, start).use { a ->
+                withContext(Dispatchers.IO) { from.client.openRead(fromPath, start).use { a ->
                     to.client.openRead(tempPath, start).use { b ->
                         var left = size - start
                         while (left > 0) {
                             if (job != null && !job.isActive) throw CancellationException("arrêt")
                             val n = minOf(left, Sha256.BUFFER.toLong()).toInt()
-                            val x = readFully(a, n) ?: return false
-                            if (!x.contentEquals(readFully(b, n) ?: return false)) return false
+                            val x = readFully(a, n) ?: return@withContext false
+                            if (!x.contentEquals(readFully(b, n) ?: return@withContext false)) return@withContext false
                             left -= n
                         }
+                        true
                     }
-                }
-                true
+                } }
             } catch (e: StorageException) {
                 if (e.error.connectionLevel) throw e
                 false
@@ -2403,26 +2611,41 @@ class DefaultSyncEngine(
             return buf
         }
 
-        /** Copie vers le téléphone : pas assez de place pour ce fichier, inutile de remplir l'appareil pour le voir. */
-        private suspend fun noRoom(to: Side, parentPath: String, tempPath: String, size: Long, offset: Long): ItemResult? {
+        /**
+         * Copie vers le téléphone : pas assez de place pour ce fichier, inutile de remplir l'appareil pour le voir. La place que
+         * les copies en cours vont encore prendre est comptée ; si c'est elle qui manque, ce fichier attend son tour, seul.
+         */
+        private suspend fun noRoom(
+            id: Long, to: Side, parentPath: String, tempPath: String, size: Long, offset: Long,
+        ): ItemResult? {
+            if (to.storage.type != StorageType.PHONE) return null
             val need = size - offset
-            if (to.storage.type != StorageType.PHONE || need <= FREE_MARGIN_BYTES) return null
-            suspend fun short(): Boolean {
-                val free = try {
-                    to.client.space(parentPath)?.freeBytes
-                } catch (e: StorageException) {
-                    if (e.error.connectionLevel) throw e
-                    null
+            // Voir la place et la prendre d'un seul tenant : deux gros fichiers ne comptent pas la même.
+            return roomLock.withLock {
+                suspend fun short(others: Long): Boolean {
+                    val free = try {
+                        to.client.space(parentPath)?.freeBytes
+                    } catch (e: StorageException) {
+                        if (e.error.connectionLevel) throw e
+                        null
+                    }
+                    return free != null && need + others + FREE_MARGIN_BYTES > free
                 }
-                return free != null && need + FREE_MARGIN_BYTES > free
+                rooms -= id
+                if (need > FREE_MARGIN_BYTES) {
+                    var short = short(0)
+                    if (short && offset == 0L) {
+                        // Un temporaire inutilisable de ce même fichier prend peut-être la place qui manque.
+                        runCatching { to.client.delete(tempPath) }
+                        short = short(0)
+                    }
+                    if (short) return ItemResult.Failed(FileErrorKind.NoSpace, "place insuffisante sur le téléphone", null)
+                    val others = rooms.values.sumOf { it.left }
+                    if (others > 0 && short(others)) return ItemResult.Alone(next = false)
+                }
+                rooms[id] = RoomTaken(need)
+                null
             }
-            if (!short()) return null
-            if (offset == 0L) {
-                // Un temporaire inutilisable de ce même fichier prend peut-être la place qui manque.
-                runCatching { to.client.delete(tempPath) }
-                if (!short()) return null
-            }
-            return ItemResult.Failed(FileErrorKind.NoSpace, "place insuffisante sur le téléphone", null)
         }
 
         /**
@@ -2452,8 +2675,11 @@ class DefaultSyncEngine(
             return swapPath
         }
 
-        private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry): String =
-            this@DefaultSyncEngine.moveToVersions(on, rel, entry) { versionDirs += on.kind to it }
+        private suspend fun moveToVersions(on: Side, rel: String, entry: RemoteEntry): String {
+            // La partie commune à plusieurs fichiers est créée à l'avance, une seule fois.
+            ensureDir(on, StoragePaths.parent(on.abs("${GlobFilter.INTERNAL_DIR}/versions/$rel")))
+            return this@DefaultSyncEngine.moveToVersions(on, rel, entry) { versionDirs += on.kind to it }
+        }
 
         private fun checkName(to: Side, name: String): ItemResult? {
             return if (refusedPart(to, name) { false } != null) ItemResult.Failed(FileErrorKind.NameNotAllowed, "nom refusé : $name", StorageError.NameNotAllowed(name)) else null
@@ -2601,11 +2827,18 @@ class DefaultSyncEngine(
         }
 
         private suspend fun checkpoint() {
+            if (fatal != null) throw StoppedCopy()
             if (control.paused.value) {
-                db.runs().setState(run.id, RunState.Paused.name)
-                progress.emit(force = true)
-                control.checkpoint()
-                db.runs().setState(run.id, RunState.Running.name)
+                // Une seule copie note la pause et sa fin, les autres attendent derrière.
+                pauseLock.withLock {
+                    if (control.paused.value) {
+                        saveRun { it.copy(state = RunState.Paused.name) }
+                        progress.emit(force = true)
+                        control.checkpoint()
+                        saveRun { it.copy(state = RunState.Running.name) }
+                    }
+                }
+                if (fatal != null) throw StoppedCopy()
             }
             currentCoroutineContext()[Job]?.let { if (!it.isActive) throw CancellationException("arrêt") }
             ensureSetupCurrent()
@@ -2624,7 +2857,7 @@ class DefaultSyncEngine(
                     val before = if (id == setup.job.localStorageId) setup.sourceEntity else setup.destinationEntity
                     now == null || now.targetDiffers(before)
                 }
-            if (changed) throw FatalError(RunFailure.Unexpected("réglages du job modifiés pendant la synchro"))
+            if (changed) throw FatalError(RunFailure.Unexpected("réglages du job modifiés pendant la synchro"), settingsChanged = true)
         }
 
         private suspend fun finished(): SyncOutcome {
@@ -2709,6 +2942,12 @@ class DefaultSyncEngine(
         const val MASS_DELETE_MIN = 100
 
         const val MAX_RECENT = 20
+
+        /** Fichiers copiés en même temps (docs/spec/etape2.md §5.1), chacun avec ses propres connexions. */
+        const val MAX_TRANSFERS = 3
+
+        /** Une erreur arrête la synchro : temps laissé aux autres copies pour finir leur dernière opération et leur état. */
+        private const val STOP_GRACE_MS = 5_000L
 
         private const val MAX_EXTENSION_BYTES = 64
 
@@ -2887,8 +3126,14 @@ internal class Progress(
     var value = SyncProgress(runId = runId, jobId = jobId, startedAt = startedAt, phase = SyncPhase.Connecting)
         private set
     private val lock = Any()
+
+    /** Un seul envoi à la fois, dans l'ordre : l'écran ne reçoit jamais un avancement plus ancien que le précédent. */
+    private val emitLock = Any()
     private var lastEmit = 0L
     private var completedBytes = 0L
+
+    /** Fichiers en cours : octets faits et chemin, par ligne de `run_items`. */
+    private val current = LinkedHashMap<Long, Pair<Long, String?>>()
     private val samples = ArrayDeque<Pair<Long, Long>>()
 
     fun update(block: (SyncProgress) -> SyncProgress) = synchronized(lock) { value = block(value) }
@@ -2898,20 +3143,39 @@ internal class Progress(
         emit(force = true)
     }
 
-    /** Octets du fichier en cours (appelé depuis le fil du transfert). */
     /** Octets déjà comptés avant le premier transfert (reprise). */
     fun baseBytes(bytes: Long) = synchronized(lock) { completedBytes = bytes }
 
-    fun live(bytesInFile: Long) {
+    fun start(id: Long, path: String) = synchronized(lock) {
+        current[id] = 0L to path
+        value = value.copy(currentPath = path)
+    }
+
+    /** Octets du fichier [id] (appelé depuis le fil du transfert). */
+    fun live(id: Long, bytesInFile: Long) {
         synchronized(lock) {
-            value = value.copy(doneBytes = completedBytes + bytesInFile, bytesPerSecond = speed(completedBytes + bytesInFile))
+            current[id] = bytesInFile to current[id]?.second
+            count()
         }
         emit()
     }
 
-    fun fileDone(size: Long) = synchronized(lock) {
+    fun fileDone(id: Long, size: Long) = synchronized(lock) {
         completedBytes += size
-        value = value.copy(doneBytes = completedBytes, bytesPerSecond = speed(completedBytes))
+        drop(id)
+        count()
+    }
+
+    /** Le fichier [id] n'est plus en cours, sans être fait. */
+    fun drop(id: Long) = synchronized(lock) {
+        current -= id
+        value = value.copy(currentPath = current.values.lastOrNull { it.second != null }?.second)
+    }
+
+    /** Somme de tous les fichiers en cours ; un nouvel essai qui recommence un fichier ne fait pas reculer l'avancement. */
+    private fun count() {
+        val total = (completedBytes + current.values.sumOf { it.first }).coerceAtMost(value.totalBytes).coerceAtLeast(value.doneBytes)
+        value = value.copy(doneBytes = total, bytesPerSecond = speed(total))
     }
 
     private fun speed(total: Long): Long {
@@ -2925,11 +3189,13 @@ internal class Progress(
 
     fun emit(force: Boolean = false) {
         val now = clock()
-        val snapshot = synchronized(lock) {
-            if (!force && now - lastEmit < 250) return
-            lastEmit = now
-            value
+        synchronized(emitLock) {
+            val snapshot = synchronized(lock) {
+                if (!force && now - lastEmit < 250) return
+                lastEmit = now
+                value
+            }
+            listener.onProgress(snapshot)
         }
-        listener.onProgress(snapshot)
     }
 }

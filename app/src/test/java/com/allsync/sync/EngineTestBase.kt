@@ -17,7 +17,9 @@ import com.allsync.storage.StorageSecret
 import com.allsync.testing.MemoryStorage
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
@@ -57,8 +59,9 @@ abstract class EngineTestBase {
         mkdir(dst, "/Backup")
     }
 
-    protected fun rebuildEngine() {
-        engine = DefaultSyncEngine(db, HookedFactory(mapOf(1L to src, 2L to dst), hooks), { now }, listOf(0L, 0L))
+    /** [transfers] : 1 pour un test où l'ordre des fichiers compte. */
+    protected fun rebuildEngine(transfers: Int = 3) {
+        engine = DefaultSyncEngine(db, HookedFactory(mapOf(1L to src, 2L to dst), hooks), { now }, listOf(0L, 0L), maxTransfers = transfers)
     }
 
     @After
@@ -156,6 +159,9 @@ private class Hooked(private val d: StorageClient, private val hooks: Hooks) : S
 
     override suspend fun upload(path: String, source: InputStream, length: Long, append: Boolean, onProgress: (Long) -> Unit) {
         val h = hooks.upload
-        if (h != null) h(d, path, source, length, append) else d.upload(path, source, length, append, onProgress)
+        // Comme les vrais clients : la lecture de la source est bloquante.
+        withContext(Dispatchers.IO) {
+            if (h != null) h(d, path, source, length, append) else d.upload(path, source, length, append, onProgress)
+        }
     }
 }

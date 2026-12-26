@@ -53,6 +53,8 @@ internal class TransferInputStream(
     private val job: Job?,
     private val paused: StateFlow<Boolean>?,
     private val maxPauseMs: Long,
+    /** Une autre copie a échoué pour toute la synchro : celle-ci s'arrête aussi. */
+    private val stop: () -> Boolean = { false },
     private val onBytes: (Long) -> Unit,
 ) : FilterInputStream(input) {
     var count: Long = 0
@@ -64,17 +66,29 @@ internal class TransferInputStream(
     var pausedTooLong = false
         private set
 
+    /** Lecture arrêtée exprès parce que [stop] le demandait. */
+    @Volatile
+    var stopped = false
+        private set
+
     private fun check() {
         if (job != null && !job.isActive) throw CancellationException("arrêt")
+        checkStop()
         if (paused != null) {
             val since = System.nanoTime()
             while (paused.value) {
                 if (System.nanoTime() - since >= maxPauseMs * 1_000_000) pausedTooLong = true
                 if (pausedTooLong) throw StorageException(StorageError.Io("pause"))
                 if (job != null && !job.isActive) throw CancellationException("arrêt")
+                checkStop()
                 Thread.sleep(100)
             }
         }
+    }
+
+    private fun checkStop() {
+        if (stop()) stopped = true
+        if (stopped) throw StorageException(StorageError.Io("arrêt"))
     }
 
     private fun advance(n: Int) {
@@ -88,12 +102,13 @@ internal class TransferInputStream(
         }
     }
 
-    private fun refuseAfterPause() {
+    private fun refuseAfterCut() {
         if (pausedTooLong) throw StorageException(StorageError.Io("pause"))
+        if (stopped) throw StorageException(StorageError.Io("arrêt"))
     }
 
     override fun read(): Int {
-        refuseAfterPause()
+        refuseAfterCut()
         val b = super.read()
         if (b >= 0) {
             digest?.update(b.toByte())
@@ -103,7 +118,7 @@ internal class TransferInputStream(
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
-        refuseAfterPause()
+        refuseAfterCut()
         if (count == 0L) check()
         val n = super.read(b, off, len)
         if (n > 0) {

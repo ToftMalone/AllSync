@@ -577,6 +577,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         val big = "0123456789".repeat(1000)
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/big.bin", big, t1)
+        rebuildEngine(transfers = 1) // a.txt finie quand big.bin est coupée
         val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         hooks.upload = { c, path, stream, _, _ ->
@@ -648,6 +649,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
         src.write("/Photos/c.txt", "C", t1)
+        rebuildEngine(transfers = 1) // c.txt pas commencé
         val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         hooks.upload = { c, path, stream, _, _ ->
@@ -698,6 +700,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `avancement - fichiers, octets et activite`() {
         src.write("/Photos/a.txt", "AAAA", t1)
         src.write("/Photos/b.txt", "BB", t1)
+        rebuildEngine(transfers = 1) // l'ordre de l'activité
         val id = job(SyncMethod.SendOnly)
         val events = CopyOnWriteArrayList<SyncProgress>()
         val out = sync(id, listener = { events += it })
@@ -935,6 +938,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `reglages du job changes pendant la synchro = arret sans ecrire l'ancien etat`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
+        rebuildEngine(transfers = 1) // b.txt pas commencé ; à plusieurs : EngineParallelTest
         val id = job(SyncMethod.TwoWay)
         hooks.upload = { c, path, stream, _, _ ->
             c.upload(path, stream)
