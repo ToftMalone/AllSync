@@ -44,6 +44,7 @@ class Nouveau3ScreenTest : ScreenTest() {
         showShell()
         typeInclude("*.pdf")
         tap("Créer le job")
+        tap("Enregistrer quand même") // les mêmes dossiers que « Documents », à double sens lui aussi
         assertEquals(listOf("*.pdf"), repo.jobs.value.single { it.name == "Nouveau" }.filters.include)
     }
 
