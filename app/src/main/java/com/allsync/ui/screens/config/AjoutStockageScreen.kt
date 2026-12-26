@@ -154,7 +154,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     ToolBack(enabled = unsaved) { abandoning = true }
     // Le parcours d'accueil n'a pas la pile de pages : son retour passe par ici tant qu'il y a une saisie.
     val onboarding by vm.onboardingStorage.collectAsStateWithLifecycle()
-    BackHandler(enabled = unsaved && onboarding != null) { abandoning = true }
+    BackHandler(enabled = (unsaved || form.keptId != null) && onboarding != null) { if (unsaved) abandoning = true else close(form.keptId) }
     // Une page ouverte par-dessus (notification touchée) : on se refermera en y revenant, pas elle.
     val navState by vm.nav.state.collectAsStateWithLifecycle()
     LaunchedEffect(form.savedId, navState) { form.savedId?.let { if (vm.isShowing(args)) close(it) } }
@@ -190,7 +190,7 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
         PageColumn(Modifier.imePadding(), bottomSpace = BOTTOM_SPACE, scroll = scroll) {
             PageHeader.DetailSub(
                 title = stringResource(if (existing != null) R.string.cfg_edit_title else R.string.cfg_add_title),
-                onBack = { if (unsaved) abandoning = true else close(null) },
+                onBack = { if (unsaved) abandoning = true else close(form.keptId) },
             ) {
                 if (existing != null) {
                     IconActionButton(Sym.Delete, onClick = { deleting = true }, label = stringResource(R.string.cfg_add_delete))
@@ -238,19 +238,20 @@ fun AjoutStockageScreen(args: Screen.AjoutStockage, vm: MainViewModel, onClose: 
     }
 
     if (abandoning) {
+        val saved = existing != null || form.keptId != null
         AlertDialog(
             onDismissRequest = { abandoning = false },
-            title = { Text(stringResource(if (existing != null) R.string.create_abandon_edit_title else R.string.cfg_add_abandon_title)) },
+            title = { Text(stringResource(if (saved) R.string.create_abandon_edit_title else R.string.cfg_add_abandon_title)) },
             text = {
                 Text(
-                    stringResource(if (existing != null) R.string.cfg_edit_abandon_text else R.string.create_abandon_text),
+                    stringResource(if (saved) R.string.cfg_edit_abandon_text else R.string.create_abandon_text),
                     style = rf(14, 20),
                 )
             },
             confirmButton = {
                 TextButton({
                     abandoning = false
-                    close(null)
+                    close(form.keptId)
                 }) { Text(stringResource(R.string.create_abandon_confirm)) }
             },
             dismissButton = { TextButton({ abandoning = false }) { Text(stringResource(R.string.create_abandon_dismiss)) } },

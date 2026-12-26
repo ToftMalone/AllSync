@@ -96,13 +96,14 @@ internal class StorageForm(
     var secretNotSaved by mutableStateOf(false)
 
     /** Son id : « Enregistrer » reprend ce stockage au lieu d'en ajouter un second. */
-    private var keptId: Long? = null
+    var keptId by mutableStateOf<Long?>(null); private set
 
     /** Le stockage [storageId] est enregistré, mais pas son secret : le formulaire reste ouvert pour réessayer. */
     fun keepWithoutSecret(storageId: Long) {
         keptId = storageId
         saving = false
         secretNotSaved = true
+        opened = content() // le reste est enregistré, et le message dit ce qui ne l'est pas : rien à abandonner
     }
 
     /** Rang du dernier test : le résultat d'un test plus ancien, ou d'avant une modification, ne compte plus. */
@@ -182,6 +183,7 @@ internal class StorageForm(
         hostChanged()
         if (!nameTouched) name = defaultName(t)
         if (port.isBlank() || port == oldDefault.toString()) port = defaultPort(t, ftp).toString()
+        tidyAddress() // collée avant de choisir le type : son port et son chiffrement valent maintenant
         edited()
     }
 
@@ -268,6 +270,8 @@ internal class StorageForm(
             return
         }
         val a = address ?: return
+        // « ftps://nas » collée avant de choisir FTP : gardée telle quelle, sinon son chiffrement serait oublié.
+        if (StorageAddress.isForeign(host, type)) return
         ftp = ftpSecurity
         host = a.host
         a.port?.let { port = it.toString() }

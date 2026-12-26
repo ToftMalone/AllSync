@@ -347,4 +347,18 @@ class StorageFormTest {
         val named = old.copy(username = "moi")
         assertTrue(StorageForm.from(named).apply { updateUser("") }.missingUser(named))
     }
+
+    /** Collée sous SMB, le type choisi ensuite : le chiffrement et le port de l'adresse ne se perdent pas. */
+    @Test
+    fun `une adresse collee avant de choisir le type garde son chiffrement et son port`() {
+        fun form(address: String, type: StorageType) = StorageForm.new(StorageType.SMB, null) { it.name }.apply {
+            updateHost(address)
+            tidyAddress()
+            selectType(type) { it.name }
+        }
+        val ftps = form("ftps://nas.local", StorageType.FTP)
+        assertTrue(ftps.toStorage(null).secure)
+        assertEquals("nas.local", ftps.host)
+        assertEquals(2222, form("sftp://nas.local:2222", StorageType.SFTP).toStorage(null).port)
+    }
 }

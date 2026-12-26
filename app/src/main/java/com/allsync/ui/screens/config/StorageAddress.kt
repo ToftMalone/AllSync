@@ -20,11 +20,15 @@ internal data class StorageAddress(val host: String, val port: Int? = null, val 
         /** Le début d'une adresse (« https:// », « \\ ») : rien à lui reprocher, on tape encore. */
         fun isBeginning(text: String): Boolean = Beginning.matches(text.trim())
 
+        /** L'adresse d'un autre protocole que [type] (« ftps://nas » pour SMB). */
+        fun isForeign(text: String, type: StorageType): Boolean =
+            WithScheme.find(text.trim())?.let { it.groupValues[1].lowercase() !in schemes(type) } == true
+
         /** Null si [text] n'est pas une adresse. Le port et le partage d'une adresse d'un autre protocole ne valent rien ici. */
         fun parse(text: String, type: StorageType): StorageAddress? {
             val raw = text.trim().replace('\\', '/')
             val scheme = WithScheme.find(raw)
-            val known = scheme == null || scheme.groupValues[1].lowercase() in schemes(type)
+            val known = !isForeign(raw, type)
             val rest = scheme?.groupValues?.get(2) ?: raw.removePrefix("//")
             val authority = rest.substringBefore('/').substringAfterLast('@')
             val (host, port) = split(authority) ?: return null

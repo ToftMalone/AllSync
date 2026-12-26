@@ -2,6 +2,8 @@ package com.allsync.ui.screens.config
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -29,7 +31,7 @@ class AjoutStockageScreenTest : ScreenTest() {
     }
 
     private fun type(field: String, text: String) {
-        rule.onNodeWithContentDescription(field).performTextInput(text)
+        rule.onNode(hasSetTextAction() and hasText(field)).performTextInput(text)
         pass()
     }
 
