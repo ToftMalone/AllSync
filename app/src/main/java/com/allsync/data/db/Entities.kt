@@ -16,8 +16,8 @@ import androidx.room3.PrimaryKey
  */
 
 /**
- * [JobEntity.lastSuccessAt] d'un job passé d'une méthode qui ne supprime jamais à une méthode qui supprime : tout ce qu'un
- * côté n'a plus depuis longtemps serait supprimé en face d'un coup. Tant que cette valeur reste, le moteur s'arrête à la
+ * [JobEntity.lastSuccessAt] d'un job passé à une autre méthode qui supprime : tout ce qu'un côté n'a plus (jamais reporté,
+ * ou déplacé par « … puis supprimer ») serait supprimé en face d'un coup. Tant que cette valeur reste, le moteur s'arrête à la
  * moindre suppression et l'Analyse la montre. Pas null : le job n'est pas à son premier passage.
  */
 const val DELETIONS_TO_REVIEW = 0L

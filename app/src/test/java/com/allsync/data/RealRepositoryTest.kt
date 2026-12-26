@@ -466,6 +466,24 @@ class RealRepositoryTest {
     }
 
     @Test
+    fun `d'Envoyer puis supprimer a Envoi miroir - les fichiers deja ranges sur le NAS ne partent pas sans etre montres`() = runBlocking {
+        repeat(3) { phoneFiles.write("/DCIM/f$it.jpg", "F$it") }
+        val (_, jobId) = nasJob(method = SyncMethod.SendThenDelete)
+        assertEquals(RunState.Success, sync(jobId).state)
+        assertEquals(3, saved())
+        assertTrue(phoneFiles.files.keys.none { it.endsWith(".jpg") })
+        // Un fichier présent des deux côtés : la garde « tout un côté » ne suffirait pas.
+        phoneFiles.write("/DCIM/neuf.jpg", "N")
+        nasFiles.write("/Photos/neuf.jpg", "N")
+
+        setMethod(jobId, SyncMethod.SendMirror)
+        val out = sync(jobId)
+        assertEquals(RunState.Failed, out.state)
+        assertTrue("${out.failure}", out.failure.needsDeletionReview)
+        assertEquals(3, saved())
+    }
+
+    @Test
     fun `methode changee puis premiere synchro sans suppression - la suite est ordinaire`() = runBlocking {
         repeat(3) { phoneFiles.write("/DCIM/f$it.jpg", "F$it") }
         val (_, jobId) = nasJob()

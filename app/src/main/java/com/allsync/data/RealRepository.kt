@@ -421,7 +421,7 @@ class RealRepository(
                 }
                 dropAnalysis(entity.id)
             } else {
-                val nowDeletes = !existing.toModel().method.canDelete && job.method.canDelete
+                val nowDeletes = existing.toModel().method != job.method && job.method.canDelete
                 val hasRun = existing.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
                 dao.upsert(if (nowDeletes && hasRun) entity.copy(lastSuccessAt = DELETIONS_TO_REVIEW) else entity)
                 // Méthode, filtres ou règle de conflit changés : l'analyse ne dit plus ce que la synchro ferait.
