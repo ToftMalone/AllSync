@@ -318,6 +318,55 @@ a changé ou que le certificat est fait pour une autre adresse. Ce dernier cas e
 SFTP : l'empreinte acceptée est gardée quand seul l'hôte change (`Storage.keepingPin`) : un autre serveur à la nouvelle
 adresse montre l'avertissement rouge, pas un premier contact.
 
+### 4.6 Chiffrement sur le stockage (option « Chiffrer sur le stockage » d'un job, v0.8)
+
+**Format** : exactement celui de `rclone crypt` avec `filename_encryption = standard`,
+`directory_name_encryption = true`, noms en base32, sans `password2` (sel par défaut de rclone). Clés : scrypt N=16384,
+r=8, p=1, 80 octets (32 contenu, 32 noms, 16 tweak). Contenu : `RCLONE\0\0`, nonce de 24 octets, puis blocs de 64 Kio
+XSalsa20-Poly1305 (16 octets de plus par bloc), nonce + 1 par bloc. Noms : segment par segment, PKCS#7 puis
+EME-AES-256, base32hex minuscule sans `=`. Un fichier de *n* octets en fait 32 + *n* + 16 par bloc. Paquet
+`storage/crypt` ; BouncyCastle seul. Débit mesuré sur la machine de compilation, un cœur : environ 190 Mio/s à l'envoi,
+210 à 280 à la lecture ; clés en 47 ms (non mesuré sur un téléphone).
+
+**Où** : `CryptStorageClient`, un décorateur de `StorageClient` dont la racine est le dossier distant du job. Tout ce qui
+est dessous est chiffré (`.allsync`, versions et temporaires compris), rien n'est lu ni écrit ailleurs. Le moteur
+n'ouvre ses clients que par `JobClients.open(job, stockage)` : **aucun autre chemin**, un transfert de plus en parallèle
+compris, sinon un fichier partirait en clair. Le navigateur de dossiers, « Tester » et la place libre voient le stockage tel
+quel. Le job, l'Analyse, les conflits, l'historique et les notifications ne connaissent que les noms en clair.
+
+**Capacités** : tailles en clair ; `maxNameBytes` 143 pour 255 (au-delà : `NameNotAllowed` pour ce fichier) ; plus de
+caractères interdits ni de noms réécrits ; `resumeWrite = false` (un envoi coupé repart du début avec un nonce neuf, un nonce
+ne sert jamais deux fois) ; la réception, elle, reprend au bon bloc.
+
+**Rien n'est cru sans preuve** : chaque bloc est authentifié avant d'être rendu. Fichier modifié, coupé ou en clair :
+`Undecryptable`, erreur de ce fichier (`FileErrorKind.Undecryptable`), jamais une fin de fichier plus courte. Le format ne
+protège pas de deux choses : une coupure pile entre deux blocs (la vérification de taille du moteur la voit pendant une
+copie), et un serveur qui échange deux fichiers entiers.
+
+**À l'ouverture**, avant toute lecture ou écriture (`checkFolder`) :
+| Dossier distant | Synchro et analyse |
+|---|---|
+| absent ou vide (`.DS_Store`, `@eaDir`, `Thumbs.db`… ne comptent pas) | normales |
+| au moins un nom se déchiffre | normales ; les noms illisibles sont signalés, jamais pris pour absents, ni supprimés, ni copiés |
+| des éléments, aucun ne se déchiffre | échec `ENCRYPTED_FOLDER_UNREADABLE`, rien n'est touché |
+| mot de passe absent du coffre | échec `ENCRYPTION_PASSWORD_MISSING`, rien n'est touché |
+
+**Mot de passe** : 8 caractères au moins, tapé deux fois, pris tel quel (espaces compris). Dans le coffre (§8), par job ;
+jamais dans Room, un export, un journal ou l'état sauvegardé d'Android (la feuille le perd à une rotation). Le coffre le
+refuse : rien n'est enregistré, le job reste comme avant. « Dupliquer » le copie, « Supprimer » l'oublie. Un job importé
+arrive en pause sans lui : `Job.encryptionPasswordMissing`, bandeau sur le Détail, « Mot de passe à saisir » dans ses
+options ; il se retape alors sans longueur minimale.
+
+**Changer le chiffrement d'un job enregistré** revient à changer de dossier : synchro arrêtée, état, conflits et exécution à
+reprendre oubliés. Règle du dossier, tenue par le dépôt (`EncryptedFolderChangeException`) et dite par l'assistant avec
+« Choisir un dossier » ; « autre » veut dire ni le même, ni dedans, ni autour :
+| Changement | Autre dossier distant |
+|---|---|
+| désactiver | toujours : les fichiers chiffrés arriveraient tels quels sur le téléphone |
+| activer, ou changer un mot de passe connu | si le job a déjà synchronisé ici |
+| retaper un mot de passe absent du coffre, ou corriger un faux qui n'a rien copié | non : faux, le dossier est refusé à l'ouverture |
+| retaper le même | non, et rien n'est oublié |
+
 ---
 
 ## 5. Moteur de synchro (lot C)
@@ -808,6 +857,7 @@ Recalcul à chaque changement + toutes les minutes. Autorisations relues par `Sy
   synchro en arrière-plan).
 - Un fichier chiffré par stockage dans `noBackupFilesDir/secrets/<id>.bin` (AEAD, données associées =
   `"allsync-secret:<id>"` pour empêcher l'échange de fichiers), contenu = type + valeur. Écriture atomique (tmp + rename).
+- Mot de passe de chiffrement d'un job (§4.6) : `secrets/job-<id>.bin`, données associées `"allsync-job-password:<id>"`.
 - Déchiffrement impossible (`GeneralSecurityException`, clé perdue après restauration) → `get` renvoie null →
   `SecretMissing` → l'interface redemande le mot de passe.
 - Écriture impossible (Keystore en panne, mémoire pleine) : le stockage est gardé et `saveStorage` lève
@@ -851,7 +901,7 @@ Notes : section `<!-- fr …-->` ou corps. Aucune publication de release sans le
 ```
 Jamais : mot de passe, clé, empreinte épinglée, historique, état de synchro. Import : ajoute (ne remplace pas), noms en
 double suffixés « (2) », « phone » = stockage Téléphone local, stockages importés sans secret → listés dans
-`ImportResult.storagesNeedingSecret`. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
+`ImportResult.storagesNeedingSecret`, jobs chiffrés (`options.encrypt`) comptés dans `jobsNeedingPassword`. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
 converti comme la migration de la base (§3.8, `LegacyJobs`) ; un job aux deux dossiers du même genre est importé
 désactivé, à recréer. **Rien ne part tout seul après un import** : tous les jobs arrivent en pause (`enabled` du fichier
 est ignoré) et doivent être activés à la main ; le fichier ne peut ni activer la synchronisation en arrière-plan, ni élargir

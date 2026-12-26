@@ -29,6 +29,8 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
   - une suppression massive, un côté vide ou un dossier disparu arrêtent la synchro au lieu de tout effacer ;
   - un conflit n'écrase jamais rien : il attend ta décision, ou suit la règle choisie pour le job (le plus récent,
     le téléphone, le stockage ou garder les deux).
+- **Chiffrement** en option, job par job : noms et contenu des fichiers illisibles sur le stockage, en clair sur le
+  téléphone (voir [Chiffrer sur le stockage](#chiffrer-sur-le-stockage)).
 - **Analyse** : voir ce qui va se passer avant de synchroniser, et trancher les conflits.
 - **Arrière-plan** : synchros planifiées (15 min à 30 jours, Wi-Fi seulement, en charge seulement), « à chaque
   nouvelle photo » pour les dossiers du téléphone, reprise d'une synchro interrompue là où elle s'était arrêtée,
@@ -42,6 +44,37 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
 
 Les mots de passe et les clés SSH sont chiffrés (AES-256-GCM avec Tink, clé protégée par l'Android Keystore) et ne
 sortent jamais du téléphone.
+
+## Chiffrer sur le stockage
+
+L'option se trouve à la dernière étape d'un job, « Options ». Tout ce qui est sous le dossier distant du job est alors
+chiffré avec ton mot de passe : contenu, noms des fichiers et des dossiers, anciennes versions. Le dossier du job garde
+son nom, et le serveur voit toujours le nombre de fichiers, leur taille et leur date.
+
+- **Note ton mot de passe.** Il n'est gardé que sur le téléphone, chiffré, et n'est jamais exporté. Perdu, il rend les
+  fichiers du stockage illisibles pour toujours. Ceux du téléphone ne sont pas touchés.
+- **Pars d'un dossier distant vide.** Des fichiers déjà là ne sont pas chiffrés après coup. Si AllSync ne trouve que des
+  fichiers qu'il ne sait pas déchiffrer, il s'arrête sans rien toucher.
+- Désactiver l'option, ou changer de mot de passe après une synchro, demande un autre dossier distant.
+- Un nom de plus de 143 octets (143 lettres sans accent) est trop long une fois chiffré : le fichier est signalé et n'est
+  pas copié. Un envoi coupé repart du début du fichier.
+
+Le format est celui de [rclone crypt](https://rclone.org/crypt/) : tes fichiers se relisent sans AllSync, depuis un
+ordinateur. Dans la configuration de rclone, `nas` est ton serveur et `/photos/Coffre` le dossier distant du job :
+
+```ini
+[coffre]
+type = crypt
+remote = nas:/photos/Coffre
+password = <résultat de la commande « rclone obscure »>
+filename_encryption = standard
+directory_name_encryption = true
+```
+
+Le mot de passe s'y écrit brouillé, jamais tel quel : `rclone obscure -` le lit au clavier et donne la valeur à recopier
+(brouillé n'est pas chiffré : garde ce fichier pour toi). Laisse `password2` vide et ne change pas `filename_encoding`
+(`base32`, la valeur par défaut). Ensuite, `rclone ls coffre:` montre les fichiers et
+`rclone copy coffre: ./recuperation` les déchiffre.
 
 ## Autorisations
 
@@ -73,6 +106,7 @@ Les tests lancent eux-mêmes des serveurs SFTP (Apache MINA SSHD) et FTP/FTPS (A
 ignorés s'il manque un serveur :
 
 - WebDAV contre un vrai serveur : `pip install wsgidav cheroot` ;
+- chiffrement relu et écrit par le vrai rclone : la commande `rclone` ;
 - SMB : un serveur Samba, indiqué par `ALLSYNC_SMB_HOST`, `ALLSYNC_SMB_PORT`, `ALLSYNC_SMB_USER`,
   `ALLSYNC_SMB_PASSWORD` (et `ALLSYNC_SMB_SHARE`, `Photos` par défaut), puis `--rerun` pour que Gradle les relance.
 
