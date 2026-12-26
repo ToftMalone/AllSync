@@ -526,6 +526,17 @@ class DefaultSyncEngine(
             classified += c
         }
 
+        // Fichiers renommés d'un côté : renommés en face au lieu d'être recopiés puis supprimés.
+        val twins = srcItems.twins.keys + dstScan.twins.keys
+        val pairs = Renames(setup.method, base, classified.associateBy { it.key }, cmp, { session.side(it).caps.mtimeToleranceMs }) { c ->
+            c.key !in twins && (c.base == null || session.filter.accepts(c.base.path, false))
+        }.find()
+        val renamed = pairs.filter { !it.done }.associate { it.new.key to it.old }
+        val renamedAway = renamed.values.map { it.key }.toSet()
+        // Déjà renommés des deux côtés : il ne reste que l'état à écrire.
+        val renamedBefore = pairs.filter { it.done }.map { it.new.key }.toSet()
+        classified.replaceAll { if (it.key in renamedBefore) it.copy(situation = Situation.Identical) else it }
+
         val conflictRows = db.conflicts().forJob(jobId).associateBy { it.key }
         val actions = ArrayList<PlannedAction>()
         val conflictKeys = HashSet<String>()
@@ -535,6 +546,11 @@ class DefaultSyncEngine(
         for (c in classified) {
             val isDir = (c.source ?: c.destination)?.isDirectory ?: (c.base?.isDirectory ?: false)
             if (!isDir && (c.source != null || c.destination != null)) compared++
+            if (c.key in renamedAway) continue
+            renamed[c.key]?.let { old ->
+                actions += renameAction(c, old)
+                continue
+            }
             val usesPolicy = Decisions.usesPolicy(c.situation, setup.method)
             val row = conflictRows[c.key]
             // Un choix ne vaut que pour les versions montrées à l'utilisateur : sinon le conflit est de nouveau à trancher.
@@ -884,9 +900,18 @@ class DefaultSyncEngine(
         return PlannedAction(c.key, path, type, isDir, s?.entry, d?.entry, if (isDir) 0 else size, alreadyCopied)
     }
 
+    /** [new] d'un seul côté est [old] renommé : de l'autre côté, [old] prend le même nom. */
+    private fun renameAction(new: Classified, old: Classified): PlannedAction {
+        val type = if (new.source != null) ActionType.RenameOnDestination else ActionType.RenameOnSource
+        val there = if (new.source != null) old.destination!! else old.source!!
+        return PlannedAction(new.key, (new.source ?: new.destination!!).rel, type, false, new.source?.entry, new.destination?.entry,
+            old = OldFile(old.key, there.entry))
+    }
+
     /** L'action lit (ou vise) le côté distant : chemin et date attendue pris de ce côté. */
     private fun readsDestination(setup: Setup, type: ActionType): Boolean = when (type) {
-        ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination, ActionType.MoveToSource -> true
+        ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnDestination, ActionType.MoveToSource,
+        ActionType.RenameOnSource -> true
         ActionType.KeepBoth -> setup.receives
         else -> false
     }
@@ -931,6 +956,9 @@ class DefaultSyncEngine(
         data object Done : ItemResult
         data class Skipped(val reason: String) : ItemResult
         data class Failed(val kind: FileErrorKind, val message: String?, val error: StorageError?) : ItemResult
+
+        /** Rien n'a été renommé : à copier sous le nouveau nom, puis à supprimer sous l'ancien. */
+        data object NotRenamed : ItemResult
     }
 
     private sealed interface CopyResult {
@@ -963,6 +991,8 @@ class DefaultSyncEngine(
         private var session: Session? = null
         private val versionDirs = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
         private val usedTemps = HashSet<Pair<FileComparator.SideKind, String>>()
+        /** Dossiers (clés) d'où un fichier a été renommé : leur suppression fait partie du renommage, elle n'est pas comptée. */
+        private val renamedFolders = HashSet<String>()
         /** Dossiers (relatifs) d'où « … puis supprimer » a retiré un fichier : supprimés en fin d'exécution s'ils sont vides. */
         private val emptiedFolders = LinkedHashSet<Pair<FileComparator.SideKind, String>>()
         /**
@@ -990,6 +1020,7 @@ class DefaultSyncEngine(
         /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
         private var planWritten = false
         private var incompletePlan = false
+        private var nextSeq = 0
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
         private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
@@ -1212,6 +1243,7 @@ class DefaultSyncEngine(
             cutRunId?.let { db.runs().pruneItems(it) }
             val items = db.runs().items(run.id)
             reportNotes(plan.notes, work.size)
+            nextSeq = work.size + plan.notes.size
             val conflicts = plan.actions.count { it.type == ActionType.Conflict }
             progress.baseBytes(run.doneBytes)
             run = run.copy(
@@ -1283,6 +1315,8 @@ class DefaultSyncEngine(
                 ActionType.DeleteOnSource -> m == SyncMethod.TwoWay || m == SyncMethod.ReceiveMirror
                 ActionType.MoveToDestination -> m == SyncMethod.SendThenDelete
                 ActionType.MoveToSource -> m == SyncMethod.ReceiveThenDelete
+                ActionType.RenameOnDestination -> m == SyncMethod.TwoWay || m == SyncMethod.SendMirror
+                ActionType.RenameOnSource -> m == SyncMethod.TwoWay || m == SyncMethod.ReceiveMirror
                 // Les copies vont dans le sens de la méthode, ou dans l'autre sur un choix explicite d'un conflit.
                 else -> true
             }
@@ -1291,6 +1325,9 @@ class DefaultSyncEngine(
         private fun deletionKeys(plan: SyncPlan): Set<String> = plan.actions
             .filter { it.type.deletes }
             .map { it.key }.toSet()
+
+        private val ActionType.renames: Boolean
+            get() = this == ActionType.RenameOnDestination || this == ActionType.RenameOnSource
 
         private val ActionType.deletes: Boolean
             get() = this == ActionType.DeleteOnDestination || this == ActionType.DeleteOnSource
@@ -1349,6 +1386,7 @@ class DefaultSyncEngine(
             val rows = db.conflicts().forJob(jobId).associateBy { it.key }
             if (rows.isEmpty()) return plan
             val actions = plan.actions.map { a ->
+                if (a.type.renames) return@map a
                 val row = rows[a.key] ?: return@map a
                 val situation = situationOf(a)
                 // Choix fait sur d'autres versions que celles du plan : il ne vaut pas pour elles.
@@ -1398,6 +1436,7 @@ class DefaultSyncEngine(
             val s = session!!
             val now = clock()
             val records = ArrayList<FileStateEntity>()
+            val forgotten = ArrayList<String>()
             for (a in plan.actions) {
                 when (a.type) {
                     ActionType.RecordState -> {
@@ -1410,11 +1449,16 @@ class DefaultSyncEngine(
                     // Seulement cette ligne, même pour un dossier : chaque fichier connu qu'il contenait a sa propre action.
                     // Un dossier peut quitter la synchro sans eux (inclusion « *.jpg » : le dossier est filtré, ses photos
                     // non), et ce qui est inconnu dessous garde son état.
-                    ActionType.ForgetState -> db.fileStates().delete(jobId, a.key)
+                    ActionType.ForgetState -> forgotten += a.key
                     else -> Unit
                 }
             }
-            if (records.isNotEmpty()) db.fileStates().upsertAll(records)
+            if (records.isEmpty() && forgotten.isEmpty()) return
+            // Ensemble : l'ancien nom d'un fichier renommé des deux côtés ne s'oublie pas sans noter le nouveau.
+            db.withWriteTransaction {
+                forgotten.forEach { db.fileStates().delete(jobId, it) }
+                if (records.isNotEmpty()) db.fileStates().upsertAll(records)
+            }
         }
 
         private fun stateOf(
@@ -1463,7 +1507,7 @@ class DefaultSyncEngine(
 
         // -- une action --
 
-        private suspend fun perform(a: PlannedAction, item: RunItemEntity) {
+        private suspend fun perform(a: PlannedAction, item: RunItemEntity): ItemResult {
             checkpoint()
             progress.update { it.copy(currentPath = a.path) }
             progress.emit()
@@ -1484,13 +1528,46 @@ class DefaultSyncEngine(
             } catch (e: Exception) {
                 ItemResult.Failed(FileErrorKind.Other, e.toString(), null)
             }
+            if (result == ItemResult.NotRenamed) return copyInstead(a, item)
             finish(a, item, result)
+            return result
+        }
+
+        /**
+         * Le renommage [a] ne se peut pas (refusé par le stockage, fichier changé depuis…) : le nouveau fichier est copié,
+         * avec toutes les vérifications d'une copie, et l'ancien n'est supprimé qu'une fois la copie faite.
+         */
+        private suspend fun copyInstead(a: PlannedAction, item: RunItemEntity): ItemResult {
+            val old = checkNotNull(a.old)
+            val onRemote = a.type == ActionType.RenameOnDestination
+            val copy = a.copy(
+                type = if (onRemote) ActionType.CopyToDestination else ActionType.CopyToSource,
+                size = (if (onRemote) a.source else a.destination)?.size ?: 0, old = null,
+            )
+            val deletion = PlannedAction(
+                old.key, (if (onRemote) session!!.dst else session!!.src).rel(old.entry),
+                if (onRemote) ActionType.DeleteOnDestination else ActionType.DeleteOnSource, false,
+                source = old.entry.takeIf { !onRemote }, destination = old.entry.takeIf { onRemote },
+            )
+            db.runs().updateItem(item.id, ItemStatus.Skipped.name, 0, null, null, "renommage impossible", clock())
+            suspend fun added(x: PlannedAction) = itemOf(x, nextSeq++).let { it.copy(id = db.runs().insertItem(it)) }
+            val copyItem = added(copy)
+            val deletionItem = added(deletion)
+            run = run.copy(totalFiles = run.totalFiles + 1, totalBytes = run.totalBytes + copy.size)
+            db.runs().upsert(run)
+            progress.update { it.copy(totalFiles = run.totalFiles, totalBytes = run.totalBytes) }
+            val copied = perform(copy, copyItem)
+            if (copied != ItemResult.Done) {
+                finish(deletion, deletionItem, ItemResult.Skipped("gardé : le nouveau nom n'a pas été copié"))
+                return copied
+            }
+            return perform(deletion, deletionItem)
         }
 
         /** Le stockage écrit par l'action (celui qui n'a plus de place). */
         private fun storageOf(a: PlannedAction): Long = when (a.type) {
-            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource, ActionType.MoveToSource ->
-                setup.source.id
+            ActionType.CopyToSource, ActionType.MkdirOnSource, ActionType.DeleteOnSource, ActionType.MoveToSource,
+            ActionType.RenameOnSource -> setup.source.id
             ActionType.KeepBoth -> if (setup.receives) setup.source.id else setup.destination.id
             else -> setup.destination.id
         }
@@ -1500,6 +1577,7 @@ class DefaultSyncEngine(
             val (status, kind, message) = when (result) {
                 ItemResult.Done -> Triple(ItemStatus.Done, null, null)
                 is ItemResult.Skipped -> Triple(ItemStatus.Skipped, null, result.reason)
+                ItemResult.NotRenamed -> Triple(ItemStatus.Skipped, null, null) // fait par [copyInstead]
                 is ItemResult.Failed -> Triple(ItemStatus.Failed, result.kind, result.message)
             }
             db.runs().updateItem(item.id, status.name, if (status == ItemStatus.Done) a.size else 0, null, kind?.name, message, now)
@@ -1521,7 +1599,7 @@ class DefaultSyncEngine(
                 (a.type == ActionType.MoveToDestination && moved) || (a.type == ActionType.KeepBoth && !setup.receives))
             val received = done && !a.isDirectory && (a.type == ActionType.CopyToSource ||
                 (a.type == ActionType.MoveToSource && moved) || (a.type == ActionType.KeepBoth && setup.receives))
-            val deleted = done && (a.type == ActionType.DeleteOnDestination || a.type == ActionType.DeleteOnSource)
+            val deleted = done && a.type.deletes && !(a.isDirectory && a.key in renamedFolders)
             // Un déplacement fini a supprimé le fichier du côté qui envoie, même si sa copie était déjà faite.
             val movedFile = done && !a.isDirectory && (a.type == ActionType.MoveToDestination || a.type == ActionType.MoveToSource)
             val bytes = if (done) a.size else 0
@@ -1534,6 +1612,7 @@ class DefaultSyncEngine(
                 receivedBytes = run.receivedBytes + if (received) bytes else 0,
                 deleted = run.deleted + if (deleted) 1 else 0,
                 moved = run.moved + if (movedFile) 1 else 0,
+                renamed = run.renamed + if (done && a.type.renames) 1 else 0,
                 errors = run.errors + if (result is ItemResult.Failed) 1 else 0,
             )
             db.runs().upsert(run)
@@ -1572,7 +1651,11 @@ class DefaultSyncEngine(
                 try {
                     return doAction(a, item, firstTry)
                 } catch (e: StorageException) {
-                    if (e.error.connectionLevel || !e.error.transient || tries >= retryDelaysMs.size) throw e
+                    if (e.error.connectionLevel) throw e
+                    if (!e.error.transient || tries >= retryDelaysMs.size) {
+                        if (a.type.renames) return ItemResult.NotRenamed
+                        throw e
+                    }
                     delay(retryDelaysMs[tries++])
                     firstTry = false
                     checkpoint()
@@ -1594,6 +1677,8 @@ class DefaultSyncEngine(
                 ActionType.DeleteOnSource -> deleteAction(a, s.src, a.source)
                 ActionType.MoveToDestination -> moveAction(a, s.src, s.dst, a.source, a.destination, item, firstTry)
                 ActionType.MoveToSource -> moveAction(a, s.dst, s.src, a.destination, a.source, item, firstTry)
+                ActionType.RenameOnDestination -> renameFile(a, s.src, s.dst, a.source)
+                ActionType.RenameOnSource -> renameFile(a, s.dst, s.src, a.destination)
                 ActionType.KeepBoth -> keepBothAction(a, item, firstTry)
                 ActionType.Conflict, ActionType.RecordState, ActionType.ForgetState -> ItemResult.Done
             }
@@ -1702,6 +1787,68 @@ class DefaultSyncEngine(
             if (src.isDirectory && dst.isDirectory) {
                 db.fileStates().upsert(stateOf(a.key, s.src.rel(src), src, dst, null, null, clock()))
             }
+            return ItemResult.Done
+        }
+
+        /**
+         * Le fichier renommé du côté [from] (il y est [fromEntry]) prend le même nom du côté [on]. Rien n'est jamais
+         * écrasé. L'ancien nom n'est oublié de l'état qu'en y notant le nouveau ; coupé entre le renommage et l'état, la
+         * synchro suivante retrouve le fichier sous le même nom des deux côtés ([RenamePair.done]).
+         */
+        private suspend fun renameFile(a: PlannedAction, from: Side, on: Side, fromEntry: RemoteEntry?): ItemResult {
+            check(allowed(a.type)) { "renommage non prévu par la méthode ${setup.method}" }
+            val old = checkNotNull(a.old)
+            val new = checkNotNull(fromEntry)
+            val fromRel = from.rel(new)
+            val oldRel = on.rel(old.entry)
+            val newRel = fileIn(on, fromRel)
+            guardWrite(oldRel)
+            check(oldRel.isNotEmpty()) { "renommage de la racine refusé" }
+            refuseInternal(newRel)?.let { return it }
+            checkPath(on, newRel)?.let { return it }
+
+            val source = from.client.stat(from.abs(fromRel))
+            if (source == null || !sameEntry(source, new, from.caps.mtimeToleranceMs)) return ItemResult.NotRenamed
+            /** Le fichier est là sous son nouveau nom, et plus sous l'ancien. */
+            suspend fun there(): RemoteEntry? = on.client.stat(on.abs(newRel))?.takeIf {
+                it.modifiedAt != null && sameEntry(it, old.entry, on.caps.mtimeToleranceMs)
+            }
+            val current = on.client.stat(on.abs(oldRel))
+            val placed: RemoteEntry = if (current == null) {
+                // Déjà renommé : un essai précédent dont la réponse s'est perdue.
+                there() ?: return ItemResult.NotRenamed
+            } else {
+                if (!sameEntry(current, old.entry, on.caps.mtimeToleranceMs)) return ItemResult.NotRenamed
+                val parentRel = newRel.substringBeforeLast('/', "")
+                try {
+                    if (parentRel.isNotEmpty()) ensureDir(on, on.abs(parentRel))
+                    // Un nom pris entre-temps fait échouer le renommage : la copie qui le remplace y verra un conflit.
+                    on.client.rename(on.abs(oldRel), on.abs(newRel), replace = false)
+                    val same = old.entry.copy(path = on.abs(newRel), alias = null)
+                    // Seul l'ETag a pu changer ; une autre version, arrivée depuis, n'est pas celle qu'on note.
+                    if (same.etag == null) same else
+                        on.client.stat(same.path)?.takeIf { sameEntry(it, same, on.caps.mtimeToleranceMs) } ?: same
+                } catch (e: StorageException) {
+                    if (e.error.connectionLevel) throw e
+                    if (parentRel.isNotEmpty()) forgetDir(on, on.abs(parentRel)) // peut-être supprimé par quelqu'un d'autre
+                    if (on.client.stat(on.abs(oldRel)) != null) throw e
+                    there() ?: throw e
+                }
+            }
+
+            val fromIsSource = from.kind == FileComparator.SideKind.Source
+            val (src, dst) = if (fromIsSource) source to placed else placed to source
+            val now = clock()
+            db.withWriteTransaction {
+                val before = db.fileStates().get(jobId, old.key)
+                db.fileStates().delete(jobId, old.key)
+                db.fileStates().upsert(
+                    stateOf(a.key, if (fromIsSource) fromRel else newRel, src, dst, before?.srcHash, before?.dstHash, now),
+                )
+                db.conflicts().deleteByKey(jobId, old.key)
+                db.conflicts().deleteByKey(jobId, a.key)
+            }
+            renamedFolders += GlobFilter.ancestors(old.key)
             return ItemResult.Done
         }
 

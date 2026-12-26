@@ -229,6 +229,10 @@ interface RunDao {
     @Insert
     suspend fun insertItems(items: List<RunItemEntity>)
 
+    /** Une action de plus pendant l'exécution (renommage impossible, fait autrement) ; renvoie son id. */
+    @Insert
+    suspend fun insertItem(item: RunItemEntity): Long
+
     @Query("SELECT * FROM run_items WHERE run_id = :runId ORDER BY seq")
     suspend fun items(runId: Long): List<RunItemEntity>
 

@@ -487,15 +487,18 @@ internal object Classifier {
 
 /** Ordre d'exécution du plan (docs/spec/etape2.md §5.6). */
 internal object PlanOrder {
+    private const val FOLDER_DELETION = 6
+
     private fun depth(path: String) = path.count { it == '/' }
 
     private fun rank(a: PlannedAction): Int = when (a.type) {
         ActionType.MkdirOnDestination, ActionType.MkdirOnSource -> 0
-        ActionType.KeepBoth -> 1
-        ActionType.CopyToDestination, ActionType.CopyToSource, ActionType.MoveToDestination, ActionType.MoveToSource -> 2
-        ActionType.Conflict -> 3
-        ActionType.DeleteOnDestination, ActionType.DeleteOnSource -> if (a.isDirectory) 5 else 4
-        ActionType.RecordState, ActionType.ForgetState -> 6
+        ActionType.RenameOnDestination, ActionType.RenameOnSource -> 1
+        ActionType.KeepBoth -> 2
+        ActionType.CopyToDestination, ActionType.CopyToSource, ActionType.MoveToDestination, ActionType.MoveToSource -> 3
+        ActionType.Conflict -> 4
+        ActionType.DeleteOnDestination, ActionType.DeleteOnSource -> if (a.isDirectory) FOLDER_DELETION else 5
+        ActionType.RecordState, ActionType.ForgetState -> 7
     }
 
     val comparator: kotlin.Comparator<PlannedAction> = kotlin.Comparator { x, y ->
@@ -503,7 +506,7 @@ internal object PlanOrder {
         if (r != 0) return@Comparator r
         when (rank(x)) {
             0 -> depth(x.path).compareTo(depth(y.path)).takeIf { it != 0 } ?: x.path.compareTo(y.path)
-            5 -> depth(y.path).compareTo(depth(x.path)).takeIf { it != 0 } ?: x.path.compareTo(y.path)
+            FOLDER_DELETION -> depth(y.path).compareTo(depth(x.path)).takeIf { it != 0 } ?: x.path.compareTo(y.path)
             else -> x.path.compareTo(y.path)
         }
     }

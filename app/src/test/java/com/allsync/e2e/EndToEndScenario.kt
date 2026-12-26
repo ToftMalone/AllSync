@@ -251,6 +251,40 @@ abstract class EndToEndScenario {
     }
 
     @Test
+    fun aDoubleSensRenommeAuLieuDeRecopier() = runBlocking {
+        writePhone("a.jpg", "photo A", ageSeconds = 3600)
+        writePhone("Été/b.jpg", "photo B, plus longue", ageSeconds = 7200)
+        writePhone("Été/sous/c.jpg", "photo C, encore plus longue", ageSeconds = 10_800)
+        val jobId = newJob(SyncMethod.TwoWay)
+        assertEquals(RunState.Success, sync(jobId).first)
+
+        // Sur le téléphone : un fichier déplacé dans un nouveau dossier, et un dossier renommé.
+        phone("Nouveau").mkdirs()
+        assertTrue(phone("a.jpg").renameTo(phone("Nouveau/été n° 1.jpg")))
+        assertTrue(phone("Été").renameTo(phone("Vacances")))
+        val (s1, r1) = sync(jobId)
+        assertEquals(RunState.Success, s1)
+        with(db.runs().get(r1)!!) { assertEquals(listOf(3, 0, 0, 0), listOf(renamed, sent, received, deleted)) }
+        assertEquals("photo A", readRemote("Nouveau/été n° 1.jpg"))
+        assertEquals("photo C, encore plus longue", readRemote("Vacances/sous/c.jpg"))
+        assertFalse(remoteExists("a.jpg"))
+        assertFalse(remoteExists("Été"))
+
+        // Sur le serveur.
+        remote { c -> c.rename("$remoteFolder/Vacances/b.jpg", "$remoteFolder/b2.jpg") }
+        val (s2, r2) = sync(jobId)
+        assertEquals(RunState.Success, s2)
+        with(db.runs().get(r2)!!) { assertEquals(listOf(1, 0, 0, 0), listOf(renamed, sent, received, deleted)) }
+        assertEquals("photo B, plus longue", phone("b2.jpg").readText())
+        assertFalse(phone("Vacances/b.jpg").exists())
+
+        // Plus rien à faire ensuite.
+        val (s3, r3) = sync(jobId)
+        assertEquals(RunState.Success, s3)
+        with(db.runs().get(r3)!!) { assertEquals(listOf(0, 0, 0, 0), listOf(renamed, sent, received, deleted)) }
+    }
+
+    @Test
     fun envoiMiroirSupprimeEtGardeLAncienneVersion() = runBlocking {
         writePhone("a.jpg", "A", ageSeconds = 3600)
         writePhone("b.jpg", "B", ageSeconds = 3600)

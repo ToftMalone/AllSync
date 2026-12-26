@@ -118,6 +118,15 @@ enum class ActionType {
     MoveToSource,
 
     /**
+     * Fichier renommé ou déplacé sur le téléphone : l'ancien ([PlannedAction.old]) prend le même nouveau nom sur le distant
+     * (À double sens, Envoi miroir). Si ça ne se peut pas, le nouveau est copié puis l'ancien supprimé.
+     */
+    RenameOnDestination,
+
+    /** Comme [RenameOnDestination], pour un fichier renommé sur le distant (À double sens, Réception miroir). */
+    RenameOnSource,
+
+    /**
      * « Les deux » : la version du côté qui reçoit est renommée « nom (conflit AAAA-MM-JJ HHmm).ext », puis copie sous
      * le nom d'origine ; à double sens, la copie renommée va aussi de l'autre côté.
      */
@@ -158,7 +167,12 @@ data class PlannedAction(
      * aussi 0 pour un fichier vide.
      */
     val alreadyCopied: Boolean = false,
+    /** Renommage : le fichier qui change de nom, là où il l'a encore ; [key] et [path] sont le nouveau nom. */
+    val old: OldFile? = null,
 )
+
+/** Un fichier à renommer : sa clé de comparaison et son entrée du côté où on le renomme. */
+data class OldFile(val key: String, val entry: RemoteEntry)
 
 /** Un élément laissé de côté par le parcours et signalé (dossier illisible, doublon de casse, nom illisible…). */
 data class ScanNote(val path: String, val kind: FileErrorKind, val message: String)
@@ -238,6 +252,10 @@ data class SyncPlan(
     /** Les lignes comptées par [toDeleteOnRemote] et [toDeleteOnLocal], pour les montrer une par une. */
     val deletedOnRemote: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnDestination) }
     val deletedOnLocal: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnSource) }
+
+    /** Fichiers à renommer sur le distant, et sur le téléphone, au lieu de les recopier. */
+    val toRenameOnRemote: Int get() = actions.count { it.type == ActionType.RenameOnDestination }
+    val toRenameOnLocal: Int get() = actions.count { it.type == ActionType.RenameOnSource }
 
     private fun PlannedAction.deletesFile(on: ActionType) = type == on && !isDirectory && key !in conflictKeys
 

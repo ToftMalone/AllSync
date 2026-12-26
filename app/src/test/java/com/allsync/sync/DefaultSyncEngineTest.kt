@@ -189,7 +189,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     }
 
     @Test
-    fun `renommage = copie du nouveau nom et suppression de l'ancien`() {
+    fun `renommage ambigu, trois fichiers pareils = copie du nouveau nom et suppression de l'ancien`() {
         val id = mirrorWithBase()
         src.files.remove("/Photos/a.txt")
         src.write("/Photos/a-renomme.txt", "A", t1)
