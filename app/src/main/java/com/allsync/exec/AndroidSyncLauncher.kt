@@ -173,7 +173,7 @@ class AndroidSyncLauncher(
     suspend fun resumeLost() {
         if (lost.isEmpty()) return
         val left = waiting.all()
-        val planned = plannedByQueueJob()
+        val planned = plannedByJobScheduler(lost.keys)
         for ((jobId, at) in lost) {
             // Partie, arrêtée ou redemandée depuis, ou toujours prévue par JobScheduler : rien de perdu.
             if (jobId !in left || jobId in planned || isBusy(jobId) || isWaiting(jobId)) continue
@@ -187,11 +187,15 @@ class AndroidSyncLauncher(
         }
     }
 
-    /** Les synchros du job de file que JobScheduler garde (il survit à la mort du processus, pas à un redémarrage). */
-    private fun plannedByQueueJob(): Set<Long> {
+    /**
+     * Celles de [jobIds] que JobScheduler garde (il survit à la mort du processus, pas à un redémarrage) : dans son job
+     * de file, ou dans un job à elles si « Synchroniser » les a sorties de la file.
+     */
+    private fun plannedByJobScheduler(jobIds: Set<Long>): Set<Long> {
         if (Build.VERSION.SDK_INT < 34) return emptySet()
-        val pending = context.getSystemService(JobScheduler::class.java)?.getPendingJob(UIDT_QUEUE_ID) ?: return emptySet()
-        return pending.extras.getLongArray(SyncTransferJobService.EXTRA_JOB_IDS)?.toSet().orEmpty()
+        val js = context.getSystemService(JobScheduler::class.java) ?: return emptySet()
+        val queued = js.getPendingJob(UIDT_QUEUE_ID)?.extras?.getLongArray(SyncTransferJobService.EXTRA_JOB_IDS)?.toSet().orEmpty()
+        return queued + jobIds.filter { js.getPendingJob(uidtJobId(it)) != null }
     }
 
     /** Vrai pendant qu'un exécutant de file (« Tout lancer ») tourne et lit [pollQueued]. */

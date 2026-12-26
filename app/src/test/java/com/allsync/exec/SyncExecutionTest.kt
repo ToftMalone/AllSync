@@ -250,6 +250,18 @@ class SyncExecutionTest {
     }
 
     @Test
+    fun a_waiting_sync_started_by_hand_is_not_started_again_with_the_process() = runBlocking {
+        val js = app.getSystemService(JobScheduler::class.java)
+        val scheduler = WorkSyncScheduler(app, db, MutableStateFlow(AppSettings()))
+        val id = db.jobs().insert(nasJob("n"))
+        WaitingRuns(app).add(listOf(id), System.currentTimeMillis())
+        launcher.start(id) // sortie de la file : elle a son propre job, que JobScheduler garde
+        waitUntil { js.getPendingJob(AndroidSyncLauncher.uidtJobId(id)) != null }
+        AndroidSyncLauncher(app, scope, db, RunRegistry()) { scheduler }.resumeLost()
+        assertEquals(0, WorkManager.getInstance(app).getWorkInfosForUniqueWork(WorkSyncScheduler.resumeName(id)).get().size)
+    }
+
+    @Test
     fun a_finished_queue_leaves_nothing_to_start_again() = runBlocking {
         launcher.startAll(listOf(a, b))
         assertEquals(setOf(a, b), WaitingRuns(app).all().keys)
