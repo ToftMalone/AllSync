@@ -63,7 +63,8 @@ private const val ROOT = "/"
  * Prêt (maquette `Pret.dc.html`) : [storageId] = stockage ajouté juste avant, null après « Passer ».
  *
  * - Avec un stockage : son nom dans le texte, et trois idées de premier job qui ouvrent Nouveau job 1 pré-rempli
- *   (SPEC 10.A, Q9).
+ *   (SPEC 10.A, Q9). Documents et musique laissent le dossier du stockage à choisir : la racine ferait descendre tout
+ *   le partage sur le téléphone.
  * - Sans stockage : « Tu pourras ajouter un stockage depuis l’onglet Stockages. » et pas d'idées (Q8).
  *
  * « Créer un job vide » → Nouveau job 1 vide ; « Aller à l’accueil » → Accueil. Les deux terminent l'accueil.
@@ -132,7 +133,6 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         start(
                             JobDraft(
                                 name = documentsJob,
-                                remote = Endpoint(storage.id, ROOT),
                                 local = Endpoint(phoneId, "/Documents"),
                                 method = SyncMethod.TwoWay,
                             ),
@@ -146,7 +146,6 @@ fun PretScreen(storageId: Long?, vm: MainViewModel, flow: OnboardingFlow) {
                         start(
                             JobDraft(
                                 name = musicJob,
-                                remote = Endpoint(storage.id, ROOT),
                                 local = Endpoint(phoneId, "/Music"),
                                 method = SyncMethod.ReceiveMirror,
                             ),
