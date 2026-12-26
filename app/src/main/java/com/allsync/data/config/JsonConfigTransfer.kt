@@ -16,6 +16,7 @@ import com.allsync.data.model.StorageType
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.Triggers
 import com.allsync.storage.StoragePaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -145,6 +146,7 @@ class JsonConfigTransfer(
                 JSONObject()
                     .put("scheduled", j.scheduled)
                     .put("intervalMinutes", j.intervalMinutes)
+                    .put("dailyAt", j.dailyAt ?: JSONObject.NULL)
                     .put("wifiOnly", j.wifiOnly)
                     .put("chargingOnly", j.chargingOnly)
                     .put("onNewFile", j.onNewFile),
@@ -161,6 +163,7 @@ class JsonConfigTransfer(
                     .put("conflictPolicy", j.conflictPolicy)
                     .put("keepVersions", j.keepVersions)
                     .put("compareByHash", j.compareByHash)
+                    .put("encrypt", j.encrypt)
                     .put("notify", j.notifyWhen),
             )
     }
@@ -293,6 +296,8 @@ class JsonConfigTransfer(
         val interval = t.optLong("intervalMinutes", SyncInterval.Hourly.minutes)
         // Les choix rapides des formats v1 et v2, ou un intervalle personnalisé (en minutes) depuis la v0.2.
         require(SyncInterval.orNull(interval) != null) { "Intervalle invalide : $interval" }
+        val dailyAt = if (t.isNull("dailyAt")) null else t.getInt("dailyAt")
+        require(dailyAt == null || dailyAt in Triggers.DAY_MINUTES) { "Heure invalide : $dailyAt" }
         val sendsFromPhone = enumValue<SyncMethod>(method).sendsFromPhone
         return JobEntity(
             name = name(o),
@@ -304,6 +309,7 @@ class JsonConfigTransfer(
             enabled = false, // « enabled » du fichier est ignoré : voir la classe
             scheduled = t.optBoolean("scheduled", true),
             intervalMinutes = interval,
+            dailyAt = dailyAt,
             wifiOnly = t.optBoolean("wifiOnly", true),
             chargingOnly = t.optBoolean("chargingOnly", false),
             // « Nouveau fichier » n'observe que le téléphone : seulement pour une méthode qui en envoie.
@@ -313,6 +319,7 @@ class JsonConfigTransfer(
             conflictPolicy = policy,
             keepVersions = opt.optInt("keepVersions", 5).coerceIn(0, 10),
             compareByHash = opt.optBoolean("compareByHash", false),
+            encrypt = opt.optBoolean("encrypt", false),
             notifyWhen = enumValue<NotifyWhen>(opt.optString("notify", NotifyWhen.OnError.name)).name,
             invalidReason = invalid?.name,
         )

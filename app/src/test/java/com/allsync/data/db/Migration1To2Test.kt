@@ -138,7 +138,7 @@ class Migration1To2Test {
     @Test
     fun `chaque ligne de la table de conversion, et le schema v2 est valide`() = runBlocking {
         fillV1()
-        val c = helper.runMigrationsAndValidate(2, AllSyncDatabase.MIGRATIONS.toList())
+        val c = helper.runMigrationsAndValidate(2, listOf(Migration1To2))
         data class J(
             val local: Long, val localPath: String, val remote: Long, val remotePath: String, val method: String,
             val policy: String, val enabled: Boolean, val invalid: String?, val nextRunAt: Long?,
@@ -172,7 +172,7 @@ class Migration1To2Test {
     @Test
     fun `l'etat de synchro est garde et range cote local et cote distant`() = runBlocking {
         fillV1()
-        val c = helper.runMigrationsAndValidate(2, AllSyncDatabase.MIGRATIONS.toList())
+        val c = helper.runMigrationsAndValidate(2, listOf(Migration1To2))
         val states = c.rows(
             "SELECT job_id, src_size, src_modified, src_hash, src_etag, dst_size, dst_modified, dst_hash, dst_etag, synced_at " +
                 "FROM job_file_state ORDER BY job_id",
@@ -189,7 +189,7 @@ class Migration1To2Test {
     @Test
     fun `conflits, historique et executions non finies`() = runBlocking {
         fillV1()
-        val c = helper.runMigrationsAndValidate(2, AllSyncDatabase.MIGRATIONS.toList())
+        val c = helper.runMigrationsAndValidate(2, listOf(Migration1To2))
         val conflicts = c.rows("SELECT id, choice, src_size, src_modified, dst_size, dst_modified FROM conflicts ORDER BY id") { st ->
             st.getLong(0) to listOf(if (st.isNull(1)) null else st.getText(1), st.getText(2), st.getText(3), st.getText(4), st.getText(5))
         }.toMap()
@@ -217,7 +217,7 @@ class Migration1To2Test {
     @Test
     fun `Room ouvre la base migree et la relit comme l'app`() = runBlocking {
         fillV1()
-        helper.runMigrationsAndValidate(2, AllSyncDatabase.MIGRATIONS.toList()).close()
+        helper.runMigrationsAndValidate(2, listOf(Migration1To2)).close()
         val db = migratedDatabase()
         try {
             val jobs = db.jobs().all().associateBy { it.id }

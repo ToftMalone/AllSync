@@ -192,6 +192,8 @@ data class Triggers(
     /** Planifier, à l'intervalle [interval]. */
     val scheduled: Boolean = true,
     val interval: SyncInterval = SyncInterval.Hourly,
+    /** À heure fixe chaque jour, en minutes depuis minuit (heure du téléphone) ; null = tous les [interval]. */
+    val dailyAt: Int? = null,
     /** Jamais en données mobiles. */
     val wifiOnly: Boolean = true,
     val chargingOnly: Boolean = false,
@@ -200,7 +202,12 @@ data class Triggers(
      * méthode qui envoie depuis le téléphone ([SyncMethod.sendsFromPhone]).
      */
     val onNewFile: Boolean = false,
-)
+) {
+    companion object {
+        /** Les minutes d'une journée, de minuit à 23 h 59. */
+        val DAY_MINUTES = 0 until 24 * 60
+    }
+}
 
 /** Filtres glob : `/` final = dossier ; liste d'inclusion vide = tout. */
 data class Filters(
@@ -231,6 +238,8 @@ data class JobOptions(
     val keepVersions: Int = 5,
     /** Comparer par empreinte SHA-256 (plus lent mais exact). */
     val compareByHash: Boolean = false,
+    /** Contenu et noms chiffrés sur le stockage distant (format rclone), avec le mot de passe gardé dans le coffre. */
+    val encrypt: Boolean = false,
     val notify: NotifyWhen = NotifyWhen.OnError,
 )
 

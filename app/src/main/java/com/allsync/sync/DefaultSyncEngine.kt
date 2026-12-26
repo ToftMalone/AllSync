@@ -2593,7 +2593,7 @@ class DefaultSyncEngine(
             val text = listOf(
                 job.localStorageId, job.localPath, job.remoteStorageId, job.remotePath, job.method,
                 job.includeGlobs, job.excludeGlobs, job.conflictPolicy, job.compareByHash,
-            ).joinToString("\u0000")
+            ).joinToString("\u0000") + if (job.encrypt) "\u0000chiffré" else "" // sinon, la même qu'avant la v0.8
             val d = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
             return "sig:" + Sha256.hex(d).take(16)
         }

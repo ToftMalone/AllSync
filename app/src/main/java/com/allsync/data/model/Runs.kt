@@ -210,6 +210,8 @@ data class HistoryEntry(
     val deleted: Int = 0,
     /** Fichiers déplacés (« … puis supprimer ») : supprimés du côté qui envoie après une copie vérifiée. */
     val moved: Int = 0,
+    /** Fichiers renommés ou déplacés sur place au lieu d'être recopiés. */
+    val renamed: Int = 0,
     /** Erreurs de fichier les plus fréquentes, pour « accès refusé » (vide si [errors] = 0). */
     val mainErrorKind: FileErrorKind? = null,
 ) {

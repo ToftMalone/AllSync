@@ -89,6 +89,8 @@ data class JobEntity(
     val enabled: Boolean = true,
     val scheduled: Boolean = true,
     @ColumnInfo(name = "interval_minutes") val intervalMinutes: Long = 60,
+    /** Heure fixe de chaque jour, en minutes depuis minuit (heure du téléphone) ; null = tous les [intervalMinutes]. */
+    @ColumnInfo(name = "daily_at") val dailyAt: Int? = null,
     @ColumnInfo(name = "wifi_only") val wifiOnly: Boolean = true,
     @ColumnInfo(name = "charging_only") val chargingOnly: Boolean = false,
     @ColumnInfo(name = "on_new_file") val onNewFile: Boolean = false,
@@ -99,6 +101,8 @@ data class JobEntity(
     @ColumnInfo(name = "conflict_policy") val conflictPolicy: String = "Ask",
     @ColumnInfo(name = "keep_versions") val keepVersions: Int = 5,
     @ColumnInfo(name = "compare_by_hash") val compareByHash: Boolean = false,
+    /** Fichiers chiffrés sur le stockage distant ; le mot de passe est dans le coffre, jamais ici. */
+    @ColumnInfo(name = "encrypt", defaultValue = "0") val encrypt: Boolean = false,
     /** [com.allsync.data.model.NotifyWhen]. */
     @ColumnInfo(name = "notify_when") val notifyWhen: String = "OnError",
     val position: Int = 0,
@@ -181,6 +185,8 @@ data class RunEntity(
     val deleted: Int = 0,
     /** Fichiers déplacés (« … puis supprimer ») : copie vérifiée puis suppression du côté qui envoie, copie déjà faite comprise. */
     @ColumnInfo(defaultValue = "0") val moved: Int = 0,
+    /** Fichiers renommés ou déplacés sur place au lieu d'être recopiés. */
+    @ColumnInfo(defaultValue = "0") val renamed: Int = 0,
     val conflicts: Int = 0,
     val errors: Int = 0,
     val unchanged: Int = 0,

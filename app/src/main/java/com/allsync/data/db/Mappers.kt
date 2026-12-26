@@ -129,6 +129,7 @@ fun JobEntity.toModel(
     triggers = Triggers(
         scheduled = scheduled,
         interval = SyncInterval.of(intervalMinutes),
+        dailyAt = dailyAt?.takeIf { it in Triggers.DAY_MINUTES },
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
         onNewFile = onNewFile,
@@ -138,6 +139,7 @@ fun JobEntity.toModel(
         conflictPolicy = enumOr(conflictPolicy, ConflictPolicy.Ask),
         keepVersions = keepVersions,
         compareByHash = compareByHash,
+        encrypt = encrypt,
         notify = enumOr(notifyWhen, NotifyWhen.OnError),
     ),
     status = status,
@@ -162,6 +164,7 @@ fun Job.toEntity(existing: JobEntity?, position: Int, now: Long): JobEntity = Jo
     enabled = enabled && invalidReason == null,
     scheduled = triggers.scheduled,
     intervalMinutes = triggers.interval.minutes,
+    dailyAt = triggers.dailyAt,
     wifiOnly = triggers.wifiOnly,
     chargingOnly = triggers.chargingOnly,
     onNewFile = triggers.onNewFile,
@@ -170,6 +173,7 @@ fun Job.toEntity(existing: JobEntity?, position: Int, now: Long): JobEntity = Jo
     conflictPolicy = options.conflictPolicy.name,
     keepVersions = options.keepVersions.coerceIn(0, 10),
     compareByHash = options.compareByHash,
+    encrypt = options.encrypt,
     notifyWhen = options.notify.name,
     position = existing?.position ?: position,
     createdAt = existing?.createdAt ?: now,
@@ -189,10 +193,10 @@ fun StorageEntity.targetDiffers(other: StorageEntity): Boolean =
         share?.trim()?.trim('/') != other.share?.trim()?.trim('/') || username?.trim() != other.username?.trim() ||
         domain?.trim()?.lowercase() != other.domain?.trim()?.lowercase()
 
-/** Vrai si le dossier distant ou le dossier local ont changé : l'état de la dernière synchro doit être oublié. */
+/** Vrai si le dossier distant ou le dossier local ont changé, ou le chiffrement : l'état de la dernière synchro doit être oublié. */
 fun JobEntity.endpointsDiffer(other: JobEntity): Boolean =
     remoteStorageId != other.remoteStorageId || remotePath != other.remotePath ||
-        localStorageId != other.localStorageId || localPath != other.localPath
+        localStorageId != other.localStorageId || localPath != other.localPath || encrypt != other.encrypt
 
 // ---- Exécutions -----------------------------------------------------------------------------------------------------
 
@@ -284,6 +288,7 @@ fun RunEntity.toHistoryEntry(): HistoryEntry {
         nextRunAt = nextRunAt?.toLocalDateTime(),
         deleted = deleted,
         moved = moved,
+        renamed = renamed,
         mainErrorKind = mainErrorKind?.let { enumOr(it, FileErrorKind.Other) },
     )
 }
