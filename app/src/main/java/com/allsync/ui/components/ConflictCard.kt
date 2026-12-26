@@ -51,7 +51,9 @@ import com.allsync.ui.theme.Motion
 import com.allsync.ui.theme.Sym
 import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
+import com.allsync.util.AppClock
 import com.allsync.util.formatBytes
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -117,8 +119,9 @@ fun ConflictCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val newer = conflict.newerSide
-                    VersionCard(source, conflict.local, newer == Side.Local, Modifier.weight(1f).fillMaxHeight())
-                    VersionCard(destination, conflict.remote, newer == Side.Remote, Modifier.weight(1f).fillMaxHeight())
+                    val date = versionDateFormat(conflict, AppClock.now())
+                    VersionCard(source, conflict.local, date, newer == Side.Local, Modifier.weight(1f).fillMaxHeight())
+                    VersionCard(destination, conflict.remote, date, newer == Side.Remote, Modifier.weight(1f).fillMaxHeight())
                 }
                 ChoiceGroup(conflict, source.name, destination.name, onChoose, Modifier.padding(top = 12.dp))
             }
@@ -127,6 +130,11 @@ fun ConflictCard(
 }
 
 private val VersionDate = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.FRENCH)
+private val VersionDateYear = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.FRENCH)
+
+/** « 18 déc., 14:02 », ou « 18 déc. 2025, 14:02 » sur les deux versions dès que l'une n'est pas de cette année. */
+internal fun versionDateFormat(conflict: Conflict, now: LocalDateTime): DateTimeFormatter =
+    if (listOfNotNull(conflict.local, conflict.remote).all { it.modifiedAt.year == now.year }) VersionDate else VersionDateYear
 
 private fun FileKind.icon(): String = when (this) {
     FileKind.Image -> Sym.Image
@@ -159,7 +167,7 @@ private fun StateChip(conflict: Conflict, source: ConflictSide, destination: Con
 }
 
 @Composable
-private fun VersionCard(side: ConflictSide, version: FileVersion?, newer: Boolean, modifier: Modifier) {
+private fun VersionCard(side: ConflictSide, version: FileVersion?, date: DateTimeFormatter, newer: Boolean, modifier: Modifier) {
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
@@ -170,7 +178,7 @@ private fun VersionCard(side: ConflictSide, version: FileVersion?, newer: Boolea
         if (version == null) {
             Text(stringResource(R.string.contenu_conflict_missing), style = rf(13, 18), color = cs.onSurface)
         } else {
-            Text(version.modifiedAt.format(VersionDate), style = rf(13, 18), color = cs.onSurface)
+            Text(version.modifiedAt.format(date), style = rf(13, 18), color = cs.onSurface)
             val size = formatBytes(version.sizeBytes)
             Text(
                 if (newer) stringResource(R.string.contenu_conflict_newer, size) else size,
