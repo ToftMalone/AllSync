@@ -397,7 +397,29 @@ Pour chaque clé : `S` = entrée source, `D` = entrée destination, `B` = état 
 | ✔ | – | – | disparu des deux côtés → ForgetState |
 
 Fichier d'un côté et dossier de l'autre sous la même clé → conflit `ModifiedBothSides`, jamais résolu automatiquement
-sauf choix explicite. `RenamedOnDestination` n'est pas détecté à l'étape 2 (un renommage = suppression + création).
+sauf choix explicite. La raison de conflit `RenamedOnDestination` n'est pas utilisée : un renommage n'est jamais un conflit.
+
+**Fichiers renommés ou déplacés** (26/12/2026, `sync/Renames.kt`) : en À double sens (dans les deux sens), Envoi miroir et
+Réception miroir, un fichier renommé d'un côté est renommé de l'autre au lieu d'y être recopié puis supprimé. Un dossier
+renommé = chacun de ses fichiers renommé, puis l'ancien dossier retiré comme tout dossier supprimé. Au moindre doute :
+copie et suppression, comme avant.
+- *Paire* : l'ancien est disparu d'un côté et **inchangé** en face ; le nouveau est absent de l'état et d'en face. Preuve :
+  même taille (> 0) et même date que l'état, du côté où il a été renommé, à la tolérance de ce côté ; jamais avec une date
+  inconnue ou une tolérance de 60 s ou plus (un fichier renommé **sur** un FTP sans MLSD est donc recopié ; renommé sur le
+  téléphone, il est bien renommé en FTP). Avec « Comparer par empreinte », le contenu du nouveau est lu et doit avoir
+  l'empreinte notée dans l'état.
+- *Plusieurs possibles* (rafale, copie d'un fichier toujours là) : seul un nom de fichier identique et unique les départage.
+- *Rien n'est renommé* quand deux fichiers échangent leurs noms (ce sont deux fichiers modifiés), quand seule la casse
+  change sur un côté qui l'ignore (même clé), ou quand un nom est filtré.
+- *Renommé pareil des deux côtés* : seul l'état change (`RecordState` et `ForgetState`, dans une même transaction). C'est
+  aussi ainsi qu'une synchro coupée entre le renommage et l'écriture de l'état se retrouve.
+- *Exécution* (`renameFile`) : nouveau fichier et ancien nom revérifiés, noms refusés et dossiers réels traités comme pour
+  une copie, renommage **sans remplacement**, réponse perdue reconnue, état ancien → nouveau en une transaction. Si le
+  renommage ne se peut pas (refusé par le stockage, fichier changé ou nom pris entre-temps), le nouveau est copié (§5.7),
+  puis l'ancien supprimé **seulement une fois la copie faite**, avec les vérifications d'une suppression. Nom interdit en
+  face : fichier en erreur, l'ancien reste.
+- *Affichage* : « N fichiers à renommer » dans l'Analyse, avec le côté ; « renommés » au bilan, dans l'historique, la
+  notification de fin et le CSV (`runs.renamed`). Ni envoyés, ni reçus, ni supprimés, et sans octets.
 
 ### 5.3 Table de décision par méthode
 
@@ -478,9 +500,12 @@ l'utilisateur relance après vérification) :
   alors relus : revenu entre-temps → synchro normale ; une suppression qui n'était pas montrée → de nouveau refusé.
   Racine absente, refusée ou injoignable → échec comme avant, jamais « vide » ; ce qui ne se lit pas est inconnu.
 - Chaque suppression est revérifiée à l'exécution contre la méthode (`allowed`) : `DeleteOnDestination` seulement en
-  À double sens / Envoi miroir, `DeleteOnSource` seulement en À double sens / Réception miroir, `MoveTo*` seulement pour
+  À double sens / Envoi miroir, `DeleteOnSource` seulement en À double sens / Réception miroir, `RenameOnDestination` et
+  `RenameOnSource` aux mêmes conditions, `MoveTo*` seulement pour
   la méthode « … puis supprimer » du même sens. Envoyer / Réception uniquement : aucune suppression ni déplacement
   (assertion, `DecisionsTest`).
+- Un **renommage** n'est pas une suppression : ces garde-fous ne le comptent pas. Les vraies suppressions du même plan sont
+  comptées comme avant.
 - Jamais d'écriture ni de suppression hors de la racine du job, jamais dans `.allsync/` sauf la gestion des versions.
 
 **Dossier partagé par deux jobs** (décidé le 26/12/2026, `data/model/JobOverlap.kt`). À l'enregistrement d'un job depuis
@@ -529,7 +554,7 @@ Un choix ne vaut que pour ce qui était affiché : si la raison du conflit ou la
 deux versions a changé depuis, il est oublié et le conflit revient « À trancher » (ou à la politique du job).
 
 ### 5.6 Ordre du plan
-1. `MkdirOn*` (parents d'abord) ; 2. `KeepBoth` ; 3. copies `CopyTo*` (petits fichiers d'abord ? non : ordre des
+1. `MkdirOn*` (parents d'abord), puis `RenameOn*` ; 2. `KeepBoth` ; 3. copies `CopyTo*` (petits fichiers d'abord ? non : ordre des
 chemins, pour un journal lisible) ; 4. `Delete*` de fichiers ; 5. `Delete*` de dossiers (enfants d'abord) ;
 6. `RecordState`/`ForgetState` (écrits pendant la phase Comparing directement, sans run_item).
 
@@ -812,7 +837,7 @@ est ignoré) et doivent être activés à la main ; le fichier ne peut ni active
 les données mobiles. « Nouveau fichier » n'est gardé que pour une méthode qui envoie depuis le téléphone. Sélecteurs système `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`.
 
 ### 10.3 CSV (fait, `data/HistoryCsv.kt`)
-Colonnes Q51, `;`, UTF-8 avec BOM, CRLF ; « Enregistrer sous » (`ACTION_CREATE_DOCUMENT`, `text/csv`).
+Colonnes Q51 (puis « Fichiers supprimés » et « Fichiers renommés » en dernier), `;`, UTF-8 avec BOM, CRLF ; « Enregistrer sous » (`ACTION_CREATE_DOCUMENT`, `text/csv`).
 
 ---
 
@@ -896,7 +921,7 @@ Tests de bout en bout : §13.
    l'ancienne version va dans `.allsync/`. *Reco : oui.*
 6. **« À chaque nouveau fichier »** n'est fiable en arrière-plan que pour les médias du téléphone (DCIM, Images,
    Vidéos). Pour d'autres dossiers, seulement quand l'app tourne. *Reco : masquer l'option pour une source distante.*
-7. **Renommages** non détectés (suppression + copie) à l'étape 2. *Reco : plus tard.*
+7. **Renommages** : détectés depuis le 26/12/2026 (§5.2).
 8. **Parallélisme** : un fichier à la fois par job à l'étape 2. *Reco : 2–4 en parallèle plus tard (sauf FTP).*
 9. **`keepVersions = 0`** : aucune ancienne version, l'écrasement est définitif. *Reco : laisser 5 par défaut.*
    **Fait** (validé) : 5 par défaut pour un nouveau job (modèle, entité, assistant et import).
