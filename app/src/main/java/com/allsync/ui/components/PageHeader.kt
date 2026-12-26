@@ -29,7 +29,7 @@ object PageHeader {
 
     /**
      * Racine d'onglet (Accueil, Historique, Stockages) : 64 dp, écart 12 ; titre `gs(32,40,500,−0,3)`, sous-titre
-     * 4 dp dessous en 14/20 `onSurfaceVariant`.
+     * 4 dp dessous en 14/20 `onSurfaceVariant`, jamais coupé (les phrases de l'Accueil ont leur chute à la fin).
      */
     @Composable
     fun Tab(
@@ -51,7 +51,7 @@ object PageHeader {
                 if (subtitle != null) {
                     Text(
                         subtitle, Modifier.padding(top = 4.dp),
-                        style = rf(14, 20), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = rf(14, 20), color = cs.onSurfaceVariant,
                     )
                 }
             }
