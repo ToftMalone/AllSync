@@ -170,6 +170,25 @@ class SftpStorageClientTest {
         assertEquals(StorageError.KeyUnusable(Reason.PassphraseMissing), missing)
     }
 
+    /** Mal déchiffrée, une clé peut annoncer une longueur énorme : jsch manque alors de mémoire (une phrase sur mille). */
+    @Test
+    fun `mauvaise phrase secrete qui fait manquer de memoire - dite comme les autres`() = runBlocking {
+        val kp = KeyPair.genKeyPair(JSch(), KeyPair.RSA, 2048)
+        val pem = ByteArrayOutputStream().also { kp.writePrivateKey(it, "phrase".toByteArray()) }.toByteArray()
+        val wrong = (0 until 50_000).map { "autre$it" }.first {
+            try {
+                JSch().addIdentity("essai", pem.copyOf(), null, it.toByteArray())
+                false
+            } catch (_: Exception) {
+                false
+            } catch (_: OutOfMemoryError) {
+                true
+            }
+        }
+        val err = expectError { client(storage(auth = StorageAuth.SshKey), StorageSecret.SshKey(pem, wrong.toCharArray())).testConnection() }
+        assertEquals(StorageError.KeyUnusable(Reason.PassphraseWrong), err)
+    }
+
     @Test
     fun `fichier qui n'est pas une cle privee`() = runBlocking {
         val kp = KeyPair.genKeyPair(JSch(), KeyPair.RSA, 2048)

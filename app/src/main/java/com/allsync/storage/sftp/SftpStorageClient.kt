@@ -173,17 +173,15 @@ class SftpStorageClient(
             }
             s.setServerAliveInterval(KEEPALIVE_MS)
             s.serverAliveCountMax = 4
-            try {
-                s.connect(CONNECT_TIMEOUT_MS)
-            } catch (e: OutOfMemoryError) {
-                // Clé ouverte avec une mauvaise phrase secrète : jsch y lit une longueur au hasard, parfois énorme.
-                if (secret !is StorageSecret.SshKey) throw e
-                cut(s)
-                throw StorageException(SftpErrors.ofKey(secret) ?: StorageError.Io(e.message), e)
-            }
+            s.connect(CONNECT_TIMEOUT_MS)
             return s
         } catch (e: StorageException) {
             throw e
+        } catch (e: OutOfMemoryError) {
+            // Clé ouverte avec une mauvaise phrase secrète : jsch y lit une longueur au hasard, parfois énorme.
+            if (secret !is StorageSecret.SshKey) throw e
+            cut(live)
+            throw StorageException(SftpErrors.ofKey(secret) ?: StorageError.Io(e.message), e)
         } catch (e: Exception) {
             val error = SftpErrors.ofSession(e, hostKeys.observed, storage.pinnedFingerprint)
             // Seulement après un refus : ouvrir une clé protégée est lent (bcrypt), inutile à chaque connexion.
