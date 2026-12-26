@@ -276,6 +276,33 @@ class EngineParallelTest : EngineTestBase() {
     }
 
     @Test
+    fun `serveur qui coupe des la deuxieme connexion - la synchro suivante passe, un fichier a la fois`() {
+        val busy = AtomicInteger()
+        val most = AtomicInteger()
+        hooks.upload = { c, path, s, size, a ->
+            most.accumulateAndGet(busy.incrementAndGet(), ::maxOf)
+            try {
+                delay(30)
+                if (busy.get() > 1) throw lost()
+                c.upload(path, s, size, a)
+            } finally {
+                busy.decrementAndGet()
+            }
+        }
+        val id = job(SyncMethod.SendOnly)
+        repeat(3) { round ->
+            repeat(4) { src.write("/Photos/$round-$it.jpg", "$round $it $big", t1) }
+            most.set(0)
+            // Après deux pertes, plus aucun essai à plusieurs.
+            if (round < 2) assertEquals(RunFailure.StorageUnreachable(2), sync(id).failure)
+            most.set(0)
+            assertEquals(RunState.Success, sync(id).state)
+            assertEquals(1, most.get())
+        }
+        assertEquals(12, tree(dst, "/Backup").size)
+    }
+
+    @Test
     fun `dossier supprime sous trois copies - recree une fois, les trois passent`() {
         mkdir(dst, "/Backup/2025")
         repeat(3) { src.write("/Photos/2025/f$it.txt", "contenu $it", t1) }

@@ -41,6 +41,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,14 @@ class DefaultSyncEngine(
 
     /** Le seul moyen d'ouvrir un client ici : un job chiffré n'en a jamais qui écrive en clair sur son stockage. */
     private val jobClients = JobClients(clients, encryptionPassword)
+
+    /**
+     * Connexions perdues par des copies en parallèle, par stockage, sans groupe réussi depuis. Certains serveurs acceptent
+     * une connexion de plus puis coupent l'ancienne : la synchro suivante copie donc un fichier à la fois, et après deux
+     * pertes, toutes celles qui suivent (jusqu'au redémarrage de l'app).
+     */
+    private val parallelLosses = ConcurrentHashMap<Long, Int>()
+    private val oneAtATime: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
     // ---- API ----------------------------------------------------------------------------------------------------
 
@@ -1338,9 +1347,15 @@ class DefaultSyncEngine(
                 withContext(Dispatchers.IO.limitedParallelism(1)) {
                     for (group in TransferGroups.of(work.zip(items)) { it.first }) {
                         val workers = minOf(transfersAtOnce(s), group.size)
-                        if (workers > 1) transferAll(group, workers) else group.forEach { (a, item) -> perform(a, item, s) }
+                        if (workers > 1) {
+                            transferAll(group, workers)
+                            parallelLosses -= setup.destination.id
+                        } else {
+                            group.forEach { (a, item) -> perform(a, item, s) }
+                        }
                     }
                 }
+                if ((parallelLosses[setup.destination.id] ?: 0) < 2) oneAtATime -= setup.destination.id
             } catch (e: FatalError) {
                 // Plus de place : nos vieux temporaires en prennent peut-être.
                 if (e.failure is RunFailure.NoSpace) cleanLeftovers(leftovers)
@@ -1578,8 +1593,11 @@ class DefaultSyncEngine(
         // -- plusieurs fichiers à la fois --
 
         /** FTP n'a qu'un canal, et souvent peu de connexions permises : un fichier à la fois. */
-        private fun transfersAtOnce(s: Session): Int =
-            if (s.src.storage.type == StorageType.FTP || s.dst.storage.type == StorageType.FTP) 1 else maxTransfers
+        private fun transfersAtOnce(s: Session): Int = when {
+            s.src.storage.type == StorageType.FTP || s.dst.storage.type == StorageType.FTP -> 1
+            setup.destination.id in oneAtATime -> 1
+            else -> maxTransfers
+        }
 
         /** Un fichier d'un groupe. [shared] : un autre s'est copié en même temps ; [alone] : à faire seul. */
         private inner class Transfer(val action: PlannedAction, val item: RunItemEntity) {
@@ -1688,7 +1706,13 @@ class DefaultSyncEngine(
                 all.joinAll()
                 guard.cancel()
             }
-            fatal?.let { throw it }
+            fatal?.let {
+                if ((it as? FatalError)?.failure is RunFailure.StorageUnreachable) {
+                    parallelLosses.merge(setup.destination.id, 1, Int::plus)
+                    oneAtATime += setup.destination.id
+                }
+                throw it
+            }
         }
 
         /** Une paire de clients de plus, ouverte comme la première ; null si ça ne se peut pas (connexions limitées…). */
