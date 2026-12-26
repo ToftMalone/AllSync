@@ -68,19 +68,23 @@ fun JobsScreen(vm: MainViewModel, nav: Navigator) {
     }
     val toCheck = remember(alerts) { alerts.mapNotNull { it.jobIdOrNull() }.toSet().size }
 
+    val startable = jobs.filter { it.enabled && it.id !in runs }
+    val startAll = rememberManualStart(startable) {
+        // La question a pu rester ouverte : entre-temps, un job a pu partir tout seul.
+        startable.firstOrNull()?.let { first ->
+            haptics.confirm()
+            repo.startAll()
+            nav.open(Screen.EnCours(first.id))
+        }
+    }
+
     PageColumn {
-        val startable = jobs.filter { it.enabled && it.id !in runs }
         PageHeader.Tab(
             title = stringResource(R.string.tab_jobs),
             subtitle = jobsSubtitle(jobs.size, runs.values.count { !it.paused }, runs.values.count { it.paused }, toCheck),
             actions = {
                 if (jobs.isNotEmpty()) {
-                    StartAllButton(enabled = startable.isNotEmpty()) {
-                        val first = startable.first()
-                        haptics.confirm()
-                        repo.startAll()
-                        nav.open(Screen.EnCours(first.id))
-                    }
+                    StartAllButton(enabled = startable.isNotEmpty(), onClick = startAll)
                 }
             },
         )

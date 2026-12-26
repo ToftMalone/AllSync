@@ -1,5 +1,13 @@
 package com.allsync.bench
 
+import androidx.compose.ui.platform.ViewRootForTest
+import com.allsync.data.model.Endpoint
+import com.allsync.testing.setActiveNetwork
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.isRoot
+import android.net.NetworkCapabilities.TRANSPORT_WIFI
+import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
+import android.graphics.Canvas
 import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.provider.Settings
@@ -254,6 +262,29 @@ class ScreenBench {
         open(Screen.Analyse(FakeIds.JOB_PHOTOS))
     }
 
+    /** « Synchroniser » en données mobiles sur un job prévu pour le Wi-Fi : la question avant de lancer. */
+    @Test fun jobDonneesMobiles() = shell("Job-donnees-mobiles", dialog = true, interact = { askMobileData("Synchroniser") }) {
+        open(Screen.Job(FakeIds.JOB_PHOTOS))
+    }
+
+    @Test fun jobsDonneesMobiles() = shell("Jobs-donnees-mobiles", dialog = true, interact = { askMobileData("Tout lancer") }) { selectTab(Tab.Jobs) }
+
+    /** Un Wi-Fi facturé à l'usage (partage de connexion). */
+    @Test fun jobReseauFacture() =
+        shell("Job-reseau-facture", dialog = true, interact = { askMobileData("Synchroniser", TRANSPORT_WIFI) }) { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+
+    /** « Dupliquer » : la copie est désactivée. */
+    @Test fun jobDuplique() = shell(
+        "Job-duplique",
+        interact = {
+            rule.onNodeWithContentDescription("Plus d’options").performClick()
+            pass(1_000)
+            rule.onNodeWithText("Dupliquer").performClick()
+            pass(500)
+            vm.nav.replaceTop(Screen.Job(vm.repository.jobs.value.last().id))
+        },
+    ) { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+
     /** « Envoyer puis supprimer » : les fichiers à déplacer montrés à part des copies. */
     @Test fun analyseDeplacement() {
         val photos = checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS))
@@ -443,6 +474,14 @@ class ScreenBench {
         open(Screen.Nouveau1())
     }
 
+    /** Idée « Récupérer ma musique » : le dossier du stockage reste à choisir, « Suivant » grisé. */
+    @Test fun nouveau1Musique() = shell("Nouveau1-musique") {
+        vm.startDraft(
+            JobDraft(name = "Musique", local = Endpoint(FakeIds.PHONE, "/Music"), method = SyncMethod.ReceiveMirror),
+        )
+        open(Screen.Nouveau1())
+    }
+
     @Test fun dossierLocal() = shell("Dossier-local") {
         vm.startDraft(photosDraft())
         open(Screen.Nouveau1())
@@ -544,12 +583,22 @@ class ScreenBench {
         shell("Reglages") { open(Screen.Reglages) }
     }
 
+    /** « Données mobiles » : Jamais ou Toujours. */
+    @Test fun reglagesDonneesMobiles() =
+        shell("Reglages-donnees-mobiles", dialog = true, interact = { rule.onNodeWithText("Données mobiles").performClick() }) { open(Screen.Reglages) }
+
     // ---- Outils --------------------------------------------------------------------------------------------------
 
     /** Tous les conflits de Sauvegardes ont un choix. */
     private fun decideConflicts() {
         val job = checkNotNull(vm.repository.job(FakeIds.JOB_SAUVEGARDES))
         runBlocking { vm.repository.saveJob(job.copy(status = JobStatus.Ok, pendingConflicts = 0, choicesToApply = 2)) }
+    }
+
+    /** Touche [button] sur un réseau facturé à l'usage : les données mobiles, sauf autre [transport]. */
+    private fun askMobileData(button: String, transport: Int = TRANSPORT_CELLULAR) {
+        rule.activity.setActiveNetwork(transport, metered = true)
+        rule.onNodeWithText(button).performClick()
     }
 
     /** Touche « Voir » sous l'état de l'Accueil. */
@@ -561,9 +610,27 @@ class ScreenBench {
     private fun photosDraft(): JobDraft = JobDraft.from(checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS)))
 
     /** Un écran de la coquille : onglets et dock, ou pages ouvertes par [navigate] par-dessus. */
-    private fun shell(name: String, interact: () -> Unit = {}, fontScale: Float = 1f, navigate: com.allsync.nav.Navigator.() -> Unit = {}) {
+    private fun shell(
+        name: String, interact: () -> Unit = {}, fontScale: Float = 1f, dialog: Boolean = false,
+        navigate: com.allsync.nav.Navigator.() -> Unit = {},
+    ) {
         vm.nav.navigate()
-        shot(name, interact = interact, fontScale = fontScale) { MainShell(vm) }
+        shot(name, interact = interact, fontScale = fontScale, dialog = dialog) { MainShell(vm) }
+    }
+
+    /** Un dialogue est une fenêtre à part : il est dessiné au milieu de la page assombrie, comme le fait Android. */
+    private fun captureWithDialog(): Bitmap {
+        val (page, dialog) = rule.onAllNodes(isRoot()).fetchSemanticsNodes().map { (it.root as ViewRootForTest).view.rootView }
+        val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread {
+            Canvas(bitmap).apply {
+                page.draw(this)
+                drawColor(0x52000000)
+                translate((page.width - dialog.width) / 2f, (page.height - dialog.height) / 2f)
+                dialog.draw(this)
+            }
+        }
+        return bitmap
     }
 
     /** Laisse passer [ms] pour les délais du faux dépôt (l'horloge de Compose n'avance que les animations). */
@@ -574,7 +641,10 @@ class ScreenBench {
     }
 
     /** [interact] : touches faites avant la capture (puce de filtre…), une fois l'écran posé. */
-    private fun shot(name: String, settleMs: Long = 2_000, interact: () -> Unit = {}, fontScale: Float = 1f, content: @Composable () -> Unit) {
+    private fun shot(
+        name: String, settleMs: Long = 2_000, interact: () -> Unit = {}, fontScale: Float = 1f, dialog: Boolean = false,
+        content: @Composable () -> Unit,
+    ) {
         val activity = rule.activity
         rule.setContent {
             val toaster = remember { Toaster() }
@@ -597,7 +667,7 @@ class ScreenBench {
         interact()
         rule.mainClock.advanceTimeBy(settleMs)
         rule.waitForIdle()
-        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = if (dialog) captureWithDialog() else rule.onRoot().captureToImage().asAndroidBitmap()
         val dir = File(System.getProperty("allsync.screens.dir") ?: "build/screens").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

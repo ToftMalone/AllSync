@@ -165,6 +165,27 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     }
     ToolBack(expanded != null) { expanded = null }
 
+    fun sync() {
+        // Trop vieille : le moteur la referait sans la confirmation des suppressions. On la refait ici.
+        if (analysis?.expired() == true) {
+            haptics.tick()
+            renewed = true
+            renew(analysis)
+            return
+        }
+        if (repo.startSync(jobId, fromAnalysis = true) == AllSyncRepository.ANALYSIS_EXPIRED) {
+            haptics.tick()
+            renewed = true
+            renewing = analysis?.createdAt
+            return
+        }
+        haptics.confirm()
+        leaving = true
+        nav.replaceTop(Screen.EnCours(jobId))
+    }
+    // La question vaut pour l'analyse montrée : si une autre la remplace dessous, elle se ferme et rien ne part.
+    val askedSync = rememberManualStart(listOf(job), about = current?.createdAt) { sync() }
+
     // Seules les lignes à l'écran sont composées : une première synchro à double sens peut donner des milliers de conflits.
     val entrance = rememberListEntrance(filter to fresh)
     val phoneRoles = AllSyncTheme.storage.phone
@@ -308,24 +329,8 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 if (count > 0) pluralStringResource(R.plurals.sync_sync_files, count, formatCount(count)) else stringResource(R.string.sync_sync),
                 icon = Sym.PlayArrow, large = true, enabled = fresh && (count > 0 || analysis?.emptiedSides?.isNotEmpty() == true),
                 modifier = Modifier.weight(1f),
-                onClick = {
-                    // Trop vieille : le moteur la referait sans la confirmation des suppressions. On la refait ici.
-                    if (analysis?.expired() == true) {
-                        haptics.tick()
-                        renewed = true
-                        renew(analysis)
-                        return@BarButton
-                    }
-                    if (repo.startSync(jobId, fromAnalysis = true) == AllSyncRepository.ANALYSIS_EXPIRED) {
-                        haptics.tick()
-                        renewed = true
-                        renewing = analysis?.createdAt
-                        return@BarButton
-                    }
-                    haptics.confirm()
-                    leaving = true
-                    nav.replaceTop(Screen.EnCours(jobId))
-                },
+                // Trop vieille : elle est refaite d'abord, il n'y a rien à demander.
+                onClick = { if (analysis?.expired() == true) sync() else askedSync() },
             )
         }
     }

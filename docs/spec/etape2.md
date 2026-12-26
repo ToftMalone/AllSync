@@ -650,6 +650,12 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   après un redémarrage ou un processus tué, les jobs qui attendaient encore partent par WorkManager au prochain démarrage
   de l'app, si la demande a moins de 24 h et si le job n'est pas en pause. « Synchroniser » un job qui attend le sort de
   la file et le lance tout de suite, une seule fois.
+- **Lancée à la main en données mobiles** (décision du 26/12/2026) : si « Wi-Fi uniquement » du job ou Réglages › Données
+  mobiles la réserverait au Wi-Fi (`SyncConstraints.of`), « Tu es en données mobiles » demande avant de lancer
+  (« Synchroniser » / « Annuler »), depuis le Détail, l'Analyse et « Tout lancer » (une seule fois pour tous ; refusé, rien
+  ne part). Un seul endroit : `rememberManualStart`. Un Wi-Fi facturé à l'usage (partage de connexion) pose la même
+  question avec son propre titre ; rien n'est demandé hors ligne, sur un réseau libre, ni pour un VPN sans données mobiles
+  dessous. Accepté, tout se passe comme avant. « Reprendre » ne demande rien.
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
 - Écran Synchro en cours : une synchro arrêtée depuis la notification ou interrompue par le système n'a pas de
   résultat ; la page se ferme après 1,5 s avec « Synchro arrêtée » ou « Synchro interrompue » (`runs.state`).

@@ -98,6 +98,13 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val duplicatedText = stringResource(R.string.sync_duplicated, copyName)
     val enabledText = stringResource(R.string.sync_job_enabled_toast)
     val disabledText = stringResource(R.string.sync_job_disabled_toast)
+    val runs by repo.runs.collectAsStateWithLifecycle()
+    // Déjà en cours : le bouton y mène sans rien lancer, il n'y a rien à demander.
+    val start = rememberManualStart(if (jobId in runs) emptyList() else listOf(job)) {
+        haptics.confirm()
+        repo.startSync(jobId)
+        nav.open(Screen.EnCours(jobId))
+    }
 
     Box(Modifier.fillMaxSize()) {
         PageColumn(bottomSpace = BarPageBottom) {
@@ -226,11 +233,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
             BarButton(
                 stringResource(R.string.action_sync), icon = Sym.Sync, modifier = Modifier.weight(1.3f),
                 enabled = valid,
-                onClick = {
-                    haptics.confirm()
-                    repo.startSync(jobId)
-                    nav.open(Screen.EnCours(jobId))
-                },
+                onClick = start,
             )
         }
 
