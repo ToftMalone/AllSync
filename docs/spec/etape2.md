@@ -830,6 +830,9 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   pendant l'attente ne donnent qu'une synchro ; elle ne part plus si une autre a réussi entre-temps.
 - `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS
   dataSync depuis le démarrage) ; `TIME_SET`, `TIMEZONE_CHANGED` → `rearmDaily()` (heure fixe).
+- **Tuile « Synchro auto »** des réglages rapides (`QuickTileService`, v0.8) : le même réglage que Réglages › En arrière-plan,
+  « Activée » / « Désactivée », utilisable écran verrouillé ; un appui long ouvre les Réglages de l'app. Réglages ›
+  « Ajouter la tuile » (Android 13+) la propose ; la ligne dit « Déjà dans les réglages rapides » une fois ajoutée.
 - Worker de maintenance quotidien : purge de l'historique > 90 jours, `.allsync-part` orphelins laissés tels quels
   (le moteur les nettoie), reprise des exécutions Interrupted (one-time `RunTrigger.Resume`).
 - Au démarrage de l'app : `rescheduleAll()` + exécutions non finies → reprise (WorkManager one-time).

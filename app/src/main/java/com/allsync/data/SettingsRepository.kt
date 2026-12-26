@@ -78,6 +78,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDynamicColor(v: Boolean) = context.store.edit { it[K.dynamicColor] = v }
     suspend fun setOnboardingDone(done: Boolean = true) = context.store.edit { it[K.onboarding] = done }
     suspend fun setBackgroundSync(v: Boolean) = context.store.edit { it[K.backgroundSync] = v }
+
+    /** L'inverse de ce qui est écrit (tuile des réglages rapides) : deux appuis rapprochés s'annulent. */
+    suspend fun toggleBackgroundSync() = context.store.edit { it[K.backgroundSync] = !(it[K.backgroundSync] ?: AppSettings().backgroundSync) }
+
     suspend fun setMobileData(v: MobileDataUse) = context.store.edit { it[K.mobileData] = v.name }
     suspend fun setNotifyIssues(v: Boolean) = context.store.edit { it[K.notifyIssues] = v }
 }

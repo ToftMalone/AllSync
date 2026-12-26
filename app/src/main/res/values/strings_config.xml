@@ -216,6 +216,9 @@
     <string name="cfg_settings_sync">Synchronisation</string>
     <string name="cfg_settings_background">En arrière-plan</string>
     <string name="cfg_settings_background_sub">Les jobs planifiés tournent seuls</string>
+    <string name="cfg_settings_tile">Ajouter la tuile</string>
+    <string name="cfg_settings_tile_sub">Dans les réglages rapides d’Android</string>
+    <string name="cfg_settings_tile_added">Déjà dans les réglages rapides</string>
     <string name="cfg_settings_battery">Optimisation de batterie</string>
     <string name="cfg_settings_battery_off">Désactivée pour AllSync</string>
     <string name="cfg_settings_battery_on">Activée\u202F: les synchros peuvent être retardées</string>

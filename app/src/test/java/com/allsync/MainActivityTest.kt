@@ -50,6 +50,10 @@ class MainActivityTest {
         }
         assertEquals(listOf(Screen.Job(job)), opened(0))
         assertEquals(emptyList<Screen>(), opened(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        // Appui long sur la tuile « Synchro auto ».
+        val tile = Intent(app, MainActivity::class.java).setAction("android.service.quicksettings.action.QS_TILE_PREFERENCES")
+        val vm = ViewModelProvider(Robolectric.buildActivity(MainActivity::class.java, tile).create().get())[MainViewModel::class.java]
+        assertEquals(listOf<Screen>(Screen.Reglages), vm.nav.state.value.stack)
         db.close()
     }
 }

@@ -9,6 +9,11 @@
     <string name="exec_channel_results">Fin des synchros</string>
     <string name="exec_channel_results_desc">Une synchro s’est bien terminée (si «\u00A0Notifier à la fin\u00A0» vaut «\u00A0À chaque synchro\u00A0»)</string>
 
+    <!-- Tuile des réglages rapides (même réglage que Réglages › Synchronisation › En arrière-plan). -->
+    <string name="exec_tile_label">Synchro auto</string>
+    <string name="exec_tile_on">Activée</string>
+    <string name="exec_tile_off">Désactivée</string>
+
     <!-- Notification de progression (comme Synchro en cours). -->
     <string name="exec_progress_connecting">Connexion…</string>
     <string name="exec_progress_scanning">Parcours des fichiers…</string>

@@ -48,6 +48,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Appui long sur la tuile « Synchro auto » : ouvre les Réglages de l'app. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Exécutants des synchros (docs/spec/etape2.md §6). -->
@@ -75,6 +80,20 @@
         <receiver
             android:name=".exec.DailyAlarmReceiver"
             android:exported="false" />
+        <!-- Tuile « Synchro auto » des réglages rapides. -->
+        <service
+            android:name=".exec.QuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_sync"
+            android:label="@string/exec_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
         <!-- Reprogrammation après un redémarrage, une mise à jour de l'app, ou un changement d'heure ou de fuseau. -->
         <receiver
             android:name=".exec.BootReceiver"

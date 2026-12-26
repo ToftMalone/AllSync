@@ -49,6 +49,7 @@ import com.allsync.data.fake.FakeIds
 import com.allsync.data.fake.FakeRepository
 import com.allsync.data.fake.FakeScenario
 import com.allsync.di.AppContainer
+import com.allsync.exec.QuickTile
 import com.allsync.di.DefaultAppContainer
 import com.allsync.exec.SyncScheduler
 import com.allsync.system.SystemStatus
@@ -510,6 +511,12 @@ class ScreenBench {
     @Test fun jobsHeure() = shell("Jobs-heure") { selectTab(Tab.Jobs) }
 
     @Test fun termineHeure() = shell("Termine-heure") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+
+    /** La tuile est déjà dans les réglages rapides. */
+    @Test fun reglagesTuileAjoutee() {
+        QuickTile.setAdded(rule.activity, true)
+        shell("Reglages-tuile-ajoutee") { open(Screen.Reglages) }
+    }
 
     /**
      * « Personnalisé… » : le contenu du dialogue (le nombre, son unité, l'erreur dessous), posé sur une carte de

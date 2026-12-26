@@ -52,6 +52,7 @@ import com.allsync.R
 import com.allsync.data.MobileDataUse
 import com.allsync.data.ThemeMode
 import com.allsync.data.db.toLocalDateTime
+import com.allsync.exec.QuickTile
 import com.allsync.nav.Navigator
 import com.allsync.notify.SyncNotifications
 import com.allsync.ui.components.GroupedList
@@ -87,7 +88,12 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
     var batteryIgnored by remember { mutableStateOf(isIgnoringBattery(context)) }
     // Le réglage se fait hors de l'app : on relit l'état au retour.
     var canNotify by remember { mutableStateOf(SyncNotifications.canPost(context)) }
+    // La tuile « Synchro auto » : l'app ne peut la proposer qu'à partir d'Android 13.
+    val canAddTile = Build.VERSION.SDK_INT >= 33
+    val syncRows = if (canAddTile) 4 else 3
+    var tileAdded by remember { mutableStateOf(QuickTile.isAdded(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        tileAdded = QuickTile.isAdded(context)
         batteryIgnored = isIgnoringBattery(context)
         canNotify = SyncNotifications.canPost(context)
     }
@@ -138,12 +144,23 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
         Section(stringResource(R.string.cfg_settings_sync))
         GroupedList(Modifier.padding(top = 8.dp)) {
             GroupedSwitchRow(
-                0, 3, Sym.Sync, stringResource(R.string.cfg_settings_background), checked = s.backgroundSync,
+                0, syncRows, Sym.Sync, stringResource(R.string.cfg_settings_background), checked = s.backgroundSync,
                 onCheckedChange = { v -> vm.setBackgroundSync(v) },
                 subtitle = stringResource(R.string.cfg_settings_background_sub), height = ROW,
             )
+            if (canAddTile) {
+                GroupedRow(
+                    1, syncRows, stringResource(R.string.cfg_settings_tile), height = ROW,
+                    subtitle = stringResource(if (tileAdded) R.string.cfg_settings_tile_added else R.string.cfg_settings_tile_sub),
+                    subtitleColor = if (tileAdded) AllSyncTheme.storage.good else cs.onSurfaceVariant,
+                    leading = { GroupedRowIcon(Sym.Tune) },
+                    trailing = { if (!tileAdded) RowChevron() },
+                    // Reste touchable une fois ajoutée : Android répond qu'elle y est, ou repose la question si elle n'y est plus.
+                    onClick = { runCatching { QuickTile.requestAdd(context) { tileAdded = it } } },
+                )
+            }
             GroupedRow(
-                1, 3, stringResource(R.string.cfg_settings_battery), height = ROW,
+                syncRows - 2, syncRows, stringResource(R.string.cfg_settings_battery), height = ROW,
                 subtitle = stringResource(if (batteryIgnored) R.string.cfg_settings_battery_off else R.string.cfg_settings_battery_on),
                 subtitleColor = if (batteryIgnored) AllSyncTheme.storage.good else cs.onSurfaceVariant,
                 leading = { GroupedRowIcon(Sym.BatteryCharging) },
@@ -151,7 +168,7 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
                 onClick = { openBatterySettings(context, batteryIgnored) },
             )
             GroupedRow(
-                2, 3, stringResource(R.string.cfg_settings_mobile), height = ROW,
+                syncRows - 1, syncRows, stringResource(R.string.cfg_settings_mobile), height = ROW,
                 leading = { GroupedRowIcon(Sym.SignalCellular) },
                 trailing = {
                     RowValue(mobileShort)

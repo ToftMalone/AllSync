@@ -7,6 +7,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import android.view.SurfaceView
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -55,6 +56,10 @@ class MainActivity : ComponentActivity() {
         // Notification « Version X disponible » : la fenêtre de mise à jour s'ouvre.
         if (intent?.action == UpdateNotifier.ACTION_OPEN_UPDATE) {
             vm.showUpdateDialog()
+            return
+        }
+        if (intent?.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+            vm.openSettings()
             return
         }
         val jobId = intent?.getLongExtra(EXTRA_JOB_ID, -1L)?.takeIf { it > 0 } ?: return

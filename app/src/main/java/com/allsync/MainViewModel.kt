@@ -273,6 +273,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (runId > 0) nav.open(Screen.Termine(runId))
     }
 
+    /** Appui long sur la tuile « Synchro auto » : Réglages. Par-dessus une saisie en cours, sans la jeter. */
+    fun openSettings() {
+        if (nav.current == Screen.Reglages) return
+        if (nav.state.value.hasUnsavedWork) return nav.push(Screen.Reglages)
+        nav.reset()
+        nav.open(Screen.Reglages)
+    }
+
     private companion object {
         const val JOB_LOAD_TIMEOUT_MS = 5_000L
     }
