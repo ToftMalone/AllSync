@@ -10,6 +10,8 @@ import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
+import com.allsync.data.db.runFailureOf
+import com.allsync.data.db.runState
 import com.allsync.data.db.targetDiffers
 import com.allsync.data.db.toEntity
 import com.allsync.data.db.toEpochMs
@@ -32,6 +34,7 @@ import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.JobStatus
 import com.allsync.data.model.PermissionState
 import com.allsync.data.model.RunTrigger
+import com.allsync.data.model.RunFailure
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageAuth
 import com.allsync.data.model.StorageStatus
@@ -283,6 +286,8 @@ class RealRepository(
     private suspend fun writeStorage(storage: Storage, existing: StorageEntity?, secret: StorageSecret?): Long {
         val dao = db.storages()
         val entity = storage.toEntity(existing, dao.nextPosition(), nowMs())
+        // Lus avant : changer l'adresse arrête les synchros du stockage, même en pause.
+        val toRetry = if (existing == null) emptyList() else failedBecauseOf(existing, entity, newSecret = secret != null)
         if (existing != null && existing.targetDiffers(entity)) {
             // Autre serveur, partage ou compte : ce que les jobs savaient des fichiers ne vaut plus (sinon la prochaine
             // synchro prendrait les fichiers absents du nouvel endroit pour des suppressions).
@@ -316,7 +321,33 @@ class RealRepository(
             scope.launch(Dispatchers.IO) { dao.get(id)?.let { checkReachability(it.toModel()) } }
         }
         notSaved?.let { throw SecretNotSavedException(id, it) }
+        if (toRetry.isNotEmpty() && (storage.auth == StorageAuth.None || secrets.get(id) != null)) {
+            toRetry.forEach { runCatching { scheduler.retryAfterFix(it) } }
+        }
         return id
+    }
+
+    /**
+     * Les jobs actifs dont la dernière synchro a échoué sur ce que cet enregistrement corrige : identification ou identité
+     * du serveur, et serveur injoignable si l'adresse change. Ni ceux en pause, ni ceux qui tournent.
+     */
+    private suspend fun failedBecauseOf(before: StorageEntity, after: StorageEntity, newSecret: Boolean): List<Long> {
+        val newAddress = before.targetDiffers(after) || before.secure != after.secure || before.implicitTls != after.implicitTls
+        if (!newAddress && !newSecret && before.auth == after.auth && before.pinnedFingerprint == after.pinnedFingerprint) {
+            return emptyList()
+        }
+        return db.jobs().all().filter { job ->
+            val last = job.lastRunId?.let { db.runs().get(it) }
+            val failure = last?.takeIf { it.runState() == RunState.Failed }?.failureStorageId?.takeIf { it == before.id }
+                ?.let { runFailureOf(last.failureKind, it, last.failureDetail) }
+            val fixed = when (failure) {
+                is RunFailure.AuthRejected, is RunFailure.IdentityChanged, is RunFailure.IdentityUnknown,
+                is RunFailure.CertificateMismatch -> true
+                is RunFailure.StorageUnreachable -> newAddress
+                else -> false
+            }
+            fixed && job.enabled && job.invalidReason == null && !registry.isRunning(job.id) && !registry.isPaused(job.id)
+        }.map { it.id }
     }
 
     /** Arrête la synchro du job si elle tourne ou attend en pause, et attend qu'elle ait fini d'écrire (30 s au plus). */

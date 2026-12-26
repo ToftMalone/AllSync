@@ -679,6 +679,12 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   (l'interface masque l'option).
 - Un job mis en pause pendant sa synchro (§5.9) ne part pas : le passage se termine sans rien faire, la planification et
   les déclencheurs restent en place.
+- **Stockage corrigé** (décidé le 26/12/2026) : après l'enregistrement d'un mot de passe, d'une clé, d'une identité ou d'une
+  adresse, chaque job actif dont la dernière synchro a échoué à cause de ce stockage (`AuthRejected`, `IdentityChanged`,
+  `IdentityUnknown`, `CertificateMismatch` ; `StorageUnreachable` seulement si l'adresse change) part une fois
+  (`"fixed-<jobId>"`, `RunTrigger.Retry`), avec ses contraintes et si la synchronisation en arrière-plan est active. Rien
+  pour un job en pause, désactivé ou en cours, ni si le secret manque ou n'a pas pu être écrit. Plusieurs enregistrements
+  pendant l'attente ne donnent qu'une synchro ; elle ne part plus si une autre a réussi entre-temps.
 - `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS
   dataSync depuis le démarrage).
 - Worker de maintenance quotidien : purge de l'historique > 90 jours, `.allsync-part` orphelins laissés tels quels

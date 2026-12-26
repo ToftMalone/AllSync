@@ -119,7 +119,7 @@ fun nextRunAt(now: Long, lastRunAt: Long?, intervalMinutes: Long): Long {
 /**
  * Les synchros automatiques par WorkManager (docs/spec/etape2.md §6.3) : une synchro périodique unique par job
  * (`sync-<id>`), le déclencheur « nouveau fichier » sur le MediaStore (`newfile-<id>`), les reprises
- * (`resume-<id>`), et la maintenance quotidienne.
+ * (`resume-<id>`), la synchro qui suit la correction d'un stockage (`fixed-<id>`), et la maintenance quotidienne.
  */
 class WorkSyncScheduler(
     private val context: Context,
@@ -173,6 +173,10 @@ class WorkSyncScheduler(
             wm.cancelUniqueWork(periodicName(job.id))
             db.jobs().setNextRunAt(job.id, null)
         }
+
+        // La synchro due à un stockage corrigé attend peut-être encore : elle suit les réglages du job.
+        if (active) updateWaiting(workInfos(fixedName(job.id)), constraints.toWork()) { fixedRequest(job.id, constraints) }
+        else wm.cancelUniqueWork(fixedName(job.id))
 
         // « À chaque nouveau fichier » : fiable en arrière-plan seulement pour le téléphone (Q6), et seulement pour une
         // méthode qui envoie depuis lui.
@@ -274,6 +278,32 @@ class WorkSyncScheduler(
         }
     }
 
+    override suspend fun retryAfterFix(jobId: Long): Unit = withContext(Dispatchers.IO) {
+        val entity = db.jobs().get(jobId) ?: return@withContext
+        val job = entity.toModel()
+        val s = currentSettings()
+        if (!s.backgroundSync || !job.enabled || !job.isValid || isPaused(jobId)) return@withContext
+        fun type(name: String?) = name?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
+        val constraints = SyncConstraints.of(
+            job, type(db.storages().get(entity.localStorageId)?.type), type(db.storages().get(entity.remoteStorageId)?.type), s,
+        )
+        val states = workInfos(fixedName(jobId)).map { it.state }.filterNot { it.isFinished }
+        val policy = when {
+            // Pas encore partie, ou en attente d'un nouvel essai : une seule, tout de suite.
+            WorkInfo.State.RUNNING !in states -> ExistingWorkPolicy.REPLACE
+            states.size > 1 -> return@withContext
+            // Elle tourne avec l'ancien mot de passe : une autre la suit, sans effet si elle réussit.
+            else -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+        wm.enqueueUniqueWork(fixedName(jobId), policy, fixedRequest(jobId, constraints).build())
+    }
+
+    private fun fixedRequest(jobId: Long, constraints: SyncConstraints) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(constraints.toWork())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+        .setInputData(SyncWorker.input(jobId, RunTrigger.Retry))
+        .addTag(TAG)
+
     /** Contraintes du déclencheur « nouveau fichier » du job, null s'il ne doit pas (ou plus) être armé. */
     internal suspend fun newFileConstraintsOf(jobId: Long): SyncConstraints? {
         val entity = db.jobs().get(jobId) ?: return null
@@ -330,17 +360,19 @@ class WorkSyncScheduler(
         cancelNewFile(jobId)
         wm.cancelUniqueWork(resumeName(jobId))
         wm.cancelUniqueWork(nowName(jobId))
+        wm.cancelUniqueWork(fixedName(jobId))
     }
 
     /**
      * « Arrêter » : annule les synchros du job qui partiraient toutes seules dans les minutes qui suivent (reprise, demande
-     * en attente, rattrapage et nouvel essai « nouveau fichier »). La planification et les déclencheurs restent.
+     * en attente, rattrapage et nouvel essai « nouveau fichier », stockage corrigé). La planification et les déclencheurs restent.
      */
     suspend fun cancelImmediate(jobId: Long) {
         wm.cancelUniqueWork(resumeName(jobId))
         wm.cancelUniqueWork(nowName(jobId))
         wm.cancelUniqueWork(catchUpName(jobId))
         wm.cancelUniqueWork(retryName(jobId))
+        wm.cancelUniqueWork(fixedName(jobId))
     }
 
     override suspend fun rescheduleAll(): Unit = withContext(Dispatchers.IO) {
@@ -388,7 +420,7 @@ class WorkSyncScheduler(
         val destination =
             db.storages().get(job.remoteStorageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         // La synchro interrompue était-elle automatique ? Ses contraintes la suivent alors dans la reprise.
-        val automatic = origin == RunTrigger.Scheduled || origin == RunTrigger.NewFile
+        val automatic = origin == RunTrigger.Scheduled || origin == RunTrigger.NewFile || origin == RunTrigger.Retry
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(SyncConstraints.forResume(source, destination, s, job.toModel().takeIf { automatic }).toWork())
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
@@ -445,6 +477,7 @@ class WorkSyncScheduler(
         fun catchUpName(jobId: Long) = "newfile-catchup-$jobId"
         fun retryName(jobId: Long) = "newfile-retry-$jobId"
         fun resumeName(jobId: Long) = "resume-$jobId"
+        fun fixedName(jobId: Long) = "fixed-$jobId"
         fun nowName(jobId: Long) = "now-$jobId"
     }
 }

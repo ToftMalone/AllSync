@@ -126,6 +126,35 @@ class WorkSyncSchedulerTest {
     }
 
     @Test
+    fun a_fixed_storage_starts_its_failed_job_once_with_its_constraints() = runBlocking {
+        fun waiting(id: Long) = infos(WorkSyncScheduler.fixedName(id)).filterNot { it.state.isFinished }
+        val id = insertJob(scheduled = false)
+        repeat(3) { scheduler.retryAfterFix(id) }
+        val work = waiting(id).single()
+        assertTrue(work.constraints.requiredNetworkRequest!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        // « En charge » demandé pendant l'attente : suivi, sans deuxième synchro.
+        db.jobs().upsert(db.jobs().get(id)!!.copy(chargingOnly = true))
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        assertEquals(listOf(work.id to true), waiting(id).map { it.id to it.constraints.requiresCharging() })
+        // Désactivé entre-temps : plus rien ne part.
+        db.jobs().setEnabled(id, false)
+        scheduler.schedule(db.jobs().get(id)!!.toModel())
+        assertEquals(0, waiting(id).size)
+        scheduler.retryAfterFix(id)
+        assertEquals(0, waiting(id).size)
+        // Ni en pause, ni sans synchronisation en arrière-plan.
+        val other = insertJob()
+        WorkSyncScheduler(app, db, settings, isPaused = { true }) { now }.retryAfterFix(other)
+        assertEquals(0, waiting(other).size)
+        scheduler.retryAfterFix(other)
+        scheduler.cancelImmediate(other)
+        assertEquals(0, waiting(other).size)
+        settings.value = settings.value.copy(backgroundSync = false)
+        scheduler.retryAfterFix(other)
+        assertEquals(0, waiting(other).size)
+    }
+
+    @Test
     fun a_new_file_sync_left_failed_is_retried_by_the_maintenance() = runBlocking {
         suspend fun failed(trigger: String, kind: String): Long {
             val id = insertJob(scheduled = false, onNewFile = true)

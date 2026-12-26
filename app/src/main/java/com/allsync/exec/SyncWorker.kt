@@ -33,7 +33,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Une synchro automatique (planifiée, « nouveau fichier », reprise, ou dernier recours du lanceur), exécutée par
+ * Une synchro automatique (planifiée, « nouveau fichier », reprise, stockage corrigé, ou dernier recours du lanceur), exécutée par
  * WorkManager (docs/spec/etape2.md §6.3).
  *
  * - Passe au premier plan (`dataSync`) quand le plan dépasse ~50 Mo ou 200 fichiers, ou au bout de 2 min (parcours ou
@@ -84,6 +84,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (trigger == RunTrigger.Resume && !fresh && !c.registry.isRunning(jobId) &&
             !hasSomethingToResume(c.database, jobId, entity.lastRunId)
         ) {
+            return Result.success()
+        }
+
+        // Stockage corrigé pendant que le job attendait le Wi-Fi ou la charge : une autre synchro a pu réussir depuis.
+        if (trigger == RunTrigger.Retry && entity.lastRunId?.let { c.database.runs().get(it) }?.runState() != RunState.Failed) {
             return Result.success()
         }
 

@@ -315,6 +315,17 @@ class SyncWorkerRunTest {
     }
 
     @Test
+    fun a_fixed_storage_starts_nothing_once_another_sync_has_succeeded() = runBlocking {
+        failedRun()
+        worker(RunTrigger.Retry).doWork()
+        assertEquals(listOf(RunTrigger.Retry), runs)
+        val ok = db.runs().insert(RunEntity(jobId = jobId, trigger = "Manual", state = "Success", startedAt = 3, endedAt = 4))
+        db.jobs().setLastRun(jobId, ok, 4, 4)
+        worker(RunTrigger.Retry).doWork()
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun nothing_automatic_starts_a_sync_the_user_paused() = runBlocking {
         val registry = app.container.registry
         registry.tryStart(jobId)

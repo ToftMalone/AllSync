@@ -148,6 +148,7 @@ class RealRepositoryTest {
 
     private lateinit var registry: RunRegistry
     private lateinit var launcher: InProcessSyncLauncher
+    private val retried = java.util.Collections.synchronizedList(mutableListOf<Long>())
 
     /** Toute connexion à un stockage échoue ainsi. */
     @Volatile private var connectError: StorageError? = null
@@ -187,7 +188,12 @@ class RealRepositoryTest {
         launcher = InProcessSyncLauncher(scope, runner, registry, engine::abandon)
         repo = RealRepository(
             scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
-            launcher = launcher, scheduler = SyncScheduler.None,
+            launcher = launcher,
+            scheduler = object : SyncScheduler by SyncScheduler.None {
+                override suspend fun retryAfterFix(jobId: Long) {
+                    retried += jobId
+                }
+            },
             discovery = DeviceDiscovery.None, system = SystemStatus.Fixed(), config = NoConfig,
             phoneStorageName = "Téléphone", clock = { now },
         )
@@ -491,6 +497,62 @@ class RealRepositoryTest {
         assertEquals(id, refused(nas.copy(id = id, host = "autre"))!!.storageId)
         assertEquals("autre", db.storages().get(id)!!.host)
         assertNull(secrets.get(id))
+    }
+
+    @Test
+    fun `corriger un stockage relance les jobs qu'il avait fait echouer, et eux seuls`() = runBlocking {
+        val typed = StorageSecret.Password("bon".toCharArray())
+        val phone = await { repo.storages.first { it.isNotEmpty() } }.first()
+        val nas = Storage(0, StorageType.SMB, "NAS", host = "nas", username = "moi", auth = StorageAuth.Password)
+            .let { it.copy(id = repo.saveStorage(it, typed)) }
+        val other = repo.saveStorage(Storage(0, StorageType.SMB, "Autre", host = "autre", auth = StorageAuth.Password), typed)
+        var n = 0L
+        suspend fun failed(kind: String?, storage: Long = nas.id): Long {
+            val id = repo.saveJob(
+                Job(0, "J${n++}", remote = Endpoint(storage, "/J$n"), local = Endpoint(phone.id, "/DCIM/$n"), method = SyncMethod.SendOnly),
+            )
+            val run = db.runs().insert(
+                RunEntity(
+                    jobId = id, trigger = "Scheduled", state = if (kind == null) "Success" else "Failed", startedAt = 1, endedAt = 2,
+                    failureKind = kind, failureStorageId = storage.takeIf { kind != null },
+                ),
+            )
+            db.jobs().setLastRun(id, run, 2, null)
+            return id
+        }
+        val rejected = failed("AuthRejected")
+        val identity = failed("IdentityChanged")
+        val offline = failed("StorageUnreachable")
+        failed(null)
+        failed("FolderMissing")
+        failed("AuthRejected", storage = other)
+        val disabled = failed("AuthRejected")
+        repo.setJobEnabled(disabled, false)
+        val paused = failed("AuthRejected")
+        fun pause() {
+            registry.tryStart(paused)
+            registry.pause(paused)
+            registry.finish(paused, null)
+        }
+        pause()
+        suspend fun retriedBy(s: Storage, secret: StorageSecret? = null): Set<Long> {
+            retried.clear()
+            runCatching { repo.saveStorage(s, secret) }
+            return retried.toSet().also { assertEquals(it.size, retried.size) }
+        }
+
+        // Renommé seulement, ou mot de passe que le coffre refuse : rien n'est corrigé.
+        assertEquals(emptySet<Long>(), retriedBy(nas.copy(name = "Mon NAS")))
+        secrets.broken = true
+        assertEquals(emptySet<Long>(), retriedBy(nas, typed))
+        secrets.broken = false
+        assertEquals(setOf(rejected, identity), retriedBy(nas, typed))
+        // Autre serveur sans retaper le mot de passe : il manque encore. Avec lui, l'injoignable repart aussi ; la synchro en
+        // pause est arrêtée par le changement d'adresse, pas relancée.
+        assertEquals(emptySet<Long>(), retriedBy(nas.copy(host = "nas2")))
+        assertFalse(registry.isPaused(paused))
+        pause()
+        assertEquals(setOf(rejected, identity, offline), retriedBy(nas.copy(host = "nas3"), typed))
     }
 
     @Test

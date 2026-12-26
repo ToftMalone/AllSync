@@ -34,6 +34,12 @@ interface SyncScheduler {
     /** Annule tout pour un job supprimé. */
     suspend fun cancel(jobId: Long)
 
+    /**
+     * L'utilisateur a corrigé le stockage qui avait fait échouer la dernière synchro de ce job : une nouvelle part dès que
+     * ses contraintes le permettent, une seule fois.
+     */
+    suspend fun retryAfterFix(jobId: Long) {}
+
     /** Reprogramme tous les jobs (démarrage de l'app, BOOT_COMPLETED, réglage « Synchronisation » changé). */
     suspend fun rescheduleAll()
 
