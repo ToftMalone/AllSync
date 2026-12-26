@@ -16,7 +16,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 
 /** SFTP contre Apache MINA SSHD embarqué ; l'empreinte de la clé d'hôte est acceptée au premier test. */
-class EndToEndSftpTest : EndToEndScenario() {
+open class EndToEndSftpTest : EndToEndScenario() {
     private val dir = Files.createTempDirectory("allsync-e2e-sftp")
     private val server: SshServer = SshServer.setUpDefaultServer().apply {
         port = 0
@@ -64,7 +64,7 @@ class EndToEndFtpsImplicitTest : EndToEndFtpTest() {
 }
 
 /** WebDAV contre un vrai wsgidav, chemin de base à la Nextcloud, Digest ; ignoré si wsgidav n'est pas installé. */
-class EndToEndWebDavTest : EndToEndScenario() {
+open class EndToEndWebDavTest : EndToEndScenario() {
     private val server by lazy { WsgiDavServer("/remote.php/dav/files/thomas", digest = true) }
 
     override fun remoteStorage() = Storage(
@@ -86,7 +86,7 @@ class EndToEndWebDavTest : EndToEndScenario() {
  * SMB contre un vrai serveur (Samba), avec les mêmes réglages que les tests du client (`ALLSYNC_SMB_HOST`,
  * `_PORT`, `_USER`, `_PASSWORD`, `_SHARE`) ; ignoré sans eux.
  */
-class EndToEndSmbTest : EndToEndScenario() {
+open class EndToEndSmbTest : EndToEndScenario() {
     override val remoteFolder = "/allsync-e2e-" + System.nanoTime()
 
     override fun remoteStorage() = Storage(

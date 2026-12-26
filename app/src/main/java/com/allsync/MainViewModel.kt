@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
+import com.allsync.data.EncryptedFolderChangeException
+import com.allsync.data.EncryptionPasswordNotSavedException
 import com.allsync.data.SecretNotSavedException
 import com.allsync.data.SettingsRepository
 import com.allsync.data.config.ImportResult
@@ -434,6 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return draft.copy(
             name = pick { name }, remote = pick { remote }, local = pick { local }, method = pick { method },
             triggers = pick { triggers }, filters = pick { filters }, options = pick { options },
+            encryptionPassword = pick { encryptionPassword },
         ) to saved
     }
 
@@ -516,6 +519,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hideDraftSaveFailed() { _draftSaveFailed.value = false }
 
+    private val _draftPasswordRefused = MutableStateFlow(false)
+
+    /** Le brouillon n'a pas été enregistré : le téléphone n'a pas pu garder le mot de passe de chiffrement. */
+    val draftPasswordRefused: StateFlow<Boolean> = _draftPasswordRefused.asStateFlow()
+
+    fun hideDraftPasswordRefused() { _draftPasswordRefused.value = false }
+
+    private val _draftNeedsFolder = MutableStateFlow(false)
+
+    /** Le brouillon n'a pas été enregistré : son chiffrement change, il lui faut un autre dossier distant. */
+    val draftNeedsFolder: StateFlow<Boolean> = _draftNeedsFolder.asStateFlow()
+
+    fun hideDraftNeedsFolder() { _draftNeedsFolder.value = false }
+
     private val _draftOverlap = MutableStateFlow<Pair<JobDraft, List<JobOverlap>>?>(null)
 
     /**
@@ -565,14 +582,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val rank = nav.state.value.wizards
         viewModelScope.launch {
             try {
-                val id = repository.saveJob(job)
+                val id = repository.saveJob(job, d.encryptionPassword)
                 // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas),
                 // sauf un miroir : sa première synchro automatique supprimerait sans confirmation dans un dossier neuf.
                 if (existing?.invalidReason != null && !d.method.isMirror) repository.setJobEnabled(id, true)
                 // Modification : on ferme toutes les étapes ouvertes (deux pour « Recréer »), retour au Détail.
-                closeSavedWizard(rank, JobDraft.from(job), created = id.takeIf { existing == null })
+                closeSavedWizard(rank, JobDraft.from(job).copy(encryptionPassword = d.encryptionPassword), created = id.takeIf { existing == null })
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: EncryptionPasswordNotSavedException) {
+                _draftPasswordRefused.value = true
+            } catch (e: EncryptedFolderChangeException) {
+                _draftNeedsFolder.value = true
             } catch (e: Exception) {
                 _draftSaveFailed.value = true
             } finally {

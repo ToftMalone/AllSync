@@ -90,8 +90,16 @@ interface AllSyncRepository {
 
     /** Ajoute (id 0) ou remplace un job, le reprogramme ; renvoie son id. Changer le dossier distant ou local oublie l'état ;
      * changer un réglage que la synchro lit (dossiers, méthode, filtres, conflits) arrête celle qui tourne, sans relance ;
-     * un job dont le dossier distant est sur le téléphone ou le dossier local ailleurs est enregistré invalide (désactivé). */
-    suspend fun saveJob(job: Job): Long
+     * un job dont le dossier distant est sur le téléphone ou le dossier local ailleurs est enregistré invalide (désactivé).
+     *
+     * [encryptionPassword] : mot de passe tapé pour un job chiffré ([com.allsync.data.model.JobOptions.encrypt]), null pour
+     * garder celui du coffre. Le même que l'ancien ne change rien ; un autre oublie l'état, comme un autre dossier. Lève
+     * [EncryptionPasswordNotSavedException] si le coffre le refuse et [EncryptedFolderChangeException] s'il faut d'abord
+     * choisir un autre dossier distant : dans les deux cas, rien n'est enregistré. */
+    suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password? = null): Long
+
+    /** Copie le job [id] sous le nom [name], désactivée, mot de passe de chiffrement compris ; renvoie son id. */
+    suspend fun duplicateJob(id: Long, name: String): Long
 
     /** Supprime un job, son historique, ses conflits et sa planification (arrête sa synchro si elle tourne). */
     suspend fun deleteJob(id: Long)
@@ -161,3 +169,12 @@ interface AllSyncRepository {
 
 /** Le stockage [storageId] est enregistré, mais pas son mot de passe ni sa clé : le coffre chiffré ne répond pas. */
 class SecretNotSavedException(val storageId: Long, cause: Throwable) : Exception("secret non enregistré", cause)
+
+/** Le coffre chiffré a refusé le mot de passe de chiffrement d'un job : le job n'est pas enregistré. */
+class EncryptionPasswordNotSavedException(cause: Throwable) : Exception("mot de passe de chiffrement non enregistré", cause)
+
+/**
+ * Le chiffrement du job change alors que son dossier distant contient déjà des fichiers faits autrement : il faut un autre
+ * dossier distant, qui ne contienne pas l'ancien et n'y soit pas. Rien n'est enregistré.
+ */
+class EncryptedFolderChangeException : Exception("chiffrement changé dans le même dossier distant")

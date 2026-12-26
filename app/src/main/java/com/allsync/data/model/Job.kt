@@ -1,5 +1,6 @@
 package com.allsync.data.model
 
+import com.allsync.storage.StorageSecret
 import java.time.LocalDateTime
 
 /** Un bout d'un job : un dossier d'un stockage. */
@@ -289,6 +290,8 @@ data class Job(
     /** Faux après « Désactiver » (menu ⋮ du Détail) : plus de planification ni de déclencheur, le bouton reste. */
     val enabled: Boolean = true,
     val invalidReason: JobInvalidReason? = null,
+    /** Job chiffré dont le mot de passe n'est pas dans le coffre (import, coffre perdu) : à saisir dans ses options. */
+    val encryptionPasswordMissing: Boolean = false,
 ) {
     fun endpoint(side: Side): Endpoint = if (side == Side.Local) local else remote
 
@@ -321,6 +324,8 @@ data class JobDraft(
     val triggers: Triggers = Triggers(),
     val filters: Filters = Filters(),
     val options: JobOptions = JobOptions(),
+    /** Mot de passe de chiffrement tapé, pas encore enregistré ; null = celui du coffre. Jamais sauvegardé par Android. */
+    val encryptionPassword: StorageSecret.Password? = null,
 ) {
     fun endpoint(side: Side): Endpoint? = if (side == Side.Local) local else remote
 

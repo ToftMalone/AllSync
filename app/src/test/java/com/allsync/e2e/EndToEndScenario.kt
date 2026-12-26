@@ -26,6 +26,8 @@ import com.allsync.secrets.InMemorySecretStore
 import com.allsync.storage.DefaultStorageClientFactory
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageSecret
+import com.allsync.storage.crypt.CryptKeys
+import com.allsync.storage.crypt.CryptStorageClient
 import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.RunControl
 import com.allsync.sync.RunState
@@ -73,6 +75,12 @@ abstract class EndToEndScenario {
     /** Dossier du job sur le serveur (vide ou absent). */
     protected open val remoteFolder: String = "/AllSync"
 
+    /** Le job est chiffré sur le stockage : tout ce qui est lu ou écrit ici côté serveur passe par le même chiffrement. */
+    protected open val encrypted: Boolean = false
+
+    /** Appelé à la fin de chaque scénario chiffré, avec le mot de passe, avant que le serveur soit vidé. */
+    protected open fun checkEncryptedServer(password: String) {}
+
     protected open fun stopServer() {}
 
     private lateinit var scope: CoroutineScope
@@ -94,7 +102,7 @@ abstract class EndToEndScenario {
         db = AllSyncDatabase.inMemory(RuntimeEnvironment.getApplication())
         clients = DefaultStorageClientFactory(secrets, phoneRoot = { phoneRoot }, hasAllFilesAccess = { true })
         registry = RunRegistry()
-        engine = DefaultSyncEngine(db, clients, retryDelaysMs = listOf(50, 100))
+        engine = DefaultSyncEngine(db, clients, retryDelaysMs = listOf(50, 100), encryptionPassword = { secrets.jobPassword(it)?.value })
         val runner = SyncRunner(engine, registry, SyncNotifier.None)
         repo = RealRepository(
             scope = scope, db = db, secrets = secrets, clients = clients, engine = engine, registry = registry,
@@ -124,11 +132,13 @@ abstract class EndToEndScenario {
 
     @After
     fun tearDown() {
-        runCatching { runBlocking { remote { c -> rmTree(c, remoteFolder) } } }
+        val checked = runCatching { if (encrypted) checkEncryptedServer(ENCRYPTION) }
+        runCatching { runBlocking { rawRemote { c -> rmTree(c, remoteFolder) } } }
         scope.cancel()
         db.close()
         phoneRoot.deleteRecursively()
         stopServer()
+        checked.getOrThrow()
     }
 
     // ---- Outils -----------------------------------------------------------------------------------------------------
@@ -142,7 +152,21 @@ abstract class EndToEndScenario {
         f.setLastModified(System.currentTimeMillis() - ageSeconds * 1000)
     }
 
-    private suspend fun <T> remote(block: suspend (StorageClient) -> T): T {
+    private suspend fun <T> remote(block: suspend (StorageClient) -> T): T = rawRemote { c ->
+        block(if (encrypted) CryptStorageClient(c, remoteFolder, KEYS) else c)
+    }
+
+    /** Rien en clair sur le serveur : ni nom (temporaires, `.allsync` et versions compris), ni contenu. */
+    private suspend fun assertNothingClear() = rawRemote { c ->
+        val files = listTree(c, remoteFolder).filter { it != remoteFolder }
+        assertTrue(files.isNotEmpty() || !encrypted)
+        for (path in files) {
+            assertTrue(path, path.removePrefix("$remoteFolder/").split('/').all { Regex("[0-9a-v]{26,}").matches(it) })
+            assertEquals(path, "RCLONE", c.openRead(path).use { it.readBytes() }.copyOf(6).decodeToString())
+        }
+    }
+
+    private suspend fun <T> rawRemote(block: suspend (StorageClient) -> T): T {
         val s = db.storages().get(remoteId)!!.toModel()
         return clients.create(s).use { block(it) }
     }
@@ -169,8 +193,9 @@ abstract class EndToEndScenario {
     private suspend fun newJob(method: SyncMethod, policy: ConflictPolicy = ConflictPolicy.Ask): Long = repo.saveJob(
         Job(
             id = 0, name = "Photos", remote = Endpoint(remoteId, remoteFolder), local = Endpoint(phoneId, "/DCIM"),
-            method = method, triggers = Triggers(scheduled = false), options = JobOptions(conflictPolicy = policy),
+            method = method, triggers = Triggers(scheduled = false), options = JobOptions(conflictPolicy = policy, encrypt = encrypted),
         ),
+        if (encrypted) StorageSecret.Password(ENCRYPTION.toCharArray()) else null,
     )
 
     private suspend fun remoteExists(rel: String): Boolean = remote { c -> c.stat(if (rel.isEmpty()) remoteFolder else "$remoteFolder/$rel") != null }
@@ -183,6 +208,7 @@ abstract class EndToEndScenario {
             while (true) {
                 val job = db.jobs().get(jobId)!!
                 if (job.lastRunId != null && job.lastRunId != before && !registry.isRunning(jobId)) {
+                    if (encrypted && db.jobs().get(jobId)!!.method != SyncMethod.ReceiveThenDelete.name) assertNothingClear()
                     val run = db.runs().get(job.lastRunId)!!
                     return@withTimeout run.runState() to run.id
                 }
@@ -492,6 +518,11 @@ abstract class EndToEndScenario {
         val run = db.runs().get(runId)!!
         assertEquals("${run.failureKind} ${run.failureDetail}", RunState.Success, state)
         assertNotNull(readRemote("a.jpg"))
+    }
+
+    private companion object {
+        const val ENCRYPTION = "un mot de passe à moi"
+        val KEYS = CryptKeys.derive(ENCRYPTION.toCharArray())
     }
 
     private object NoConfig : ConfigTransfer {

@@ -1073,4 +1073,132 @@ class RealRepositoryTest {
         repo.testStorage(saved, null) // le stockage enregistré lui-même : oui
         assertEquals("Online", db.storages().get(nasId)!!.status)
     }
+
+    // ---- Chiffrement --------------------------------------------------------------------------------------------------
+
+    private fun typed(password: String) = StorageSecret.Password(password.toCharArray())
+
+    private suspend fun kept(jobId: Long) = secrets.jobPassword(jobId)?.value?.concatToString()
+
+    /** Le job [jobId] tel qu'enregistré, avec [change]. */
+    private suspend fun edit(jobId: Long, password: StorageSecret.Password? = null, change: (Job) -> Job = { it }) =
+        repo.saveJob(change(db.jobs().get(jobId)!!.toModel()), password)
+
+    private fun Job.encrypted(on: Boolean = true) = copy(options = options.copy(encrypt = on))
+
+    private suspend fun encryptedJob(password: String = "mot de passe"): Long {
+        val (nasId, phoneId) = nasJob()
+        val job = Job(
+            id = 0, name = "Coffre", remote = Endpoint(nasId, "/Coffre"), local = Endpoint(phoneId, "/Photos"), method = SyncMethod.TwoWay,
+        ).encrypted()
+        return repo.saveJob(job, typed(password))
+    }
+
+    private suspend fun synced(jobId: Long) {
+        db.jobs().setLastSuccessAt(jobId, 5_000)
+        db.fileStates().upsertAll(listOf(FileStateEntity(jobId, "a.jpg", "a.jpg", isDirectory = false, srcSize = 1, srcModified = 1, dstSize = 1, dstModified = 1, syncedAt = 1)))
+    }
+
+    @Test
+    fun `job chiffre - mot de passe dans le coffre, copie a la duplication, oublie avec le job`() = runBlocking {
+        val id = encryptedJob()
+        assertEquals("mot de passe", kept(id))
+        assertTrue(db.jobs().get(id)!!.encrypt)
+        val copy = repo.duplicateJob(id, "Coffre (copie)")
+        assertEquals("mot de passe", kept(copy))
+        db.jobs().get(copy)!!.let { assertTrue(it.encrypt && !it.enabled && it.lastRunId == null) }
+        repo.deleteJob(id)
+        assertNull(kept(id))
+        assertEquals("mot de passe", kept(copy))
+    }
+
+    @Test
+    fun `job chiffre - jamais enregistre sans mot de passe, ni si le coffre le refuse`() = runBlocking {
+        val id = encryptedJob()
+        val job = db.jobs().get(id)!!.toModel()
+        val count = db.jobs().all().size
+        assertTrue(runCatching { repo.saveJob(job.copy(id = 0)) }.isFailure)
+        secrets.broken = true
+        assertTrue(runCatching { repo.saveJob(job.copy(id = 0), typed("autre chose")) }.exceptionOrNull() is EncryptionPasswordNotSavedException)
+        assertTrue(runCatching { edit(id, typed("autre chose")) { it.copy(name = "Autre") } }.exceptionOrNull() is EncryptionPasswordNotSavedException)
+        assertTrue(runCatching { repo.duplicateJob(id, "copie") }.exceptionOrNull() is EncryptionPasswordNotSavedException)
+        secrets.broken = false
+        assertEquals(count, db.jobs().all().size)
+        assertEquals("Coffre", db.jobs().get(id)!!.name)
+        assertEquals("mot de passe", kept(id))
+    }
+
+    @Test
+    fun `activer le chiffrement - autre dossier exige si le job a deja synchronise`() = runBlocking {
+        val id = encryptedJob()
+        edit(id) { it.encrypted(false).copy(remote = it.remote.copy(path = "/Clair")) }
+        assertFalse(db.jobs().get(id)!!.encrypt)
+        assertNull("le mot de passe part avec le chiffrement", kept(id))
+
+        synced(id)
+        for (path in listOf("/Clair", "/Clair/sous", "/", "/clair")) {
+            val e = runCatching { edit(id, typed("mot de passe")) { it.encrypted().copy(remote = it.remote.copy(path = path)) } }
+            assertTrue(path, e.exceptionOrNull() is EncryptedFolderChangeException)
+        }
+        assertFalse(db.jobs().get(id)!!.encrypt)
+        assertNull(kept(id))
+        assertEquals("rien n'est oublié", 1, db.fileStates().forJob(id).size)
+
+        edit(id, typed("mot de passe")) { it.encrypted().copy(remote = it.remote.copy(path = "/Clair 2")) }
+        assertTrue(db.jobs().get(id)!!.encrypt)
+        assertEquals("mot de passe", kept(id))
+        assertTrue(db.fileStates().forJob(id).isEmpty())
+        assertNull(db.jobs().get(id)!!.lastSuccessAt)
+    }
+
+    @Test
+    fun `desactiver le chiffrement - toujours un autre dossier`() = runBlocking {
+        val id = encryptedJob()
+        assertTrue(runCatching { edit(id) { it.encrypted(false) } }.exceptionOrNull() is EncryptedFolderChangeException)
+        assertTrue(db.jobs().get(id)!!.encrypt)
+        assertEquals("mot de passe", kept(id))
+        // Ni avec le mot de passe perdu.
+        secrets.deleteJobPassword(id)
+        assertTrue(runCatching { edit(id) { it.encrypted(false) } }.exceptionOrNull() is EncryptedFolderChangeException)
+    }
+
+    @Test
+    fun `changer de mot de passe - un autre endroit, sauf s'il est le meme ou s'il manquait`() = runBlocking {
+        val id = encryptedJob()
+        synced(id)
+        val unfinished = db.runs().insert(RunEntity(jobId = id, trigger = "Manual", state = "Interrupted", startedAt = 1))
+        // Le même, retapé : rien n'est oublié.
+        edit(id, typed("mot de passe")) { it.copy(name = "Renommé") }
+        assertEquals(1, db.fileStates().forJob(id).size)
+        assertEquals("Interrupted", db.runs().get(unfinished)!!.state)
+
+        assertTrue(runCatching { edit(id, typed("un nouveau")) }.exceptionOrNull() is EncryptedFolderChangeException)
+        assertEquals("mot de passe", kept(id))
+        edit(id, typed("un nouveau")) { it.copy(remote = it.remote.copy(path = "/Coffre 2")) }
+        assertEquals("un nouveau", kept(id))
+        assertTrue(db.fileStates().forJob(id).isEmpty())
+        assertEquals("la synchro coupée ne se reprend pas", "Cancelled", db.runs().get(unfinished)!!.state)
+
+        // Absent du coffre : il se retape sans changer de dossier, et la première synchro repart de zéro.
+        synced(id)
+        secrets.deleteJobPassword(id)
+        edit(id) { it.copy(name = "Encore") }
+        edit(id, typed("un nouveau"))
+        assertEquals("un nouveau", kept(id))
+        assertTrue(db.fileStates().forJob(id).isEmpty())
+        // Mal retapé puis corrigé : pas de dossier à changer, rien n'a été copié avec le faux.
+        edit(id, typed("le bon"))
+        assertEquals("le bon", kept(id))
+    }
+
+    @Test
+    fun `mot de passe manquant - dit sur le job, jusqu'a ce qu'il soit saisi`() = runBlocking {
+        val id = encryptedJob()
+        waitUntil { repo.job(id)?.encryptionPasswordMissing == false }
+        val copy = db.jobs().insert(db.jobs().get(id)!!.copy(id = 0, name = "Importé"))
+        waitUntil { repo.job(copy)?.encryptionPasswordMissing == true }
+        edit(copy, typed("mot de passe"))
+        waitUntil { repo.job(copy)?.encryptionPasswordMissing == false }
+        assertFalse(repo.job(id)!!.encryptionPasswordMissing)
+    }
 }

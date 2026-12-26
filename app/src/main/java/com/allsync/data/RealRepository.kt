@@ -7,6 +7,7 @@ import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictDao
 import com.allsync.data.db.DELETIONS_APPROVED
 import com.allsync.data.db.DELETIONS_TO_REVIEW
+import com.allsync.data.db.JobEntity
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
@@ -172,9 +173,17 @@ class RealRepository(
         } + live
     }.stateIn(scope, SharingStarted.Eagerly, registry.runs.value)
 
+    /** Change quand un mot de passe de chiffrement est enregistré ou oublié : [missingPasswords] relit le coffre. */
+    private val passwordChanges = MutableStateFlow(0)
+
+    /** Les jobs chiffrés dont le mot de passe n'est pas dans le coffre. */
+    private val missingPasswords: Flow<Set<Long>> = combine(
+        db.jobs().observeAll().map { list -> list.filter { it.encrypt }.map { it.id } }.distinctUntilChanged(), passwordChanges,
+    ) { encrypted, _ -> encrypted.filter { secrets.jobPassword(it) == null }.toSet() }.distinctUntilChanged()
+
     override val jobs: StateFlow<List<Job>> = combine(
-        db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, runs,
-    ) { entities, lastByJob, conflicts, running ->
+        db.jobs().observeAll(), lastRuns.filterNotNull(), conflictCounts, runs, missingPasswords,
+    ) { entities, lastByJob, conflicts, running, noPassword ->
         entities.map { e ->
             val pending = conflicts[e.id]?.pending ?: 0
             val last = lastByJob[e.id]?.takeIf { it.runId == e.lastRunId }
@@ -187,6 +196,7 @@ class RealRepository(
                 else -> JobStatus.Idle
             }
             e.toModel(status, pending, choicesToApply = conflicts[e.id]?.decided ?: 0)
+                .copy(encryptionPasswordMissing = e.encrypt && e.id in noPassword)
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -473,7 +483,82 @@ class RealRepository(
 
     // ---- Jobs -------------------------------------------------------------------------------------------------------
 
-    override suspend fun saveJob(job: Job): Long = toTheEnd {
+    override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long = toTheEnd {
+        writeJob(job, encryptionPassword?.takeIf { job.options.encrypt })
+    }
+
+    override suspend fun duplicateJob(id: Long, name: String): Long = toTheEnd {
+        val source = checkNotNull(db.jobs().get(id)) { "job introuvable" }
+        // Désactivée : elle vise les mêmes dossiers, rien ne part avant d'avoir été relu. Sans mot de passe dans le coffre,
+        // la copie le demande comme l'original.
+        val copy = source.toModel().copy(id = 0, name = name, lastRunAt = null, lastRunId = null, nextRunAt = null, enabled = false)
+        writeJob(copy, if (source.encrypt) secrets.jobPassword(id) else null, passwordRequired = false)
+    }
+
+    /**
+     * Ce que change [password], tapé pour un job déjà enregistré ([existing]) qui devient ou reste chiffré : vrai s'il
+     * faut oublier l'état. Lève [EncryptedFolderChangeException] si le dossier distant doit changer avec le chiffrement.
+     *
+     * Règle (docs/spec/etape2.md §4.6) : désactiver le chiffrement demande toujours un autre dossier, sinon les fichiers
+     * chiffrés seraient copiés tels quels sur le téléphone. L'activer ou changer de mot de passe en demande un autre si le
+     * job a déjà synchronisé dans celui-ci. Retaper un mot de passe absent du coffre n'en demande jamais : s'il est faux,
+     * le moteur refuse le dossier sans rien toucher.
+     */
+    private suspend fun encryptionChanges(existing: JobEntity, entity: JobEntity, password: StorageSecret.Password?): Boolean {
+        if (!existing.encrypt && !entity.encrypt) return false
+        val old = if (existing.encrypt && entity.encrypt) secrets.jobPassword(existing.id) else null
+        val changed = password != null && (old == null || !old.value.contentEquals(password.value))
+        val sameRules = existing.encrypt == entity.encrypt && (!changed || old == null)
+        if (!sameRules && existing.remoteStorageId == entity.remoteStorageId &&
+            foldersMeet(existing.remotePath, entity.remotePath) && (!entity.encrypt || hasSynced(existing))
+        ) throw EncryptedFolderChangeException()
+        return changed || existing.encrypt != entity.encrypt
+    }
+
+    /** L'un des deux dossiers est l'autre, ou le contient. */
+    private fun foldersMeet(a: String, b: String): Boolean {
+        val x = a.trimEnd('/') + "/"
+        val y = b.trimEnd('/') + "/"
+        return x.startsWith(y, ignoreCase = true) || y.startsWith(x, ignoreCase = true)
+    }
+
+    /** Le job a déjà copié des fichiers entre ses dossiers actuels. */
+    private suspend fun hasSynced(job: JobEntity): Boolean =
+        job.lastSuccessAt.let { it != null && it != DELETIONS_TO_REVIEW && it != DELETIONS_APPROVED } ||
+            db.fileStates().forJob(job.id).isNotEmpty()
+
+    /**
+     * Écrit [password] dans le coffre avec la ligne du job, dans la même transaction que [write] : le coffre refuse, et rien
+     * n'est enregistré. [write] rend l'id du job.
+     */
+    private suspend fun writeWithPassword(password: StorageSecret.Password?, write: suspend () -> Long): Long {
+        if (password == null) return db.withWriteTransaction { write() }
+        var id = 0L
+        var old: StorageSecret.Password? = null
+        var stored = false
+        try {
+            db.withWriteTransaction<Unit> {
+                id = write()
+                old = secrets.jobPassword(id)
+                try {
+                    secrets.putJobPassword(id, password)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw EncryptionPasswordNotSavedException(e)
+                }
+                stored = true
+            }
+        } catch (e: Exception) {
+            // La base a refusé après le coffre : le job d'avant garde son mot de passe.
+            if (stored) runCatching { old?.let { secrets.putJobPassword(id, it) } ?: secrets.deleteJobPassword(id) }
+            throw e
+        }
+        passwordChanges.update { it + 1 }
+        return id
+    }
+
+    private suspend fun writeJob(job: Job, password: StorageSecret.Password?, passwordRequired: Boolean = true): Long {
         val dao = db.jobs()
         val existing = if (job.id != 0L) dao.get(job.id) else null
         // Un job a un dossier distant (jamais le téléphone) et un dossier local (toujours le téléphone) : sinon il est
@@ -488,22 +573,30 @@ class RealRepository(
         }
         val valid = job.copy(invalidReason = invalid)
         var entity = valid.toEntity(existing, dao.nextPosition(), nowMs())
+        // Un job ne devient jamais chiffré sans mot de passe : il ne pourrait pas tourner.
+        require(!entity.encrypt || existing?.encrypt == true || password != null || !passwordRequired) { "mot de passe de chiffrement absent" }
+        val encryptionChanged = existing != null && encryptionChanges(existing, entity, password)
         val id = if (existing == null) {
-            dao.insert(entity.copy(id = 0))
+            writeWithPassword(password) { dao.insert(entity.copy(id = 0)) }
         } else {
             // La synchro arrêtée a pu finir pendant l'attente : sa date, son bilan et la prochaine heure prévue restent.
             suspend fun stopThenReload() {
                 stopAndWait(entity.id)
                 entity = valid.toEntity(dao.get(entity.id) ?: existing, entity.position, nowMs())
             }
-            if (existing.endpointsDiffer(entity)) {
-                // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire. Une synchro en
-                // cours écrirait encore l'état des anciens dossiers : on l'arrête d'abord, puis on oublie tout.
+            if (existing.endpointsDiffer(entity) || encryptionChanged) {
+                // Autres dossiers, ou autre chiffrement : l'ancien état et les anciens conflits ne veulent plus rien dire.
+                // Une synchro en cours écrirait encore l'état d'avant : on l'arrête d'abord, puis on oublie tout.
                 stopThenReload()
-                db.withWriteTransaction {
+                // La signature des réglages ne dit rien du mot de passe : une synchro coupée se reprendrait avec l'autre.
+                if (encryptionChanged) engine.abandon(entity.id)
+                entity = valid.toEntity(dao.get(entity.id) ?: existing, entity.position, nowMs())
+                writeWithPassword(password.takeIf { encryptionChanged }) {
                     dao.upsert(entity)
                     clearSyncState(entity.id)
+                    entity.id
                 }
+                if (existing.encrypt && !entity.encrypt) forgetJobPassword(entity.id)
                 dropAnalysis(entity.id)
             } else {
                 val changed = DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)
@@ -522,7 +615,12 @@ class RealRepository(
             entity.id
         }
         dao.get(id)?.let { scheduler.schedule(it.toModel()) }
-        id
+        return id
+    }
+
+    private suspend fun forgetJobPassword(jobId: Long) {
+        runCatching { secrets.deleteJobPassword(jobId) }
+        passwordChanges.update { it + 1 }
     }
 
     override suspend fun deleteJob(id: Long) = toTheEnd {
@@ -531,6 +629,7 @@ class RealRepository(
         // Le moteur écrit son arrêt dans l'exécution : le job ne part qu'ensuite (l'exécution part avec lui).
         stopAndWait(id)
         db.jobs().delete(id)
+        forgetJobPassword(id)
         dropAnalysis(id)
     }
 

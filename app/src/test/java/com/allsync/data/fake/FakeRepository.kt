@@ -174,7 +174,14 @@ class FakeRepository(
         _storages.update { list -> list.map { if (it.id == alert.storageId) it.copy(alertIgnoredAt = clock()) else it } }
     }
 
-    override suspend fun saveJob(job: Job): Long {
+    override suspend fun duplicateJob(id: Long, name: String): Long = saveJob(
+        checkNotNull(job(id)).copy(
+            id = 0, name = name, status = JobStatus.Idle, lastRunAt = null, lastRunId = null, pendingConflicts = 0,
+            nextRunAt = null, enabled = false,
+        ),
+    )
+
+    override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long {
         val id = if (job.id == 0L) ids.incrementAndGet() else job.id
         // Comme le vrai dépôt : un dossier distant sur un stockage réseau et un dossier local sur le téléphone.
         val phone = { sid: Long -> _storages.value.firstOrNull { it.id == sid }?.isPhone }
@@ -184,7 +191,9 @@ class FakeRepository(
             false to false -> JobInvalidReason.BothRemote
             else -> job.invalidReason
         }
-        val saved = job.copy(id = id, invalidReason = invalid, enabled = job.enabled && invalid == null)
+        val saved = job.copy(id = id, invalidReason = invalid, enabled = job.enabled && invalid == null).let {
+            if (!it.options.encrypt || encryptionPassword != null) it.copy(encryptionPasswordMissing = false) else it
+        }
         _jobs.update { list -> if (list.any { it.id == id }) list.map { if (it.id == id) saved else it } else list + saved }
         return id
     }

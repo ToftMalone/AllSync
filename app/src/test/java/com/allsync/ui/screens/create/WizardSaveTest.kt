@@ -18,6 +18,7 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
+import com.allsync.storage.StorageSecret
 import com.allsync.ui.MainShell
 import com.allsync.ui.ScreenTest
 import com.allsync.ui.components.LocalToaster
@@ -35,10 +36,10 @@ class WizardSaveTest : ScreenTest() {
     private val end = CompletableDeferred<Unit>()
 
     override fun repository(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
-        override suspend fun saveJob(job: Job): Long {
+        override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long {
             saves++
             end.await()
-            return fake.saveJob(job)
+            return fake.saveJob(job, encryptionPassword)
         }
     }
 

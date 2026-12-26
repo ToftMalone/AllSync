@@ -16,11 +16,15 @@ interface ConfigTransfer {
     suspend fun import(json: String): ImportResult
 }
 
-/** Bilan d'un import. [storagesNeedingSecret] : ids des stockages dont il faut saisir le mot de passe ou la clé. */
+/**
+ * Bilan d'un import. [storagesNeedingSecret] : ids des stockages dont il faut saisir le mot de passe ou la clé ;
+ * [jobsNeedingPassword] : nombre de jobs chiffrés dont il faut saisir le mot de passe.
+ */
 data class ImportResult(
     val storages: Int,
     val jobs: Int,
     val storagesNeedingSecret: List<Long>,
+    val jobsNeedingPassword: Int = 0,
 )
 
 /** Erreur de format (fichier qui n'est pas un export AllSync, version future). */

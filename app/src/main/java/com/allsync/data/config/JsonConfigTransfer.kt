@@ -106,7 +106,7 @@ class JsonConfigTransfer(
             jobs to needingSecret
         }
         plan.settings?.let { applySettings(it) }
-        ImportResult(storages = plan.storages.size, jobs = jobs, storagesNeedingSecret = needingSecret)
+        ImportResult(storages = plan.storages.size, jobs = jobs, storagesNeedingSecret = needingSecret, jobsNeedingPassword = plan.jobs.count { it.entity.encrypt })
     }
 
     // ---- Export -----------------------------------------------------------------------------------------------------
