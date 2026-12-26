@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -58,26 +59,31 @@ class Toaster {
     }
 }
 
+/** Le temps de lire [text] : 2,4 s (ART) jusqu'à 40 caractères, puis 60 ms par caractère (résultat d'un import). */
+internal fun readingTimeMs(text: String): Long = maxOf(2_400L, 60L * text.length)
+
 /** Le [Toaster] de l'app, fourni par la coquille. */
 val LocalToaster = staticCompositionLocalOf { Toaster() }
 
 /**
  * Le message court (ART AntApp `Snackbar`) : `inverseSurface`, rayon 8, au moins 48 dp, texte 14/20 et « OK » 14/600
- * `inversePrimary`. Il monte de 20 dp en fondu (`Motion.standard()`), reste 2,4 s, part en 200 ms ; un toucher le
- * ferme. [bottom] est sa distance à la barre de navigation : au-dessus du dock (108 dp) ou d'une barre d'actions.
+ * `inversePrimary`. Il monte de 20 dp en fondu (`Motion.standard()`), reste 2,4 s (plus quand il est long,
+ * [readingTimeMs], ou selon le « Délai pour agir » d'Android), part en 200 ms ; un toucher le ferme. [bottom] est sa distance à la barre de navigation : au-dessus du dock (108 dp) ou d'une barre d'actions.
  */
 @Composable
 fun Snackbar(toaster: Toaster, modifier: Modifier = Modifier, bottom: Dp = 108.dp) {
     val msg = toaster.message
     val serial = toaster.serial
     val reduce = LocalReduceMotion.current
+    val accessibility = LocalAccessibilityManager.current
     val y = remember { Animatable(1f) }
     var text by remember { mutableStateOf("") }
     LaunchedEffect(serial, msg) {
         if (msg != null) {
             text = msg
             if (reduce) y.snapTo(0f) else y.animateTo(0f, Motion.standard())
-            delay(2400)
+            val reading = readingTimeMs(msg)
+            delay(accessibility?.calculateRecommendedTimeoutMillis(reading, containsText = true, containsControls = true) ?: reading)
             toaster.dismiss(serial)
         } else {
             if (reduce) y.snapTo(1f) else y.animateTo(1f, tween(200, easing = Motion.Emphasized))
