@@ -43,6 +43,9 @@ interface SyncScheduler {
     /** Reprogramme tous les jobs (démarrage de l'app, BOOT_COMPLETED, réglage « Synchronisation » changé). */
     suspend fun rescheduleAll()
 
+    /** Repose les alarmes des jobs à heure fixe (retour dans l'app, heure ou fuseau changés), et lance un passage manqué. */
+    suspend fun rearmDaily() {}
+
     /** Ne fait rien (tests, banc de captures). */
     object None : SyncScheduler {
         override suspend fun schedule(job: Job) {}

@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.container.systemStatus.refresh()
+        vm.rearmDaily()
         // De retour de l'écran Android « Installer des applis inconnues » : l'installation reprend.
         vm.resumeUpdateInstall()
     }

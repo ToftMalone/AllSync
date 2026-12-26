@@ -2,6 +2,8 @@ package com.allsync.data.model
 
 import com.allsync.storage.StorageSecret
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZonedDateTime
 
 /** Un bout d'un job : un dossier d'un stockage. */
 data class Endpoint(val storageId: Long, val path: String)
@@ -207,6 +209,17 @@ data class Triggers(
     companion object {
         /** Les minutes d'une journée, de minuit à 23 h 59. */
         val DAY_MINUTES = 0 until 24 * 60
+
+        /**
+         * Le premier passage à [minutes] depuis minuit après [after], un seul par date. Changements d'heure : une heure
+         * sautée donne l'heure qui suit le saut (02:30 → 03:30), une heure doublée la première des deux.
+         */
+        fun nextDaily(minutes: Int, after: ZonedDateTime): ZonedDateTime {
+            val time = LocalTime.of(minutes / 60, minutes % 60)
+            return generateSequence(after.toLocalDate()) { it.plusDays(1) }
+                .map { it.atTime(time).atZone(after.zone) }
+                .first { it.isAfter(after) }
+        }
     }
 }
 

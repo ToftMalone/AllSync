@@ -198,6 +198,8 @@ class ScreenBench {
                         if (job.options.encrypt) fake.saveJob(job, encryptionPassword) else throw EncryptedFolderChangeException()
                 }
             }
+            "termineEchec" -> ::photosRejected
+            "jobHeure", "jobsHeure", "termineHeure" -> ::photosAtThree
             else -> { fake -> fake }
         }
         BenchApplication.scenario = when (testName.methodName) {
@@ -467,6 +469,47 @@ class ScreenBench {
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
     }
+
+    /** « Chaque jour à une heure précise » choisi : la feuille, puis l'étape 2 et le Détail du job. */
+    @Test fun nouveau2PlanifierHeure() = shell("Nouveau2-planifier-heure", interact = { rule.onNodeWithText("Planifier").performClick() }) {
+        vm.startDraft(photosDraft().let { it.copy(triggers = it.triggers.copy(dailyAt = 180)) })
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    @Test fun nouveau2Heure() = shell("Nouveau2-heure") {
+        vm.startDraft(photosDraft().let { it.copy(triggers = it.triggers.copy(dailyAt = 180)) })
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    @Test fun nouveau2HeureDialogue() = shell(
+        "Nouveau2-heure-dialogue", dialog = true,
+        interact = {
+            rule.onNodeWithText("Planifier").performClick()
+            rule.mainClock.advanceTimeBy(1_000)
+            rule.onNodeWithText("Chaque jour à une heure précise").performClick()
+        },
+    ) {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau2())
+    }
+
+    private fun photosAtThree(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+        private fun com.allsync.data.model.Job.atThree() = if (id != FakeIds.JOB_PHOTOS) this else copy(
+            triggers = triggers.copy(dailyAt = 180),
+            nextRunAt = BenchNow.toLocalDate().plusDays(1).atTime(3, 0),
+        )
+        override val jobs = MutableStateFlow(fake.jobs.value.map { it.atThree() })
+        override fun job(id: Long) = jobs.value.firstOrNull { it.id == id }
+    }
+
+    @Test fun jobHeure() = shell("Job-heure") { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+
+    @Test fun jobsHeure() = shell("Jobs-heure") { selectTab(Tab.Jobs) }
+
+    @Test fun termineHeure() = shell("Termine-heure") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
 
     /**
      * « Personnalisé… » : le contenu du dialogue (le nombre, son unité, l'erreur dessous), posé sur une carte de

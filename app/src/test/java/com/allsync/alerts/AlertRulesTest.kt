@@ -139,6 +139,9 @@ class AlertRulesTest {
         // Un jour de retard ne fait qu'une synchro quotidienne manquée.
         assertEquals(null, missed(Duration.ofHours(24), SyncInterval.Daily))
         assertEquals(2, missed(Duration.ofHours(25), SyncInterval.Daily)?.missed)
+        // À heure fixe : un passage par jour, quel que soit l'intervalle resté en réserve.
+        assertEquals(null, missed(Duration.ofHours(24), triggers = Triggers(dailyAt = 180)))
+        assertEquals(2, missed(Duration.ofHours(25), triggers = Triggers(dailyAt = 180))?.missed)
         // Une synchro finie depuis, même à la main, repousse l'heure attendue.
         assertEquals(null, missed(Duration.ofDays(3), lastRunAt = now.minusHours(5)))
         val old = missed(Duration.ofDays(3), lastRunAt = now.minusHours(31))

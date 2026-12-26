@@ -37,6 +37,7 @@ import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.storageRef
 import com.allsync.ui.screens.sync.intervalText
 import com.allsync.ui.screens.sync.rememberLast
+import com.allsync.ui.screens.sync.scheduleText
 import com.allsync.util.NameForm
 import androidx.compose.ui.semantics.heading
 import com.allsync.ui.screens.sync.methodDetail
@@ -76,7 +77,7 @@ import com.allsync.ui.theme.rf
 /**
  * Nouveau job, étape 2 (maquette `Nouveau2.dc.html`, modèle v2) : méthode, en trois groupes « Double sens », « Envoi »,
  * « Réception » de lignes radio, et quand synchroniser. Toucher « Planifier » ouvre le choix de l'intervalle (15 min,
- * 1 h, 6 h, 1 jour), son interrupteur l'active ou non ; une méthode qui supprime (miroir, « … puis supprimer ») montre
+ * 1 h, 6 h, 1 jour, personnalisé) ou d'une heure fixe chaque jour, son interrupteur l'active ou non ; une méthode qui supprime (miroir, « … puis supprimer ») montre
  * un avertissement sous son groupe ; « À chaque nouvelle photo » n'est proposé que si la méthode envoie depuis le
  * téléphone. Retour → étape 1 ; Suivant → étape 3. [editJobId] non nul : modification du job depuis son Détail
  * (Annuler / Enregistrer). [recreate] : « Recréer », après l'étape 1 (Retour / Enregistrer).
@@ -89,6 +90,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
     val haptics = AllSyncTheme.haptics
     var intervalSheet by rememberSaveable { mutableStateOf(false) }
     var customDialog by rememberSaveable { mutableStateOf(false) }
+    var dailyDialog by rememberSaveable { mutableStateOf(false) }
     val triggers = draft.triggers
     val storages by vm.repository.storages.collectAsStateWithLifecycle()
     // « À chaque nouveau fichier » ne vaut que pour une méthode qui envoie depuis le téléphone (on n'observe pas un
@@ -187,7 +189,7 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
             GroupedRow(
                 index = 0, count = whenCount,
                 title = stringResource(R.string.create_schedule),
-                subtitle = if (triggers.scheduled) intervalText(triggers.interval) else stringResource(R.string.create_schedule_off),
+                subtitle = if (triggers.scheduled) scheduleText(triggers) else stringResource(R.string.create_schedule_off),
                 leading = { GroupedRowIcon(Sym.Schedule) },
                 trailing = {
                     Switch(triggers.scheduled, onCheckedChange = { on ->
@@ -230,20 +232,20 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
         ChoiceSheet(stringResource(R.string.create_schedule), onDismiss = { intervalSheet = false }) { dismiss ->
             GroupedList(Modifier.selectableGroup()) {
                 val presets = SyncInterval.presets
-                val count = presets.size + 1
+                val count = presets.size + 2
                 presets.forEachIndexed { i, interval ->
                     GroupedRadioRow(
                         index = i, count = count, icon = Sym.Schedule,
                         title = intervalText(interval),
-                        selected = triggers.scheduled && triggers.interval == interval,
+                        selected = triggers.scheduled && triggers.dailyAt == null && triggers.interval == interval,
                         onSelect = {
-                            vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval)) }
+                            vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval, dailyAt = null)) }
                             dismiss()
                         },
                     )
                 }
                 // « Personnalisé… » : la valeur choisie en sous-titre quand elle n'est pas un des choix rapides.
-                val custom = triggers.scheduled && !triggers.interval.isPreset
+                val custom = triggers.scheduled && triggers.dailyAt == null && !triggers.interval.isPreset
                 GroupedRadioRow(
                     index = presets.size, count = count, icon = Sym.Edit,
                     title = stringResource(R.string.create_interval_custom),
@@ -252,6 +254,17 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
                     onSelect = {
                         dismiss()
                         customDialog = true
+                    },
+                )
+                val daily = triggers.scheduled && triggers.dailyAt != null
+                GroupedRadioRow(
+                    index = presets.size + 1, count = count, icon = Sym.Schedule,
+                    title = stringResource(R.string.create_daily),
+                    subtitle = if (daily) scheduleText(triggers) else null,
+                    selected = daily,
+                    onSelect = {
+                        dismiss()
+                        dailyDialog = true
                     },
                 )
             }
@@ -263,12 +276,26 @@ fun Nouveau2Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator, recreate
             initial = triggers.interval,
             onConfirm = { interval ->
                 customDialog = false
-                vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval)) }
+                vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, interval = interval, dailyAt = null)) }
             },
             onDismiss = { customDialog = false },
         )
     }
+
+    if (dailyDialog) {
+        DailyTimeDialog(
+            initial = triggers.dailyAt ?: DefaultDailyAt,
+            onConfirm = { at ->
+                dailyDialog = false
+                vm.updateDraft { it.copy(triggers = it.triggers.copy(scheduled = true, dailyAt = at)) }
+            },
+            onDismiss = { dailyDialog = false },
+        )
+    }
 }
+
+/** Heure proposée d'abord : 03:00, quand le téléphone est en général en charge et sur le Wi-Fi. */
+private const val DefaultDailyAt = 3 * 60
 
 /** « Double sens », « Envoi », « Réception » au-dessus de chaque groupe de méthodes. */
 private fun SyncDirection.groupLabel(): Int = when (this) {

@@ -92,6 +92,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             return Result.success()
         }
 
+        // À heure fixe, coupée par le système puis finie par une reprise : une seule synchro par passage.
+        if (trigger == RunTrigger.Scheduled && entity.dailyAt != null && !c.registry.isRunning(jobId) &&
+            alreadyDone(c.database, entity.lastRunId, slotAt = inputData.getLong(KEY_AT, 0))
+        ) {
+            runCatching { scheduler?.refreshNextRun(jobId) }
+            return Result.success()
+        }
+
         try {
             // Mise en pause par l'utilisateur, puis arrêtée par le système : elle attend « Reprendre » ou « Arrêter ».
             if (c.registry.isPaused(jobId) && !c.registry.isRunning(jobId)) return Result.success()
@@ -104,10 +112,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             if (outcome == null && c.registry.isRunning(jobId)) {
                 // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
-                // main) : une reprise ou un rattrapage réessaie plus tard au lieu de se perdre.
+                // main) : une reprise, un rattrapage ou la synchro du jour réessaie plus tard au lieu de se perdre.
                 if (trigger == RunTrigger.NewFile && slot >= 0) {
                     newFileConstraintsNow(scheduler, jobId)?.let { scheduler?.enqueueNewFileCatchUp(jobId, it) }
-                } else if ((trigger == RunTrigger.Resume || trigger == RunTrigger.NewFile) && runAttemptCount < MAX_BUSY_RETRIES) {
+                } else if ((trigger == RunTrigger.Resume || trigger == RunTrigger.NewFile || entity.dailyAt != null) &&
+                    runAttemptCount < MAX_BUSY_RETRIES
+                ) {
                     return Result.retry()
                 }
                 return Result.success()
@@ -153,6 +163,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (db.runs().unfinishedForJob(jobId) != null) return true
         val last = lastRunId?.let { db.runs().get(it) } ?: return false
         return runAttemptCount > 0 && last.runState() == RunState.Failed && last.retryAt != null
+    }
+
+    /** La dernière exécution finie est-elle déjà celle du passage prévu à [slotAt] ? Une synchro manuelle ne le remplace pas. */
+    private suspend fun alreadyDone(db: AllSyncDatabase, lastRunId: Long?, slotAt: Long): Boolean {
+        val last = lastRunId?.let { db.runs().get(it) } ?: return false
+        return last.startedAt >= slotAt && last.runState() != RunState.Failed && last.endedAt != null &&
+            (last.trigger == RunTrigger.Scheduled.name || last.trigger == RunTrigger.Resume.name)
     }
 
     private suspend fun runSync(
@@ -260,7 +277,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Vrai : reprise d'une synchro lancée par l'utilisateur. */
         const val KEY_MANUAL = "manual"
 
-        /** Quand la reprise a été demandée. */
+        /** Quand la reprise a été demandée ; pour un job à heure fixe, l'heure prévue du passage. */
         const val KEY_AT = "at"
         const val MAX_RETRIES = 3
 

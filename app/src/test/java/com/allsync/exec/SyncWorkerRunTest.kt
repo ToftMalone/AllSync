@@ -370,6 +370,45 @@ class SyncWorkerRunTest {
         assertEquals(1, runs.size)
     }
 
+    // ---- Chaque jour à une heure précise ---------------------------------------------------------------------------
+
+    @Test
+    fun the_daily_sync_runs_after_a_manual_one_but_only_once_for_its_slot() = runBlocking {
+        db.jobs().upsert(db.jobs().get(jobId)!!.copy(scheduled = true, dailyAt = 180))
+        val slot = System.currentTimeMillis() - 60_000
+        fun daily() = TestListenableWorkerBuilder<SyncWorker>(app)
+            .setInputData(SyncWorker.input(jobId, RunTrigger.Scheduled, at = slot)).build()
+        suspend fun last(trigger: String, state: String, startedAt: Long) {
+            val id = db.runs().insert(RunEntity(jobId = jobId, trigger = trigger, state = state, startedAt = startedAt, endedAt = startedAt + 1))
+            db.jobs().setLastRun(jobId, id, startedAt + 1, null)
+        }
+        last("Manual", "Success", slot + 10) // lancée à la main juste avant que la synchro du jour ne parte
+        daily().doWork()
+        assertEquals(1, runs.size)
+        last("Scheduled", "Failed", slot + 20) // un échec n'est pas un passage fait
+        daily().doWork()
+        assertEquals(2, runs.size)
+        last("Scheduled", "Success", slot - 86_400_000) // celle d'hier
+        daily().doWork()
+        assertEquals(3, runs.size)
+        last("Scheduled", "Success", slot + 30) // coupée par Android, puis finie par une reprise
+        daily().doWork()
+        assertEquals(3, runs.size)
+    }
+
+    @Test
+    fun the_daily_sync_waits_for_a_running_one_instead_of_being_lost() = runBlocking {
+        db.jobs().upsert(db.jobs().get(jobId)!!.copy(scheduled = true, dailyAt = 180))
+        val end = CompletableDeferred<Unit>()
+        outcome = { _, _ -> end.await(); SyncOutcome(1, jobId, RunState.Success) }
+        val manual = async(Dispatchers.Default) { app.container.runner.run(jobId, RunTrigger.Manual, null) {} }
+        waitUntil { app.container.registry.isRunning(jobId) }
+        assertEquals(Result.retry(), worker(RunTrigger.Scheduled).doWork())
+        end.complete(Unit)
+        manual.await()
+        assertEquals(1, runs.size)
+    }
+
     @Test
     fun the_retry_of_a_failed_resume_still_runs() = runBlocking {
         failedRun(retryAt = 5)

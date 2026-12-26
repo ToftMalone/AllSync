@@ -138,6 +138,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** De retour dans l'app : l'optimisation de batterie a pu changer, et avec elle la précision des alarmes à heure fixe. */
+    fun rearmDaily() {
+        viewModelScope.launch { runCatching { container.scheduler.rearmDaily() } }
+    }
+
     private val _draft = MutableStateFlow(JobDraft())
 
     /** Le job que préparent les écrans Nouveau job 1 à 3 et Dossier. */

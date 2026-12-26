@@ -50,6 +50,7 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.AppClock
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -154,6 +155,15 @@ internal fun Resources.intervalText(interval: SyncInterval): String = when (val 
         else getQuantityString(R.plurals.sync_interval_days, w.days, w.days)
 }
 
+/** Quand un job planifié part : « Chaque jour à 03:00 » à heure fixe, sinon son intervalle ([intervalText]). */
+@Composable
+internal fun scheduleText(t: Triggers): String = LocalResources.current.scheduleText(t)
+
+internal fun Resources.scheduleText(t: Triggers): String {
+    val at = t.dailyAt ?: return intervalText(t.interval)
+    return getString(R.string.sync_daily_at, LocalTime.of(at / 60, at % 60).format(TimeFormat))
+}
+
 /** « 6 s », « 1 min 12 s », « 1 h 5 min ». */
 @Composable
 internal fun durationText(d: Duration): String {
@@ -180,7 +190,7 @@ internal fun mobileDataOffInSettings(t: Triggers): Boolean =
 @Composable
 internal fun triggerTexts(t: Triggers): Pair<String, String> {
     val title = when {
-        t.scheduled -> intervalText(t.interval)
+        t.scheduled -> scheduleText(t)
         t.onNewFile -> stringResource(R.string.sync_trigger_new_file)
         else -> stringResource(R.string.sync_trigger_manual)
     }

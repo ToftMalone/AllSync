@@ -22,7 +22,7 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Modes (Q27) | Miroir avertit (bandeau ; sans ancienne version gardée, il dit que rien ne pourra être récupéré) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
 | Conflits (Q28) | Me demander / Le plus récent gagne / Téléphone gagne (source) / Stockage gagne (destination) / Garder les deux ; « Les deux » = `nom (conflit AAAA-MM-JJ HHmm).ext`. |
 | Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). Les suppressions prévues, conflits tranchés compris, sont toujours visibles quel que soit le filtre. Analyse de plus de 10 min au moment de synchroniser : rien n'est lancé, elle est refaite et à relire. |
-| Planification (Q30) | 15 min / 1 h / 6 h / 1 jour, ou « Personnalisé… » (nombre entier en minutes, heures ou jours, de 15 min à 30 jours ; validé par Thomas le 20/12/2026) ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
+| Planification (Q30) | 15 min / 1 h / 6 h / 1 jour, ou « Personnalisé… » (nombre entier en minutes, heures ou jours, de 15 min à 30 jours ; validé par Thomas le 20/12/2026), ou « Chaque jour à une heure précise » (v0.8, §6.3) ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
 | Filtres (Q31) | glob, `/` final = dossier, inclusion vide = tout. |
 | Versions (Q32) | 0–10, dossier `.allsync/` côté destination. |
 | Notifier (Q33) | Jamais / En cas d'erreur / Toujours. |
@@ -792,6 +792,23 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   Jamais = toujours UNMETERED), `setRequiresCharging(chargingOnly)`, `setRequiresBatteryNotLow(true)`. Écrit
   `jobs.next_run_at` (= dernière exécution + intervalle, arrondi). Réglage global « Synchronisation en arrière-plan »
   coupé → tout est annulé.
+- **« Chaque jour à une heure précise »** (v0.8 ; `jobs.daily_at`, minutes depuis minuit, heure du téléphone) : WorkManager
+  seul attendrait des heures la nuit (Doze). Une alarme (`DailyAlarms`) confie à l'heure dite une synchro unique à
+  WorkManager (`"daily-<jobId>"`, `RunTrigger.Scheduled`), avec les contraintes habituelles du job : elle part dès qu'elles
+  sont remplies.
+  - Alarme exacte (`setExactAndAllowWhileIdle`) si `canScheduleExactAlarms()` : vrai sans autorisation quand l'app est
+    exemptée d'optimisation de batterie. Sinon `setAndAllowWhileIdle`, à peu près à l'heure. Pas de
+    `SCHEDULE_EXACT_ALARM` ni `USE_EXACT_ALARM`.
+  - Le prochain passage et le dernier déjà parti sont écrits sur le téléphone (`DailySlots`). Alarme reposée au démarrage
+    du téléphone et de l'app, au retour dans l'app, après une mise à jour, un changement d'heure ou de fuseau, et par
+    l'entretien quotidien. Un passage manqué (téléphone éteint, app arrêtée de force) part une fois, quel que soit le
+    nombre de jours ; un passage qui attend encore ses contraintes le lendemain vaut pour les deux.
+  - Un seul passage par date : à 02:30, 03:30 le jour où l'heure saute, la première des deux quand elle se répète.
+  - Une synchro manuelle ne remplace pas celle du jour ; si elle tourne encore à l'heure dite, celle du jour réessaie
+    ensuite (5, 10, 20 min…). Coupée par Android puis finie par une reprise, celle du jour ne repart pas.
+  - `jobs.next_run_at` = l'heure du passage qui attend, sinon le prochain ; « Prochaine synchro » n'affiche jamais une heure
+    passée. Autre heure, intervalle, job désactivé ou supprimé, arrière-plan coupé : ni alarme ni synchro en attente ne
+    restent (passer d'un intervalle à une heure fixe ne perd pas une synchro en cours : une reprise la finit).
 - `SyncWorker` : `runner.run(jobId, Scheduled)` ; long → `setForeground(ForegroundInfo(…, FOREGROUND_SERVICE_TYPE_DATA_SYNC))`
   quand le plan dépasse ~50 Mo ou 200 fichiers ; `onStopped`/`stopReason` → `requestStop(System)` (reprise). Échec
   transitoire (`shouldRetry`) → `Result.retry()` (backoff exponentiel 5 min) et `runs.retry_at`.
@@ -812,7 +829,7 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   pour un job en pause, désactivé ou en cours, ni si le secret manque ou n'a pas pu être écrit. Plusieurs enregistrements
   pendant l'attente ne donnent qu'une synchro ; elle ne part plus si une autre a réussi entre-temps.
 - `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) → `rescheduleAll()` (WorkManager uniquement : pas de FGS
-  dataSync depuis le démarrage).
+  dataSync depuis le démarrage) ; `TIME_SET`, `TIMEZONE_CHANGED` → `rearmDaily()` (heure fixe).
 - Worker de maintenance quotidien : purge de l'historique > 90 jours, `.allsync-part` orphelins laissés tels quels
   (le moteur les nettoie), reprise des exécutions Interrupted (one-time `RunTrigger.Resume`).
 - Au démarrage de l'app : `rescheduleAll()` + exécutions non finies → reprise (WorkManager one-time).
@@ -844,7 +861,7 @@ alerts, state, lastSyncAt)`. Alertes (`data/model/Dashboard.kt`), triées par pr
 | `StorageUnreachable(storageId, lastSeen, jobs)` | Offline et (depuis > 24 h et utilisé par un job, ou la dernière synchro d'un job actif a échoué à cause de lui), et pas ignorée | **problème** | dialogue : Réessayer, Modifier, **« Ignorer »** (jusqu'à son retour ; ignore aussi les échecs de synchro dus à lui) |
 | `StorageAuth(storageId)` | AuthError et utilisé | **problème** | → modifier le stockage |
 | `LowSpace(storageId)` | libre < 5 % du total, utilisé par un job | **problème** | → Stockages |
-| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés (30 min de marge) **et** ≥ 24 h depuis l'heure attendue = le plus tard de `next_run_at` et dernière exécution + intervalle ; un job « Wi-Fi uniquement » ou « en charge » est signalé aussi, après ce délai | souci | → Détail du job (+ conseil batterie) |
+| `MissedSchedule(jobId, n)` | ≥ 2 intervalles écoulés (30 min de marge) **et** ≥ 24 h depuis l'heure attendue = le plus tard de `next_run_at` et dernière exécution + intervalle (1 jour à heure fixe) ; un job « Wi-Fi uniquement » ou « en charge » est signalé aussi, après ce délai | souci | → Détail du job (+ conseil batterie) |
 
 État d'ensemble (`AlertRules.state`) : rouge (problème) s'il y a au moins un problème, sinon orange (léger souci) s'il
 y a au moins une alerte, sinon vert.

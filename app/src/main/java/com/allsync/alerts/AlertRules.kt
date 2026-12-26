@@ -12,6 +12,7 @@ import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageStatus
+import com.allsync.data.model.SyncInterval
 import java.time.Duration
 import java.time.LocalDateTime
 
@@ -135,7 +136,7 @@ object AlertRules {
     fun missedRuns(now: LocalDateTime, job: Job): Alert.MissedSchedule? {
         if (!job.enabled || !job.triggers.scheduled) return null
         val planned = job.nextRunAt ?: return null
-        val interval = job.triggers.interval.minutes
+        val interval = if (job.triggers.dailyAt != null) SyncInterval.Daily.minutes else job.triggers.interval.minutes
         val expected = job.lastRunAt?.plusMinutes(interval)?.takeIf { it.isAfter(planned) } ?: planned
         val late = Duration.between(expected, now)
         if (late < MISSED_ALERT_AFTER) return null

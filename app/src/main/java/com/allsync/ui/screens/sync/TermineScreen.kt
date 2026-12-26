@@ -31,6 +31,7 @@ import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.Triggers
 import com.allsync.ui.components.storageRef
 import com.allsync.util.NameForm
 import com.allsync.data.model.Job
@@ -58,6 +59,7 @@ import com.allsync.ui.theme.rf
 import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * Synchro terminée, exécution [runId] (maquette `Termine.dc.html`) : étoile verte qui arrive en « pop » et tourne,
@@ -165,7 +167,7 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
             )
 
             // La date vient du job (le planificateur la tient à jour) : seulement sous sa dernière synchro, si elle est à venir.
-            val next = job?.nextRunAt?.takeIf {
+            val next = job?.let { nextShown(it, now) }?.takeIf {
                 job.enabled && job.triggers.scheduled && job.lastRunId == entry.runId && it.isAfter(now)
             }
             if (next != null) NextSyncCard(job, next, now, Modifier.padding(top = 12.dp))
@@ -183,6 +185,17 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
             PillButton(stringResource(R.string.action_done), onClick = close, modifier = Modifier.weight(1f))
         }
     }
+}
+
+/**
+ * La prochaine synchro planifiée de [job]. À heure fixe, [Job.nextRunAt] garde l'heure d'un passage qui attend encore le
+ * Wi-Fi ou la charge : la prochaine heure est alors calculée.
+ */
+internal fun nextShown(job: Job, now: LocalDateTime): LocalDateTime? {
+    val at = job.triggers.dailyAt
+    val next = job.nextRunAt ?: return null
+    if (at == null || next.isAfter(now)) return next
+    return Triggers.nextDaily(at, now.atZone(ZoneId.systemDefault())).toLocalDateTime()
 }
 
 /** « Aujourd’hui à 21:24 », « Hier à 23:10 », « Le 12 déc. à 08:12 ». */
@@ -292,7 +305,7 @@ private fun NextSyncCard(job: Job, at: LocalDateTime, now: LocalDateTime, modifi
         if (job.triggers.wifiOnly || mobileDataOffInSettings(job.triggers)) add(stringResource(R.string.sync_next_wifi))
         if (job.triggers.chargingOnly) add(stringResource(R.string.sync_next_charging))
     }
-    val interval = intervalText(job.triggers.interval)
+    val interval = scheduleText(job.triggers)
     val subtitle = if (conditions.isEmpty()) interval
     else stringResource(R.string.sync_next_conditions, interval, conditions.joinToString(stringResource(R.string.sync_and)))
     Row(

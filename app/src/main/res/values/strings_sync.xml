@@ -66,6 +66,8 @@
         <item quantity="other">Tous les %1$d\u00A0jours</item>
     </plurals>
     <string name="sync_trigger_manual">Manuellement</string>
+    <!-- %1$s = « 03:00 » -->
+    <string name="sync_daily_at">Chaque jour à %1$s</string>
     <string name="sync_trigger_new_file">À chaque nouveau fichier</string>
     <string name="sync_cond_wifi">Wi-Fi uniquement</string>
     <string name="sync_cond_charging">en charge</string>

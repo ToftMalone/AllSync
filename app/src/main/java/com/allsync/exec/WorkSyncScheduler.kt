@@ -28,10 +28,13 @@ import com.allsync.data.model.StorageType
 import com.allsync.sync.RunState
 import com.allsync.data.db.runFailureOf
 import com.allsync.data.db.runState
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Les contraintes d'une synchro automatique, calculées sans Android (testables). */
@@ -117,7 +120,7 @@ fun nextRunAt(now: Long, lastRunAt: Long?, intervalMinutes: Long): Long {
 
 /**
  * Les synchros automatiques par WorkManager (docs/spec/etape2.md §6.3) : une synchro périodique unique par job
- * (`sync-<id>`), le déclencheur « nouveau fichier » sur le MediaStore (`newfile-<id>`), les reprises
+ * (`sync-<id>`) ou, à heure fixe, une synchro lancée par une alarme (`daily-<id>`, [DailyAlarms]), le déclencheur « nouveau fichier » sur le MediaStore (`newfile-<id>`), les reprises
  * (`resume-<id>`), la synchro qui suit la correction d'un stockage (`fixed-<id>`), et la maintenance quotidienne.
  */
 class WorkSyncScheduler(
@@ -126,13 +129,31 @@ class WorkSyncScheduler(
     private val settings: Flow<AppSettings>,
     /** Mis en pause par l'utilisateur ([RunRegistry.isPaused]) : aucune reprise ne part à sa place. */
     private val isPaused: (Long) -> Boolean = { false },
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SyncScheduler {
     private val wm: WorkManager get() = WorkManager.getInstance(context)
 
     private suspend fun currentSettings(): AppSettings = runCatching { settings.first() }.getOrDefault(AppSettings())
 
-    override suspend fun schedule(job: Job): Unit = withContext(Dispatchers.IO) {
+    private val slots = DailySlots(context)
+    private val alarms = DailyAlarms(context)
+
+    /**
+     * Une planification à la fois : l'alarme d'un job à heure fixe réveille souvent le processus, qui reprogramme tout en
+     * même temps. Deux passages concurrents lanceraient deux synchros pour la même heure.
+     */
+    private val lock = Mutex()
+
+    override suspend fun schedule(job: Job): Unit = withContext(Dispatchers.IO) { lock.withLock { scheduleLocked(job.id) } }
+
+    /** Le job est relu ici : l'appelant a pu attendre pendant qu'il changeait. */
+    private suspend fun scheduleLocked(jobId: Long) {
+        val job = db.jobs().get(jobId)?.toModel()
+        if (job == null) {
+            cancelLocked(jobId)
+            return
+        }
         val s = currentSettings()
         val source = db.storages().get(job.local.storageId)?.type?.let { runCatching { StorageType.valueOf(it) }.getOrNull() }
         val destination =
@@ -140,8 +161,15 @@ class WorkSyncScheduler(
         val active = s.backgroundSync && job.enabled && job.isValid
         val constraints = SyncConstraints.of(job, source, destination, s)
 
-        // Planification périodique.
-        if (active && job.triggers.scheduled) {
+        val dailyAt = job.triggers.dailyAt
+        if (active && job.triggers.scheduled && dailyAt != null) {
+            // Chaque jour à une heure précise.
+            replaceWork(periodicName(job.id), job.id)
+            scheduleDaily(job.id, dailyAt, constraints)
+        } else if (active && job.triggers.scheduled) {
+            // Planification périodique.
+            forgetDaily(job.id)
+            replaceWork(dailyName(job.id), job.id)
             val minutes = job.triggers.interval.minutes
             val last = db.jobs().get(job.id)?.lastRunAt
             val next = nextRunAt(clock(), last, minutes)
@@ -170,6 +198,8 @@ class WorkSyncScheduler(
             }
         } else {
             wm.cancelUniqueWork(periodicName(job.id))
+            forgetDaily(job.id)
+            wm.cancelUniqueWork(dailyName(job.id))
             db.jobs().setNextRunAt(job.id, null)
         }
 
@@ -183,6 +213,80 @@ class WorkSyncScheduler(
             ensureNewFile(job.id, constraints)
         } else {
             cancelNewFile(job.id)
+        }
+    }
+
+    /**
+     * Le rendez-vous de chaque jour à [at] : pose l'alarme du prochain passage, et confie à WorkManager celui qui est arrivé
+     * ou qui a été manqué (téléphone éteint, app arrêtée de force, alarme perdue), une seule fois. WorkManager attend les
+     * contraintes du job ; un passage qui les attend encore le lendemain vaut pour les deux.
+     *
+     * `jobs.next_run_at` garde l'heure du passage qui attend (l'alerte « synchro manquée » la surveille), sinon le prochain.
+     */
+    private suspend fun scheduleDaily(jobId: Long, at: Int, constraints: SyncConstraints) {
+        val now = clock()
+        val known = slots.get(jobId)?.takeIf { it.at == at }
+        var works = workInfos(dailyName(jobId))
+        if (known == null && works.any { !it.state.isFinished && it.state != WorkInfo.State.RUNNING }) {
+            // Autre heure choisie : le passage de l'ancienne, qui attendait encore, n'a plus lieu d'être.
+            wm.cancelUniqueWork(dailyName(jobId)).result.get()
+            works = emptyList()
+        }
+        val waiting = works.any { !it.state.isFinished }
+        val expected = db.jobs().get(jobId)?.nextRunAt
+        val slot = if (known != null && known.isDue(now)) {
+            // Déjà confié si le processus est mort avant de l'écrire.
+            if (works.none { slotTag(known.next) in it.tags }) {
+                wm.enqueueUniqueWork(dailyName(jobId), ExistingWorkPolicy.KEEP, dailyRequest(jobId, known.next, constraints).build())
+                    .result.get()
+            }
+            known.copy(last = known.next).after(now, zone())
+        } else {
+            known?.after(now, zone()) ?: DailySlot.of(at, now, zone())
+        }
+        val last = slot.last
+        if (last != null) updateWaiting(works, constraints.toWork()) { dailyRequest(jobId, last, constraints) }
+        slots.put(jobId, slot)
+        alarms.set(jobId, slot.next)
+
+        val pending = waiting || known != null && known.isDue(now)
+        val shown = when {
+            !pending || last == null -> slot.next
+            waiting && expected != null && expected <= now -> expected // il attend depuis plus longtemps
+            else -> last
+        }
+        if (shown != expected) db.jobs().setNextRunAt(jobId, shown)
+    }
+
+    private fun dailyRequest(jobId: Long, slot: Long, constraints: SyncConstraints) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(constraints.toWork())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+        .setInputData(SyncWorker.input(jobId, RunTrigger.Scheduled, at = slot))
+        .addTag(TAG)
+        .addTag(slotTag(slot))
+
+    private fun forgetDaily(jobId: Long) {
+        alarms.cancel(jobId)
+        slots.remove(jobId)
+    }
+
+    /**
+     * Le job passe d'un intervalle à une heure fixe (ou l'inverse) : le travail [name] n'a plus lieu d'être. S'il tourne, la
+     * synchro qu'il porte est finie par une reprise au lieu d'être laissée en plan.
+     */
+    private suspend fun replaceWork(name: String, jobId: Long) {
+        val running = workInfos(name).any { it.state == WorkInfo.State.RUNNING }
+        wm.cancelUniqueWork(name)
+        if (running) enqueueResume(jobId, trigger = RunTrigger.Scheduled)
+    }
+
+    /** L'alarme du job [jobId] a sonné. */
+    suspend fun rescheduleDaily(jobId: Long): Unit = withContext(Dispatchers.IO) { lock.withLock { scheduleLocked(jobId) } }
+
+    override suspend fun rearmDaily(): Unit = withContext(Dispatchers.IO) {
+        for (job in db.jobs().all()) {
+            if (job.dailyAt == null || !job.enabled || !job.scheduled) continue
+            runCatching { rescheduleDaily(job.id) }.onFailure { Log.w(TAG, "Heure fixe du job ${job.id}", it) }
         }
     }
 
@@ -354,8 +458,12 @@ class WorkSyncScheduler(
         withContext(Dispatchers.IO) { wm.getWorkInfosForUniqueWork(name).get() }
     }.getOrDefault(emptyList())
 
-    override suspend fun cancel(jobId: Long) {
+    override suspend fun cancel(jobId: Long): Unit = withContext(Dispatchers.IO) { lock.withLock { cancelLocked(jobId) } }
+
+    private fun cancelLocked(jobId: Long) {
         wm.cancelUniqueWork(periodicName(jobId))
+        forgetDaily(jobId)
+        wm.cancelUniqueWork(dailyName(jobId))
         cancelNewFile(jobId)
         wm.cancelUniqueWork(resumeName(jobId))
         wm.cancelUniqueWork(nowName(jobId))
@@ -446,11 +554,13 @@ class WorkSyncScheduler(
         Unit
     }
 
-    /** Après une synchro planifiée : la prochaine est à un intervalle d'ici. */
+    /** Après une synchro planifiée : la prochaine est à un intervalle d'ici, ou à l'heure fixe suivante. */
     suspend fun refreshNextRun(jobId: Long) {
         val job = db.jobs().get(jobId) ?: return
         if (!job.enabled || !job.scheduled || !currentSettings().backgroundSync) return
-        db.jobs().setNextRunAt(jobId, nextRunAt(clock(), clock(), job.intervalMinutes))
+        val next = if (job.dailyAt != null) slots.get(jobId)?.next ?: return
+        else nextRunAt(clock(), clock(), job.intervalMinutes)
+        db.jobs().setNextRunAt(jobId, next)
     }
 
     /** Exécutions restées « en cours » (processus tué) ou interrompues : une reprise par job. */
@@ -469,6 +579,10 @@ class WorkSyncScheduler(
         const val BACKOFF_MINUTES = 5L
 
         fun periodicName(jobId: Long) = "sync-$jobId"
+
+        /** La synchro du jour d'un job à heure fixe, et l'étiquette de son passage. */
+        fun dailyName(jobId: Long) = "daily-$jobId"
+        private fun slotTag(slot: Long) = "slot-$slot"
         const val CATCH_UP_DELAY_S = 60L
 
         /** Les deux créneaux du déclencheur « nouveau fichier » (0 : « newfile-<id> », 1 : « newfile-<id>-b »). */

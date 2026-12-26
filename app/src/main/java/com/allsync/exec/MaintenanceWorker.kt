@@ -15,6 +15,7 @@ class MaintenanceWorker(context: Context, params: WorkerParameters) : CoroutineW
         runCatching { c.database.runs().deleteEndedBefore(now - HISTORY_DAYS * 86_400_000L) }
         val scheduler = c.scheduler as? WorkSyncScheduler
         if (scheduler != null) {
+            runCatching { scheduler.rearmDaily() } // une alarme perdue ne laisse jamais un job sans prochaine synchro
             runCatching { scheduler.resumeUnfinished(c.registry::isRunning) }
             runCatching { scheduler.retryFailedNewFiles(c.registry::isRunning) }
         }

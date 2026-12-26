@@ -32,7 +32,8 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
 - **Chiffrement** en option, job par job : noms et contenu des fichiers illisibles sur le stockage, en clair sur le
   téléphone (voir [Chiffrer sur le stockage](#chiffrer-sur-le-stockage)).
 - **Analyse** : voir ce qui va se passer avant de synchroniser, et trancher les conflits.
-- **Arrière-plan** : synchros planifiées (15 min à 30 jours, Wi-Fi seulement, en charge seulement), « à chaque
+- **Arrière-plan** : synchros planifiées (de toutes les 15 min à tous les 30 jours, ou chaque jour à une heure précise ;
+  Wi-Fi seulement, en charge seulement), « à chaque
   nouvelle photo » pour les dossiers du téléphone, reprise d'une synchro interrompue là où elle s'était arrêtée,
   notification de progression avec Pause et Arrêter, nouveaux essais après une coupure réseau.
 - **Tableau de bord** : l'onglet Accueil dit si tout va bien ou ce qu'il faut vérifier (conflits, fichiers non
@@ -88,7 +89,7 @@ Le mot de passe s'y écrit brouillé, jamais tel quel : `rclone obscure -` le li
 | Notifications | progression, conflits et erreurs |
 | Réseau local (Android 17) | joindre les NAS et serveurs du réseau local, et les trouver |
 | Internet, état du réseau et du Wi-Fi, multicast | se connecter aux serveurs ; « Wi-Fi seulement » ; découverte mDNS |
-| Ignorer l'optimisation de la batterie | que les synchros planifiées ne soient pas retardées |
+| Ignorer l'optimisation de la batterie | que les synchros planifiées ne soient pas retardées, et partent à l'heure choisie |
 | Tâches lancées par l'utilisateur, service au premier plan « synchronisation » | finir une longue synchro écran éteint |
 | Démarrage du téléphone | reprogrammer les synchros planifiées |
 | Installer des apps | installer une mise à jour téléchargée depuis GitHub |

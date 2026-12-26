@@ -2,6 +2,7 @@ package com.allsync.ui.screens.sync
 
 import android.app.Application
 import com.allsync.data.model.SyncInterval
+import com.allsync.data.model.Triggers
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,5 +30,13 @@ class IntervalTextTest {
         assertEquals("Toutes les 36 h", t(2160))
         assertEquals("Tous les 3 jours", t(4320))
         assertEquals("Tous les 30 jours", t(43_200))
+    }
+
+    @Test
+    fun `heure fixe`() {
+        val res = RuntimeEnvironment.getApplication().resources
+        assertEquals("Chaque jour à 03:00", res.scheduleText(Triggers(dailyAt = 180)))
+        assertEquals("Chaque jour à 23:59", res.scheduleText(Triggers(dailyAt = 1439)))
+        assertEquals("Toutes les heures", res.scheduleText(Triggers()))
     }
 }

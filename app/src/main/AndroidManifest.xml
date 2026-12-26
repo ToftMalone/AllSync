@@ -71,13 +71,19 @@
         <receiver
             android:name=".exec.NotificationActionReceiver"
             android:exported="false" />
-        <!-- Reprogrammation après un redémarrage ou une mise à jour de l'app. -->
+        <!-- Alarme d'un job « Chaque jour à une heure précise ». -->
+        <receiver
+            android:name=".exec.DailyAlarmReceiver"
+            android:exported="false" />
+        <!-- Reprogrammation après un redémarrage, une mise à jour de l'app, ou un changement d'heure ou de fuseau. -->
         <receiver
             android:name=".exec.BootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
         <!-- Résultat de l'installation d'une mise à jour (PackageInstaller). -->
