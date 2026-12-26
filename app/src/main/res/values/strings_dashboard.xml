@@ -172,6 +172,8 @@
     <string name="dash_failure_nested">Un des deux dossiers est dans l’autre\u202F: change l’un des deux</string>
     <string name="dash_failure_unexpected">Erreur inattendue</string>
     <string name="dash_failure_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
+    <string name="dash_failure_encryption_password">Mot de passe de chiffrement manquant\u202F: saisis-le dans les options du job</string>
+    <string name="dash_failure_encrypted_folder">Dossier distant illisible\u202F: autre mot de passe de chiffrement, ou fichiers non chiffrés</string>
     <string name="dash_failure_tls_reuse">Le serveur FTPS exige la réutilisation de la session TLS, pas encore prise en charge : désactive-la sur le serveur ou utilise SFTP</string>
 
     <!-- Pourquoi un fichier n'a pas été copié -->
@@ -182,12 +184,16 @@
     <string name="dash_file_error_too_large">fichier trop gros</string>
     <string name="dash_file_error_changed">modifié pendant la copie</string>
     <string name="dash_file_error_network">coupure réseau</string>
+    <string name="dash_file_error_undecryptable">impossible à déchiffrer</string>
     <string name="dash_file_error_other">erreur</string>
 
     <!-- Erreurs d'un stockage (test, analyse, choix de dossier) ; %1$s = nom du stockage -->
     <string name="dash_error_unreachable">%1$s ne répond pas. Vérifie l’adresse et que l’appareil est allumé sur le même réseau.</string>
     <string name="dash_error_auth">%1$s a refusé l’identification. Vérifie l’utilisateur et le mot de passe ou la clé.</string>
     <string name="dash_error_secret_missing">Le mot de passe ou la clé %1$s n’est plus enregistré. Renseigne-le de nouveau.</string>
+    <string name="dash_error_encryption_password">Il manque le mot de passe de chiffrement de ce job. Saisis-le dans ses options.</string>
+    <string name="dash_error_encrypted_folder">Rien n’a été touché\u202F: le contenu de %1$s ne se déchiffre pas. Soit le mot de passe n’est pas le bon, soit ce dossier contient des fichiers non chiffrés\u202F: choisis alors un dossier vide.</string>
+    <string name="dash_error_undecryptable">%1$s ne se déchiffre pas\u202F: le fichier est abîmé ou vient d’un autre mot de passe.</string>
     <string name="dash_error_fingerprint_unknown">L’identité %1$s n’a jamais été vérifiée. Ouvre son stockage et touche «\u00A0Tester\u00A0».</string>
     <string name="dash_error_tls">La connexion chiffrée avec %1$s a échoué.</string>
     <!-- %1$s = « du NAS », %2$s = « nas.exemple.fr, www.exemple.fr » -->

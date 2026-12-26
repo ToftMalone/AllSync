@@ -86,6 +86,27 @@ sealed interface StorageError {
         override val connectionLevel get() = true
     }
 
+    /** Job chiffré dont le mot de passe n'est pas dans le coffre (configuration importée, coffre réinitialisé). */
+    data object EncryptionPasswordMissing : StorageError {
+        override val connectionLevel get() = true
+    }
+
+    /**
+     * Le dossier [path] d'un job chiffré contient des éléments, et aucun nom ne se déchiffre : autre mot de passe, ou
+     * fichiers non chiffrés. Rien n'est touché : on ne sait pas ce qu'il contient, surtout pas qu'il est vide.
+     */
+    data class EncryptedFolderUnreadable(val path: String) : StorageError {
+        override val connectionLevel get() = true
+    }
+
+    /**
+     * Le contenu chiffré de [path] est abîmé ou d'un autre mot de passe : rien n'en est rendu. [cut] : il finit trop tôt,
+     * peut-être seulement parce que la connexion s'est coupée.
+     */
+    data class Undecryptable(val path: String, val cut: Boolean = false) : StorageError {
+        override val transient get() = cut
+    }
+
     /** Fichier ou dossier inexistant. */
     data class NotFound(val path: String) : StorageError
 

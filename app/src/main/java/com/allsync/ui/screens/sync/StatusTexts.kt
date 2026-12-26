@@ -84,6 +84,8 @@ internal fun failureText(failure: RunFailure?, storages: Map<Long, Storage>, ret
                 RunFailure.TLS_SESSION_REUSE -> stringResource(R.string.dash_failure_tls_reuse)
                 RunFailure.TLS_UNSUPPORTED -> stringResource(R.string.dash_failure_tls_unsupported)
                 RunFailure.JOB_INVALID -> stringResource(R.string.dash_failure_job_invalid)
+                RunFailure.ENCRYPTION_PASSWORD_MISSING -> stringResource(R.string.dash_failure_encryption_password)
+                RunFailure.ENCRYPTED_FOLDER_UNREADABLE -> stringResource(R.string.dash_failure_encrypted_folder)
                 else -> stringResource(R.string.dash_failure_unexpected)
             }
         }
@@ -119,6 +121,7 @@ internal fun fileErrorKindText(kind: FileErrorKind): String = stringResource(
         FileErrorKind.TooLarge -> R.string.dash_file_error_too_large
         FileErrorKind.Changed -> R.string.dash_file_error_changed
         FileErrorKind.Network -> R.string.dash_file_error_network
+        FileErrorKind.Undecryptable -> R.string.dash_file_error_undecryptable
         FileErrorKind.Other -> R.string.dash_file_error_other
     },
 )
@@ -167,6 +170,9 @@ private fun storageErrorText(error: StorageError, capital: String, plain: String
     }
     is StorageError.ShareNotFound -> stringResource(R.string.dash_error_share, error.share.orEmpty(), plain)
     StorageError.AllFilesAccessMissing -> stringResource(R.string.dash_failure_all_files)
+    StorageError.EncryptionPasswordMissing -> stringResource(R.string.dash_error_encryption_password)
+    is StorageError.EncryptedFolderUnreadable -> stringResource(R.string.dash_error_encrypted_folder, error.path)
+    is StorageError.Undecryptable -> stringResource(R.string.dash_error_undecryptable, error.path)
     is StorageError.NotFound -> stringResource(R.string.dash_error_not_found, error.path)
     is StorageError.AlreadyExists -> stringResource(R.string.dash_error_exists, error.path)
     is StorageError.AccessDenied -> stringResource(R.string.dash_error_access, error.path)

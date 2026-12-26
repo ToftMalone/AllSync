@@ -126,6 +126,8 @@ class AndroidSyncNotifier(
         is RunFailure.Unexpected -> context.getString(
             when {
                 failure.message == RunFailure.JOB_INVALID -> R.string.exec_fail_job_invalid
+                failure.message == RunFailure.ENCRYPTION_PASSWORD_MISSING -> R.string.exec_fail_encryption_password
+                failure.message == RunFailure.ENCRYPTED_FOLDER_UNREADABLE -> R.string.exec_fail_encrypted_folder
                 failure.guard is RunFailure.Guard.MassDeletion -> R.string.exec_fail_deletions
                 failure.guard is RunFailure.Guard.NestedFolders -> R.string.dash_failure_nested
                 else -> R.string.exec_fail_other

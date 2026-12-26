@@ -108,6 +108,8 @@
     <string name="exec_fail_deletions">Beaucoup de fichiers à supprimer\u202F: lance une analyse pour les vérifier</string>
     <string name="exec_fail_other">Erreur inattendue</string>
     <string name="exec_fail_job_invalid">Job à recréer\u202F: ses deux dossiers sont du même côté</string>
+    <string name="exec_fail_encryption_password">Mot de passe de chiffrement manquant\u202F: saisis-le dans les options du job</string>
+    <string name="exec_fail_encrypted_folder">Dossier distant illisible\u202F: autre mot de passe de chiffrement, ou fichiers non chiffrés</string>
 
     <!-- Mise à jour dans l'app (portage d'All Radio Tools). -->
     <string name="update_github_answered">GitHub a répondu %1$d</string>

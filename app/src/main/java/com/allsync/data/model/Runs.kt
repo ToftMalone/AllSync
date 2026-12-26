@@ -142,6 +142,12 @@ sealed interface RunFailure {
          * dossiers du téléphone ou deux stockages distants) : le moteur refuse de le lancer, rien n'est touché.
          */
         const val JOB_INVALID = "job-invalid"
+
+        /** [Unexpected.message] d'un job chiffré dont le mot de passe manque : rien n'est lu ni écrit. */
+        const val ENCRYPTION_PASSWORD_MISSING = "encryption-password-missing"
+
+        /** [Unexpected.message] d'un job chiffré dont rien, dans le dossier distant, ne se déchiffre : rien n'est touché. */
+        const val ENCRYPTED_FOLDER_UNREADABLE = "encrypted-folder-unreadable"
     }
 }
 
@@ -149,6 +155,11 @@ sealed interface RunFailure {
 val RunFailure?.needsDeletionReview: Boolean
     get() = this is RunFailure.FolderEmptied ||
         (this as? RunFailure.Unexpected)?.guard is RunFailure.Guard.MassDeletion
+
+/** Job chiffré sans mot de passe, ou dossier illisible avec lui : l'étape « Options » du job permet de le saisir. */
+val RunFailure?.needsEncryptionPassword: Boolean
+    get() = this is RunFailure.Unexpected &&
+        (message == RunFailure.ENCRYPTION_PASSWORD_MISSING || message == RunFailure.ENCRYPTED_FOLDER_UNREADABLE)
 
 /** Ce qui a lancé une synchro (« automatique » dans l'Historique = tout sauf [Manual]). */
 enum class RunTrigger {
@@ -180,7 +191,7 @@ data class FileError(
 )
 
 /** Pourquoi un fichier n'a pas été copié. */
-enum class FileErrorKind { AccessDenied, NotFound, NoSpace, NameNotAllowed, TooLarge, Changed, Network, Other }
+enum class FileErrorKind { AccessDenied, NotFound, NoSpace, NameNotAllowed, TooLarge, Changed, Network, Undecryptable, Other }
 
 /**
  * Une ligne d'historique, et le résultat d'une synchro (Synchro terminée).
