@@ -16,6 +16,8 @@
     <string name="a11y_home">Accueil</string>
     <string name="a11y_settings">Réglages</string>
     <string name="a11y_edit">Modifier</string>
+    <!-- TalkBack : « Appuyer deux fois pour voir la liste » -->
+    <string name="a11y_show_list">Voir la liste</string>
     <string name="a11y_more">Plus d’options</string>
     <string name="a11y_add">Ajouter</string>
     <string name="a11y_search">Rechercher</string>

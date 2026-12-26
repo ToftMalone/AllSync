@@ -8,6 +8,7 @@ import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.screens.config.ChoiceDialog
+import com.allsync.ui.screens.create.ChoiceSheet
 import com.allsync.util.NameForm
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectableGroup
@@ -43,6 +45,7 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.model.Analysis
+import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.Side
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
@@ -51,6 +54,8 @@ import com.allsync.ui.components.BarButton
 import com.allsync.ui.components.ConflictCard
 import com.allsync.ui.components.ConflictSide
 import com.allsync.ui.components.FloatingActionBar
+import com.allsync.ui.components.GroupedRow
+import com.allsync.ui.components.GroupedRowIcon
 import com.allsync.ui.components.IconActionButton
 import com.allsync.ui.components.ListEntrance
 import com.allsync.ui.components.PageHeader
@@ -67,6 +72,7 @@ import com.allsync.ui.theme.cs
 import com.allsync.ui.theme.rf
 import com.allsync.sync.SyncPlan
 import com.allsync.util.AppClock
+import com.allsync.util.formatBytes
 import com.allsync.util.formatCount
 import java.time.Duration
 import java.time.LocalDateTime
@@ -164,6 +170,9 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         }
     }
     ToolBack(expanded != null) { expanded = null }
+    // Liste des suppressions ouverte : son côté, et l'analyse qu'elle montre (refaite, la liste se ferme).
+    var listedSide by rememberSaveable { mutableStateOf<Side?>(null) }
+    var listedAt by rememberSaveable { mutableStateOf<LocalDateTime?>(null) }
 
     fun sync() {
         // Trop vieille : le moteur la referait sans la confirmation des suppressions. On la refait ici.
@@ -295,7 +304,13 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 )
             }
 
-            item(key = "deletions") { DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp)) }
+            item(key = "deletions") {
+                DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp)) { side ->
+                    haptics.tick()
+                    listedAt = analysis.createdAt
+                    listedSide = side
+                }
+            }
 
             item(key = "filters") {
                 val groupLabel = stringResource(R.string.sync_filter_group)
@@ -331,6 +346,15 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 modifier = Modifier.weight(1f),
                 // Trop vieille : elle est refaite d'abord, il n'y a rien à demander.
                 onClick = { if (analysis?.expired() == true) sync() else askedSync() },
+            )
+        }
+    }
+
+    listedSide?.let { side ->
+        if (analysis != null && fresh && analysis.createdAt == listedAt) {
+            DeletedFilesSheet(
+                remember(analysis, side) { analysis.allDeletedFiles(side) }, deletedWhere(side, remote.name),
+                onDismiss = { listedSide = null },
             )
         }
     }
@@ -445,11 +469,17 @@ private fun LazyListScope.analysisRows(
  * lève le garde-fou. Comprend les déplacements (« … puis supprimer ») et les conflits tranchés pour une version supprimée.
  */
 @Composable
-private fun DeletionRows(analysis: Analysis, method: SyncMethod, remoteName: String, modifier: Modifier = Modifier) {
+private fun DeletionRows(
+    analysis: Analysis,
+    method: SyncMethod,
+    remoteName: String,
+    modifier: Modifier = Modifier,
+    onList: (Side) -> Unit,
+) {
     val moved = analysis.toMove
     val deletions = listOf(
-        analysis.allDeletionsOnRemote to stringResource(R.string.sync_row_to_delete_sub, storageRef(remoteName)),
-        analysis.allDeletionsOnLocal to stringResource(R.string.sync_row_to_delete_phone_sub),
+        analysis.allDeletionsOnRemote to Side.Remote,
+        analysis.allDeletionsOnLocal to Side.Local,
     ).filter { it.first > 0 }
     if (moved == 0 && deletions.isEmpty()) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -464,12 +494,44 @@ private fun DeletionRows(analysis: Analysis, method: SyncMethod, remoteName: Str
                 height = 64, radius = 20,
             )
         }
-        deletions.forEach { (n, where) ->
+        deletions.forEach { (n, side) ->
             ListRowFrame(
                 Sym.Delete, cs.errorContainer, cs.onErrorContainer,
-                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), where,
+                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), deletedWhere(side, remoteName),
                 height = 64, radius = 20,
+                onClick = { onList(side) }, onClickLabel = stringResource(R.string.a11y_show_list),
             )
+        }
+    }
+}
+
+/** « Sur le NAS », « Sur le téléphone ». */
+@Composable
+private fun deletedWhere(side: Side, remoteName: String): String =
+    if (side == Side.Remote) stringResource(R.string.sync_row_to_delete_sub, storageRef(remoteName))
+    else stringResource(R.string.sync_row_to_delete_phone_sub)
+
+/**
+ * Les fichiers que la synchro supprimera d'un côté ([where]) : nom, dossier et taille, dans la feuille des choix. Seules
+ * les lignes à l'écran sont composées, il peut y en avoir des milliers.
+ */
+@Composable
+private fun DeletedFilesSheet(files: List<DeletedFile>, where: String, onDismiss: () -> Unit) {
+    ChoiceSheet(pluralStringResource(R.plurals.sync_row_to_delete, files.size, formatCount(files.size)), onDismiss) {
+        Text(where, Modifier.padding(start = 4.dp, bottom = 12.dp), style = rf(14, 20), color = cs.onSurfaceVariant)
+        LazyColumn(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            itemsIndexed(files) { i, file ->
+                val folder = file.path.substringBeforeLast('/', "").ifEmpty { "/" }
+                GroupedRow(
+                    i, files.size, file.path.substringAfterLast('/'),
+                    subtitle = file.sizeBytes?.let { stringResource(R.string.sync_two_parts, formatBytes(it), folder) } ?: folder,
+                    height = 56.dp,
+                    leading = { GroupedRowIcon(Sym.Draft) },
+                )
+            }
         }
     }
 }

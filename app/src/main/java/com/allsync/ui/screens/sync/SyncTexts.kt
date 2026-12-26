@@ -2,6 +2,7 @@ package com.allsync.ui.screens.sync
 
 import android.content.res.Resources
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +41,7 @@ import com.allsync.data.model.IntervalWording
 import com.allsync.data.model.SyncInterval
 import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
+import com.allsync.ui.components.RowChevron
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.ui.theme.Sym
@@ -216,7 +219,8 @@ internal fun RoundIcon(icon: String, bg: Color, fg: Color, size: Int, iconSize: 
 
 /**
  * Ligne de liste nue du parcours : vignette 40 r12, titre 14/20/600, sous-titre 12/16, élément de fin. [height] est un
- * minimum : un grand texte système agrandit la ligne.
+ * minimum : un grand texte système agrandit la ligne. Avec [onClick], la ligne ouvre quelque chose ([onClickLabel], pour
+ * TalkBack) : chevron, et textes jamais coupés.
  */
 @Composable
 internal fun ListRowFrame(
@@ -228,14 +232,18 @@ internal fun ListRowFrame(
     modifier: Modifier = Modifier,
     height: Int = 60,
     radius: Int = 16,
-    trailing: @Composable () -> Unit = {},
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+    trailing: @Composable () -> Unit = { if (onClick != null) RowChevron() },
 ) {
+    val lines = if (onClick != null) Int.MAX_VALUE else 1
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = height.dp)
             .clip(RoundedCornerShape(radius.dp))
             .background(cs.surfaceContainerLow)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -244,9 +252,9 @@ internal fun ListRowFrame(
             Symbol(icon, size = 20.dp, filled = true, tint = thumbFg, description = null)
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = rf(14, 20, 600), color = cs.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
-                Text(subtitle, style = rf(12, 16), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = rf(12, 16), color = cs.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
             }
         }
         trailing()

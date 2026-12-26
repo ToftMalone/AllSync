@@ -24,6 +24,7 @@ import com.allsync.data.model.Alert
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.DashboardSummary
+import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.FileError
 import com.allsync.data.model.FinishedRun
@@ -582,8 +583,8 @@ class RealRepository(
         conflicts = conflicts,
         ignored = ignored,
         identical = identical,
-        toDeleteOnRemote = toDeleteOnRemote,
-        toDeleteOnLocal = toDeleteOnLocal,
+        deletedOnRemote = deletedOnRemote.map { DeletedFile(it.path, it.destination?.size) },
+        deletedOnLocal = deletedOnLocal.map { DeletedFile(it.path, it.source?.size) },
         toMove = toMove,
         createdAt = createdAt.toLocalDateTime(),
         emptiedSides = emptiedSides,

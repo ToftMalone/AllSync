@@ -178,7 +178,7 @@ class ScreenBench {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete", "termineIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
-            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
+            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionsListe", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
         val activity = rule.activity
@@ -299,6 +299,12 @@ class ScreenBench {
 
     /** Des suppressions prévues : montrées au-dessus des filtres, même sur « Conflits ». */
     @Test fun analyseSuppressions() = shell("Analyse-suppressions") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
+    /** La ligne touchée : la liste des fichiers à supprimer du stockage. */
+    @Test fun analyseSuppressionsListe() = shell(
+        "Analyse-suppressions-liste",
+        interact = { rule.onNodeWithText("14 fichiers à supprimer").performSemanticsAction(SemanticsActions.OnClick) },
+    ) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
     /** Conflit « supprimé d'un côté » tranché pour ce côté : « Supprimer », et une suppression de plus au-dessus. */
     @Test fun analyseSuppressionChoisie() = shell(

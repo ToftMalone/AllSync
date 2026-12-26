@@ -2,6 +2,7 @@ package com.allsync.data
 
 import org.junit.Assert.assertNull
 import com.allsync.data.db.toEntity
+import com.allsync.data.model.Side
 import com.allsync.data.model.StorageTestResult
 import com.allsync.data.model.StorageAuth
 import org.robolectric.RuntimeEnvironment
@@ -792,7 +793,9 @@ class RealRepositoryTest {
 
             repo.analyze(jobId)
             waitUntil { jobId in repo.analyses.value }
-            assertEquals(3, repo.analyses.value.getValue(jobId).toDeleteOnRemote)
+            val analysis = repo.analyses.value.getValue(jobId)
+            assertEquals(3, analysis.toDeleteOnRemote)
+            assertEquals("ceux du plan, avec leur taille", 3, analysis.allDeletedFiles(Side.Remote).count { nasFiles.read("/Photos/${it.path}")?.length?.toLong() == it.sizeBytes })
             repo.startSync(jobId, fromAnalysis = true)
             waitUntil { saved() == 0 && !registry.isRunning(jobId) }
             // C'est vu une fois pour toutes : les suivantes sont des suppressions ordinaires de cette méthode.

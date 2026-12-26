@@ -68,6 +68,10 @@ class LargeTextTest {
                         ListRowFrame(
                             Sym.Delete, Color.Red, Color.White, "3 fichiers à supprimer", "Sur le NAS", Modifier.testTag("ligne"),
                         )
+                        ListRowFrame(
+                            Sym.Delete, Color.Red, Color.White, "1 234 fichiers à supprimer", "Sur Nextcloud", Modifier.testTag("liste"),
+                            onClick = {},
+                        )
                         EndpointPair(
                             EndpointInfo(StorageType.SMB, "NAS · SMB", "/photos/distant"),
                             EndpointInfo(StorageType.PHONE, "Téléphone", "/DCIM/local"),
@@ -89,12 +93,15 @@ class LargeTextTest {
         }
         whole()
         assertEquals("ligne de 60 dp", 60, height("ligne"))
+        assertEquals("cliquable aussi", 60, height("liste"))
         assertEquals("deux cartes de 132 dp jointes par 4 dp", 268, height("cartes"))
         assertEquals("barre de 64 dp, 24 dp au-dessus du bas, dans son dégradé de 150 dp", 150, height("barre"))
 
         fontScale = 2f
         rule.waitForIdle()
         whole()
+        // Une ligne qui ouvre une liste passe à la ligne au lieu de couper son compte.
+        assertWhole("1 234 fichiers à supprimer", 2 * 20)
         // Le nom et le chemin d'une carte ne se touchent pas.
         val name = rule.onNodeWithText("NAS · SMB", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val path = rule.onNodeWithText("/photos/distant", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot

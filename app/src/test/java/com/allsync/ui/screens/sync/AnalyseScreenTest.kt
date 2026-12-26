@@ -1,8 +1,12 @@
 package com.allsync.ui.screens.sync
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
@@ -13,9 +17,13 @@ import com.allsync.data.fake.FakeRepository
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.Conflict
 import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.SyncRun
 import com.allsync.nav.Screen
+import com.allsync.ui.MainShell
 import com.allsync.ui.ScreenTest
+import com.allsync.ui.components.LocalToaster
+import com.allsync.ui.theme.AllSyncTheme
 import com.allsync.util.AppClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -65,6 +73,41 @@ class AnalyseScreenTest : ScreenTest() {
         rule.onNodeWithText("IMG_0001.jpg").performSemanticsAction(SemanticsActions.OnClick)
         pass(1_000)
         rule.onNodeWithText("Les deux").assertDoesNotExist()
+    }
+
+    private fun mirror(n: Int) = conflicts(0).copy(deletedOnRemote = List(n) { DeletedFile("Album/IMG_%04d.jpg".format(it + 1), 2_000_000) })
+
+    /** Des milliers de suppressions : la ligne ouvre leur liste, dont seules les lignes à l'écran sont composées. */
+    @Test
+    fun deletions_open_their_list() {
+        analyses.value = mapOf(FakeIds.JOB_PHOTOS to mirror(5_000))
+        vm.nav.open(Screen.Analyse(FakeIds.JOB_PHOTOS))
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            AllSyncTheme(settings) { CompositionLocalProvider(LocalToaster provides toaster) { MainShell(vm) } }
+        }
+        pass(1_000)
+        val row = rule.onNodeWithText("fichiers à supprimer", substring = true)
+        assertEquals("Voir la liste", row.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        row.performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        fun shown() = rule.onAllNodesWithText("IMG_", substring = true).fetchSemanticsNodes().size
+        assertTrue("${shown()} lignes", shown() in 1..40)
+        val list = rule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("IMG_0001.jpg")))
+        list.performScrollToIndex(4_999)
+        pass()
+        rule.onNodeWithText("IMG_5000.jpg").assertIsDisplayed()
+        rule.onAllNodesWithText("2\u00A0Mo · Album").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+
+        restoration.emulateSavedInstanceStateRestore()
+        pass(1_000)
+        assertTrue("la rotation garde la liste", shown() > 0)
+
+        // Refaite : la liste montrait l'ancienne.
+        analyses.value = mapOf(FakeIds.JOB_PHOTOS to mirror(3).copy(createdAt = AppClock.now().plusMinutes(1)))
+        pass(1_000)
+        assertEquals(0, shown())
+        rule.onNodeWithText("3 fichiers à supprimer").assertExists()
     }
 
     /** Une synchro du job tourne et aucune analyse n'est prête : la page ne prétend pas comparer, elle mène à la synchro. */

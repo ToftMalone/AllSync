@@ -15,7 +15,8 @@ class AnalysisDeletionsTest {
     private val modified = Conflict(3, "c", ConflictReason.ModifiedBothSides, local = v, remote = v)
 
     private fun analysis(vararg c: Conflict) = Analysis(
-        1, 10, Duration.ZERO, toCopy = 2, conflicts = c.toList(), ignored = 0, identical = 0, toDeleteOnRemote = 5, toDeleteOnLocal = 1,
+        1, 10, Duration.ZERO, toCopy = 2, conflicts = c.toList(), ignored = 0, identical = 0,
+        deletedOnRemote = listOf("z", "B/2", "a/1", "é", "c").map { DeletedFile(it, 1) }, deletedOnLocal = listOf(DeletedFile("m", null)),
     )
 
     @Test
@@ -34,6 +35,8 @@ class AnalysisDeletionsTest {
         )
         assertEquals(6, a.allDeletionsOnRemote)
         assertEquals(2, a.allDeletionsOnLocal)
+        assertEquals("autant de lignes que le compte, par chemin", listOf("a/1", "b", "B/2", "c", "z", "é"), a.allDeletedFiles(Side.Remote).map { it.path })
+        assertEquals(listOf(DeletedFile("a", 10), DeletedFile("m", null)), a.allDeletedFiles(Side.Local))
         assertEquals(2 + 6 + 3, a.filesToSync) // chaque conflit une seule fois
     }
 

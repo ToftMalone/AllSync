@@ -232,10 +232,14 @@ data class SyncPlan(
         }
 
     /** Fichiers à supprimer sur le distant (miroir, double sens) ; [toDeleteOnLocal] sur le téléphone. */
-    val toDeleteOnRemote: Int
-        get() = actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory && it.key !in conflictKeys }
-    val toDeleteOnLocal: Int
-        get() = actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory && it.key !in conflictKeys }
+    val toDeleteOnRemote: Int get() = actions.count { it.deletesFile(ActionType.DeleteOnDestination) }
+    val toDeleteOnLocal: Int get() = actions.count { it.deletesFile(ActionType.DeleteOnSource) }
+
+    /** Les lignes comptées par [toDeleteOnRemote] et [toDeleteOnLocal], pour les montrer une par une. */
+    val deletedOnRemote: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnDestination) }
+    val deletedOnLocal: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnSource) }
+
+    private fun PlannedAction.deletesFile(on: ActionType) = type == on && !isDirectory && key !in conflictKeys
 
     /** Fichiers et dossiers à supprimer (sans les suppressions qui suivent un déplacement). */
     val toDelete: Int

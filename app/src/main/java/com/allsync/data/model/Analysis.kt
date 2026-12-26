@@ -62,6 +62,9 @@ data class Conflict(
         }
 }
 
+/** Un fichier que la synchro supprimera : [path] dans le dossier du job, taille null si inconnue. */
+data class DeletedFile(val path: String, val sizeBytes: Long?)
+
 /** Résultat d'une analyse (comparaison à blanc) d'un job. */
 data class Analysis(
     val jobId: Long,
@@ -72,9 +75,9 @@ data class Analysis(
     val ignored: Int,
     val identical: Int,
     /** Fichiers qui seront supprimés sur le stockage distant (Envoi miroir, À double sens). */
-    val toDeleteOnRemote: Int = 0,
+    val deletedOnRemote: List<DeletedFile> = emptyList(),
     /** Fichiers qui seront supprimés sur le téléphone (Réception miroir, À double sens). */
-    val toDeleteOnLocal: Int = 0,
+    val deletedOnLocal: List<DeletedFile> = emptyList(),
     /**
      * Parmi [toCopy], fichiers déplacés (« Envoyer puis supprimer », « Réception puis suppression ») : copiés, vérifiés,
      * puis supprimés du côté qui envoie. Ces suppressions-là ne sont pas comptées dans [toDelete].
@@ -88,15 +91,30 @@ data class Analysis(
      */
     val emptiedSides: Set<Side> = emptySet(),
 ) {
+    val toDeleteOnRemote: Int get() = deletedOnRemote.size
+    val toDeleteOnLocal: Int get() = deletedOnLocal.size
     val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
 
     /** Tout ce qui sera supprimé sur le stockage distant, conflits tranchés pour une version supprimée compris. */
     val allDeletionsOnRemote: Int get() =
-        toDeleteOnRemote + conflicts.count { it.choice == ConflictChoice.Local && it.deletesWith(it.choice) }
+        toDeleteOnRemote + conflicts.count { it.deletesOn(Side.Remote) }
 
     /** Tout ce qui sera supprimé sur le téléphone, conflits tranchés pour une version supprimée compris. */
     val allDeletionsOnLocal: Int get() =
-        toDeleteOnLocal + conflicts.count { it.choice == ConflictChoice.Remote && it.deletesWith(it.choice) }
+        toDeleteOnLocal + conflicts.count { it.deletesOn(Side.Local) }
+
+    /** Les fichiers comptés par [allDeletionsOnRemote] ou [allDeletionsOnLocal], par chemin. */
+    fun allDeletedFiles(side: Side): List<DeletedFile> {
+        val planned = if (side == Side.Remote) deletedOnRemote else deletedOnLocal
+        val chosen = conflicts.filter { it.deletesOn(side) }.map { c ->
+            DeletedFile(c.fileName, (if (side == Side.Remote) c.remote else c.local)?.sizeBytes)
+        }
+        return (planned + chosen).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.path })
+    }
+
+    /** Tranché pour la version supprimée de l'autre côté : le fichier de [side] part. */
+    private fun Conflict.deletesOn(side: Side): Boolean =
+        choice == (if (side == Side.Remote) ConflictChoice.Local else ConflictChoice.Remote) && deletesWith(choice)
 
     /** Fichiers que [choice], appliqué aux conflits encore à trancher, ferait supprimer. */
     fun deletionsIfAll(choice: ConflictChoice): Int = conflicts.count { it.choice == null && it.deletesWith(choice) }

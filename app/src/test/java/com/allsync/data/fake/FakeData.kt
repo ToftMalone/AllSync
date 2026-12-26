@@ -6,6 +6,7 @@ import com.allsync.data.model.Analysis
 import com.allsync.data.model.Conflict
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Endpoint
 import com.allsync.data.model.FileErrorKind
@@ -229,12 +230,18 @@ internal object FakeData {
             ) else emptyList(),
             ignored = 5,
             identical = 4_010,
-            toDeleteOnRemote = if (deletions) 14 else 0,
-            toDeleteOnLocal = if (deletions) 3 else 0,
+            deletedOnRemote = if (deletions) deletedFiles(14) else emptyList(),
+            deletedOnLocal = if (deletions) deletedFiles(3) else emptyList(),
             createdAt = now,
             // Une photothèque vidée sur le NAS, à confirmer.
             emptiedSides = if (scenario == FakeScenario.Warning) setOf(Side.Remote) else emptySet(),
         )
+    }
+
+    /** Des fichiers à supprimer, dans deux dossiers et à la racine. */
+    private fun deletedFiles(n: Int) = List(n) { i ->
+        val folder = listOf("Factures/2025/", "Vacances/", "")[i % 3]
+        DeletedFile("%sDocument %02d.pdf".format(folder, i + 1), (120L + 87 * i) * KO)
     }
 
     /** Arborescences fictives du sélecteur de dossier, par (stockage, chemin). */
