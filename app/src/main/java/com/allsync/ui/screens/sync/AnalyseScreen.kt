@@ -353,7 +353,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     listedSide?.let { side ->
         if (analysis != null && fresh && analysis.createdAt == listedAt) {
             DeletedFilesSheet(
-                remember(analysis, side) { analysis.allDeletedFiles(side) }, deletedWhere(side, remote.name),
+                remember(analysis, side) { analysis.allDeletedFiles(side) }, sideText(side, remote.name),
                 onDismiss = { listedSide = null },
             )
         }
@@ -419,7 +419,7 @@ private fun LazyListScope.analysisRows(
     if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
         // Les déplacements (« … puis supprimer ») sont comptés dans toCopy, mais montrés à part.
         val n = analysis.toCopy - analysis.toMove
-        if (n > 0 || analysis.toMove == 0) {
+        if (n > 0 || analysis.toMove == 0 && analysis.toRename == 0) {
             val i = index++
             item(key = "to-copy") {
                 val phone = AllSyncTheme.storage.phone
@@ -432,6 +432,21 @@ private fun LazyListScope.analysisRows(
                 ListRowFrame(
                     rowIcon, phone.container, phone.onContainer,
                     pluralStringResource(rowTitle, n, formatCount(n)), rowSub,
+                    Modifier.padding(top = 8.dp).riseWith(entrance, i), height = 64, radius = 20,
+                )
+            }
+        }
+    }
+    if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
+        // Renommés ou déplacés d'un côté : renommés de l'autre, sans recopie.
+        for ((n, side) in listOf(analysis.toRenameOnRemote to Side.Remote, analysis.toRenameOnLocal to Side.Local)) {
+            if (n == 0) continue
+            val i = index++
+            item(key = "to-rename-$side") {
+                val phone = AllSyncTheme.storage.phone
+                ListRowFrame(
+                    Sym.Edit, phone.container, phone.onContainer,
+                    pluralStringResource(R.plurals.sync_row_to_rename, n, formatCount(n)), sideText(side, remoteSide.name),
                     Modifier.padding(top = 8.dp).riseWith(entrance, i), height = 64, radius = 20,
                 )
             }
@@ -497,7 +512,7 @@ private fun DeletionRows(
         deletions.forEach { (n, side) ->
             ListRowFrame(
                 Sym.Delete, cs.errorContainer, cs.onErrorContainer,
-                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), deletedWhere(side, remoteName),
+                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), sideText(side, remoteName),
                 height = 64, radius = 20,
                 onClick = { onList(side) }, onClickLabel = stringResource(R.string.a11y_show_list),
             )
@@ -507,7 +522,7 @@ private fun DeletionRows(
 
 /** « Sur le NAS », « Sur le téléphone ». */
 @Composable
-private fun deletedWhere(side: Side, remoteName: String): String =
+private fun sideText(side: Side, remoteName: String): String =
     if (side == Side.Remote) stringResource(R.string.sync_row_to_delete_sub, storageRef(remoteName))
     else stringResource(R.string.sync_row_to_delete_phone_sub)
 

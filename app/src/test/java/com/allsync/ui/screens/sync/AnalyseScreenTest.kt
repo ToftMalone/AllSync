@@ -3,6 +3,7 @@ package com.allsync.ui.screens.sync
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -108,6 +109,19 @@ class AnalyseScreenTest : ScreenTest() {
         pass(1_000)
         assertEquals(0, shown())
         rule.onNodeWithText("3 fichiers à supprimer").assertExists()
+    }
+
+    /** Rien que des renommages : dits avec leur côté, et la synchro peut partir. */
+    @Test
+    fun renames_alone_can_be_started() {
+        analyses.value = mapOf(FakeIds.JOB_PHOTOS to conflicts(0).copy(toRenameOnRemote = 3, toRenameOnLocal = 1))
+        vm.nav.open(Screen.Analyse(FakeIds.JOB_PHOTOS))
+        showShell()
+        rule.onNodeWithText("3 fichiers à renommer").assertExists()
+        rule.onNodeWithText("Sur le NAS").assertExists()
+        rule.onNodeWithText("1 fichier à renommer").assertExists()
+        rule.onNodeWithText("Sur le téléphone").assertExists()
+        rule.onNodeWithText("Synchroniser 4 fichiers").assertIsEnabled()
     }
 
     /** Une synchro du job tourne et aucune analyse n'est prête : la page ne prétend pas comparer, elle mène à la synchro. */

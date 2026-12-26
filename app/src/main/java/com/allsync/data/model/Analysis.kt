@@ -83,6 +83,10 @@ data class Analysis(
      * puis supprimés du côté qui envoie. Ces suppressions-là ne sont pas comptées dans [toDelete].
      */
     val toMove: Int = 0,
+    /** Fichiers renommés ou déplacés d'un côté, à renommer sur le stockage distant au lieu d'y être recopiés. */
+    val toRenameOnRemote: Int = 0,
+    /** Comme [toRenameOnRemote], sur le téléphone. */
+    val toRenameOnLocal: Int = 0,
     /** Quand elle a été faite, null si inconnu (données fictives). */
     val createdAt: LocalDateTime? = null,
     /**
@@ -94,6 +98,7 @@ data class Analysis(
     val toDeleteOnRemote: Int get() = deletedOnRemote.size
     val toDeleteOnLocal: Int get() = deletedOnLocal.size
     val toDelete: Int get() = toDeleteOnRemote + toDeleteOnLocal
+    val toRename: Int get() = toRenameOnRemote + toRenameOnLocal
 
     /** Tout ce qui sera supprimé sur le stockage distant, conflits tranchés pour une version supprimée compris. */
     val allDeletionsOnRemote: Int get() =
@@ -119,6 +124,6 @@ data class Analysis(
     /** Fichiers que [choice], appliqué aux conflits encore à trancher, ferait supprimer. */
     fun deletionsIfAll(choice: ConflictChoice): Int = conflicts.count { it.choice == null && it.deletesWith(choice) }
 
-    /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à supprimer, conflits tranchés. */
-    val filesToSync: Int get() = toCopy + toDelete + conflicts.count { it.choice != null }
+    /** Fichiers que « Synchroniser N fichiers » traitera : à copier, à renommer, à supprimer, conflits tranchés. */
+    val filesToSync: Int get() = toCopy + toRename + toDelete + conflicts.count { it.choice != null }
 }

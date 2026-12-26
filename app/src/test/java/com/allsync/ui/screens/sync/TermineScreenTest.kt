@@ -69,6 +69,18 @@ class TermineScreenTest : ScreenTest() {
         rule.onNodeWithText("Ouvrir le stockage").assertDoesNotExist()
     }
 
+    /** Une synchro qui n'a fait que renommer le dit, au bilan comme sur la page du job. */
+    @Test
+    fun a_run_with_only_renames_says_so() {
+        val runId = checkNotNull(repo.job(FakeIds.JOB_PHOTOS)?.lastRunId)
+        history.value = listOf(entry(runId).copy(renamed = 3))
+        open(runId)
+        rule.onNodeWithText("renommés", useUnmergedTree = true).assertExists()
+        vm.nav.replaceTop(Screen.Job(FakeIds.JOB_PHOTOS))
+        pass(1_000)
+        rule.onNodeWithText("3 fichiers renommés", substring = true).assertExists()
+    }
+
     /** « Prochaine synchro » vient du job : sous sa dernière synchro seulement, et si la date est à venir. */
     @Test
     fun the_next_sync_is_read_from_the_job() {

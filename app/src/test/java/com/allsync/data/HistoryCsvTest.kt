@@ -22,7 +22,7 @@ class HistoryCsvTest {
         val job = Job(1, name, remote = Endpoint(2, "/"), local = Endpoint(1, "/"), method = SyncMethod.SendMirror)
         val entry = HistoryEntry(
             runId = 1, jobId = 1, at = LocalDateTime.of(2026, 12, 20, 21, 30), duration = Duration.ofSeconds(3),
-            outcome = RunOutcome.Success, deleted = 80,
+            outcome = RunOutcome.Success, deleted = 80, renamed = 3,
         )
         return HistoryCsv.build(listOf(entry), mapOf(1L to job)).lines()[1].split(";")
     }
@@ -36,5 +36,6 @@ class HistoryCsvTest {
     }
 
     @Test
-    fun `les suppressions sont dans la derniere colonne`() = assertEquals("80", row("Photos").last())
+    fun `les suppressions puis les renommages sont dans les dernieres colonnes`() =
+        assertEquals(listOf("80", "3"), row("Photos").takeLast(2))
 }

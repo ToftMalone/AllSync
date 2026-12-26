@@ -360,7 +360,18 @@ private fun LastSyncCard(
     )
     val detail = failure ?: listOfNotNull(
         notCopied,
-        pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes)),
+        // Que des renommages : « 3 fichiers renommés », pas « 0 fichier · 0 o ».
+        if (entry.files > 0 || entry.renamed == 0) {
+            pluralStringResource(R.plurals.sync_files_size, entry.files, formatCount(entry.files), formatBytes(entry.bytes))
+        } else {
+            null
+        },
+        if (entry.renamed > 0) {
+            val text = if (entry.files > 0) R.plurals.contenu_renamed else R.plurals.exec_done_renamed
+            pluralStringResource(text, entry.renamed, formatCount(entry.renamed))
+        } else {
+            null
+        },
         if (entry.removed > 0) pluralStringResource(R.plurals.contenu_deleted, entry.removed, formatCount(entry.removed)) else null,
         durationText(entry.duration),
     ).joinToString(" · ")

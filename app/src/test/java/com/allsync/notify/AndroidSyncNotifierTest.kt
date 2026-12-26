@@ -100,6 +100,9 @@ class AndroidSyncNotifierTest {
         assertEquals("3 envoyés, 2 reçus, 1 supprimé", text(base.copy(sent = 3, received = 2, deleted = 1)))
         // « Envoyer puis supprimer » : les fichiers envoyés ne sont pas comptés deux fois.
         assertEquals("3 fichiers envoyés", text(base.copy(sent = 3, moved = 3)))
+        // Des renommages seuls : pas « déjà à jour ».
+        assertEquals("3 fichiers renommés", text(base.copy(renamed = 3)))
+        assertEquals("3 envoyés, 1 renommé, 2 supprimés", text(base.copy(sent = 3, renamed = 1, deleted = 2)))
         assertEquals("Tout était déjà à jour", text(base))
     }
 

@@ -79,13 +79,17 @@ class AndroidSyncNotifier(
                 val received = run?.received ?: 0
                 // Une synchro qui n'a fait que supprimer le dit aussi : « 80 fichiers supprimés ».
                 val removed = run?.toHistoryEntry()?.removed ?: 0
-                val alone = listOf(sent, received, removed).count { it > 0 } == 1
+                val renamed = run?.renamed ?: 0
+                val alone = listOf(sent, received, renamed, removed).count { it > 0 } == 1
                 val parts = listOfNotNull(
                     sent.takeIf { it > 0 }?.let {
                         res.getQuantityString(if (alone) R.plurals.exec_done_sent else R.plurals.exec_done_sent_short, it, formatCount(it))
                     },
                     received.takeIf { it > 0 }?.let {
                         res.getQuantityString(if (alone) R.plurals.exec_done_received else R.plurals.exec_done_received_short, it, formatCount(it))
+                    },
+                    renamed.takeIf { it > 0 }?.let {
+                        res.getQuantityString(if (alone) R.plurals.exec_done_renamed else R.plurals.exec_done_renamed_short, it, formatCount(it))
                     },
                     removed.takeIf { it > 0 }?.let {
                         res.getQuantityString(if (alone) R.plurals.exec_done_deleted else R.plurals.exec_done_deleted_short, it, formatCount(it))

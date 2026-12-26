@@ -586,6 +586,8 @@ class RealRepository(
         deletedOnRemote = deletedOnRemote.map { DeletedFile(it.path, it.destination?.size) },
         deletedOnLocal = deletedOnLocal.map { DeletedFile(it.path, it.source?.size) },
         toMove = toMove,
+        toRenameOnRemote = toRenameOnRemote,
+        toRenameOnLocal = toRenameOnLocal,
         createdAt = createdAt.toLocalDateTime(),
         emptiedSides = emptiedSides,
     )

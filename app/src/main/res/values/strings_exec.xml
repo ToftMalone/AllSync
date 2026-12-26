@@ -61,6 +61,16 @@
         <item quantity="many">%s reçus</item>
         <item quantity="other">%s reçus</item>
     </plurals>
+    <plurals name="exec_done_renamed">
+        <item quantity="one">%s fichier renommé</item>
+        <item quantity="many">%s fichiers renommés</item>
+        <item quantity="other">%s fichiers renommés</item>
+    </plurals>
+    <plurals name="exec_done_renamed_short">
+        <item quantity="one">%s renommé</item>
+        <item quantity="many">%s renommés</item>
+        <item quantity="other">%s renommés</item>
+    </plurals>
     <plurals name="exec_done_deleted">
         <item quantity="one">%s fichier supprimé</item>
         <item quantity="many">%s fichiers supprimés</item>

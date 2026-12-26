@@ -21,28 +21,20 @@ import java.time.LocalDateTime
 
 /**
  * Ce qu'une synchro a transféré, dans son sens : « 38 fichiers envoyés », « 12 fichiers reçus », « 152 envoyés,
- * 144 reçus » (à double sens), « 80 fichiers supprimés » ou « 38 envoyés, 2 supprimés » s'il y a eu des suppressions,
- * « 0 fichier » s'il n'y avait rien à faire.
+ * 144 reçus » (à double sens), « 3 fichiers renommés », « 80 fichiers supprimés » ou « 38 envoyés, 3 renommés,
+ * 2 supprimés », « 0 fichier » s'il n'y avait rien à faire.
  */
 @Composable
-internal fun transferredText(e: HistoryEntry): String = when {
-    e.removed > 0 && e.files == 0 -> pluralStringResource(R.plurals.exec_done_deleted, e.removed, formatCount(e.removed))
-    e.removed > 0 -> stringResource(
-        R.string.cfg_history_sent_received,
-        listOfNotNull(
-            if (e.sent > 0) pluralStringResource(R.plurals.contenu_sent, e.sent, formatCount(e.sent)) else null,
-            if (e.received > 0) pluralStringResource(R.plurals.contenu_received, e.received, formatCount(e.received)) else null,
-        ).joinToString(stringResource(R.string.sync_list_sep)),
-        pluralStringResource(R.plurals.contenu_deleted, e.removed, formatCount(e.removed)),
-    )
-    e.sent > 0 && e.received > 0 -> stringResource(
-        R.string.cfg_history_sent_received,
-        pluralStringResource(R.plurals.contenu_sent, e.sent, formatCount(e.sent)),
-        pluralStringResource(R.plurals.contenu_received, e.received, formatCount(e.received)),
-    )
-    e.received > 0 -> pluralStringResource(R.plurals.cfg_history_files_received, e.received, formatCount(e.received))
-    e.sent > 0 -> pluralStringResource(R.plurals.cfg_history_files_sent, e.sent, formatCount(e.sent))
-    else -> pluralStringResource(R.plurals.cfg_history_files, 0, formatCount(0))
+internal fun transferredText(e: HistoryEntry): String {
+    val counts = listOf(
+        Triple(e.sent, R.plurals.cfg_history_files_sent, R.plurals.contenu_sent),
+        Triple(e.received, R.plurals.cfg_history_files_received, R.plurals.contenu_received),
+        Triple(e.renamed, R.plurals.exec_done_renamed, R.plurals.contenu_renamed),
+        Triple(e.removed, R.plurals.exec_done_deleted, R.plurals.contenu_deleted),
+    ).filter { it.first > 0 }
+    if (counts.isEmpty()) return pluralStringResource(R.plurals.cfg_history_files, 0, formatCount(0))
+    return counts.map { (n, alone, short) -> pluralStringResource(if (counts.size == 1) alone else short, n, formatCount(n)) }
+        .joinToString(stringResource(R.string.sync_list_sep))
 }
 
 /**

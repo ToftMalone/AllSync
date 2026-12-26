@@ -45,6 +45,11 @@
     <string name="contenu_phase_scanning">Lecture des dossiers…</string>
     <string name="contenu_phase_comparing">Comparaison…</string>
     <string name="contenu_phase_finalizing">Finalisation…</string>
+    <plurals name="contenu_renamed">
+        <item quantity="one">%1$s renommé</item>
+        <item quantity="many">%1$s renommés</item>
+        <item quantity="other">%1$s renommés</item>
+    </plurals>
     <plurals name="contenu_deleted">
         <item quantity="one">%1$s supprimé</item>
         <item quantity="many">%1$s supprimés</item>

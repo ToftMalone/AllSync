@@ -49,7 +49,9 @@ import com.allsync.system.SystemStatus
 import com.allsync.update.AppUpdater
 import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.Analysis
 import com.allsync.data.model.RunFailure
+import com.allsync.data.model.SyncRun
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.JobStatus
@@ -173,7 +175,11 @@ class ScreenBench {
         // La phrase de l'en-tête est tirée au sort dans l'app : ici la première, et la plus longue sur l'écran « problème ».
         Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
-        BenchApplication.wrap = if (testName.methodName == "termineEchec") ::photosRejected else { fake -> fake }
+        BenchApplication.wrap = when (testName.methodName) {
+            "termineEchec" -> ::photosRejected
+            "analyseRenommages", "termineRenommages", "historiqueRenommages" -> ::renames
+            else -> { fake -> fake }
+        }
         BenchApplication.scenario = when (testName.methodName) {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete", "termineIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
@@ -300,6 +306,9 @@ class ScreenBench {
     /** Des suppressions prévues : montrées au-dessus des filtres, même sur « Conflits ». */
     @Test fun analyseSuppressions() = shell("Analyse-suppressions") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
+    /** Rien que des fichiers renommés, sur le NAS et sur le téléphone : le bouton les compte. */
+    @Test fun analyseRenommages() = shell("Analyse-renommages") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
     /** La ligne touchée : la liste des fichiers à supprimer du stockage. */
     @Test fun analyseSuppressionsListe() = shell(
         "Analyse-suppressions-liste",
@@ -376,6 +385,32 @@ class ScreenBench {
 
     /** Mot de passe refusé : « Ouvrir le stockage ». */
     @Test fun termineEchec() = shell("Termine-echec") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+
+    /** Une synchro à double sens qui a renommé et supprimé. */
+    @Test fun termineRenommages() = shell("Termine-renommages") { open(Screen.Termine(FakeIds.RUN_DOCUMENTS)) }
+
+    @Test fun historiqueRenommages() = shell("Historique-renommages") { selectTab(Tab.History) }
+
+    private fun renames(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+        override val analyses = MutableStateFlow(
+            mapOf(
+                FakeIds.JOB_DOCUMENTS to Analysis(
+                    FakeIds.JOB_DOCUMENTS, comparedFiles = 1_248, duration = Duration.ofSeconds(3), toCopy = 0, conflicts = emptyList(),
+                    ignored = 4, identical = 1_233, toRenameOnRemote = 14, toRenameOnLocal = 1, createdAt = benchClock,
+                ),
+            ),
+        )
+        override val runs = MutableStateFlow(emptyMap<Long, SyncRun>())
+        override val history = MutableStateFlow(
+            fake.history.value.map {
+                when (it.runId) {
+                    FakeIds.RUN_DOCUMENTS -> it.copy(renamed = 14, deleted = 2)
+                    FakeIds.RUN_PHOTOS -> it.copy(sent = 0, sentBytes = 0, renamed = 3)
+                    else -> it
+                }
+            },
+        )
+    }
 
     private fun photosRejected(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
         override val history = MutableStateFlow(

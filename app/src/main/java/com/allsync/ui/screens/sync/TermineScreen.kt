@@ -193,8 +193,8 @@ private fun doneDay(at: LocalDateTime, now: LocalDateTime): String {
 
 /**
  * Les compteurs de la synchro, selon la méthode du job ([method] null : job supprimé, les quatre de la maquette) :
- * - à double sens : envoyés, reçus, conflits (et erreurs), inchangés, puis supprimés s'il y en a ;
- * - miroir : les fichiers transférés, les supprimés du côté qui reçoit, conflits (et erreurs), inchangés ;
+ * - à double sens : envoyés, reçus, conflits (et erreurs), inchangés, puis renommés et supprimés s'il y en a ;
+ * - miroir : les fichiers transférés, les supprimés du côté qui reçoit, conflits (et erreurs), inchangés, puis renommés ;
  * - copie seule et « … puis supprimer » : les transférés (« envoyés puis supprimés » pour un déplacement : supprimés
  *   du côté qui envoie), les non copiés, conflits, inchangés.
  */
@@ -241,12 +241,19 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
         if (e.deleted > 0) cs.onErrorContainer else cs.onSurface,
         if (e.deleted > 0) cs.onErrorContainer else cs.onSurfaceVariant,
     )
-    if (method == null) return listOf(sent, received, conflictsWithErrors, unchanged)
+    // Seulement s'il y en a (la méthode du job a pu changer depuis cette synchro).
+    val renamed = if (e.renamed == 0) emptyList() else listOf(
+        StatTileData(
+            formatCount(e.renamed), pluralStringResource(R.plurals.sync_done_renamed, e.renamed),
+            cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
+        ),
+    )
+    if (method == null) return listOf(sent, received, conflictsWithErrors, unchanged) + renamed
     val transfer = if (method.sendsFromPhone) sent else received
     return when {
         method.direction == SyncDirection.TwoWay ->
-            listOf(sent, received, conflictsWithErrors, unchanged) + if (e.deleted > 0) listOf(deleted) else emptyList()
-        method.isMirror -> listOf(transfer, deleted, conflictsWithErrors, unchanged)
+            listOf(sent, received, conflictsWithErrors, unchanged) + renamed + if (e.deleted > 0) listOf(deleted) else emptyList()
+        method.isMirror -> listOf(transfer, deleted, conflictsWithErrors, unchanged) + renamed
         else -> listOf(
             transfer,
             StatTileData(
@@ -260,7 +267,7 @@ private fun doneTiles(e: HistoryEntry, method: SyncMethod?, remote: Storage?): L
                 if (e.conflicts > 0) cs.onErrorContainer else good.onContainer,
             ),
             unchanged,
-        )
+        ) + renamed
     }
 }
 

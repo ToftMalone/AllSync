@@ -209,6 +209,11 @@
     </plurals>
     <!-- %1$s = « du NAS » -->
     <string name="sync_row_to_move_receive_sub">Supprimés %1$s après une copie vérifiée</string>
+    <plurals name="sync_row_to_rename">
+        <item quantity="one">%1$s fichier à renommer</item>
+        <item quantity="many">%1$s fichiers à renommer</item>
+        <item quantity="other">%1$s fichiers à renommer</item>
+    </plurals>
     <plurals name="sync_row_to_delete">
         <item quantity="one">%1$s fichier à supprimer</item>
         <item quantity="many">%1$s fichiers à supprimer</item>
@@ -306,6 +311,11 @@
         <item quantity="one">supprimé %1$s</item>
         <item quantity="many">supprimés %1$s</item>
         <item quantity="other">supprimés %1$s</item>
+    </plurals>
+    <plurals name="sync_done_renamed">
+        <item quantity="one">renommé</item>
+        <item quantity="many">renommés</item>
+        <item quantity="other">renommés</item>
     </plurals>
     <plurals name="sync_done_deleted">
         <item quantity="one">supprimé</item>
