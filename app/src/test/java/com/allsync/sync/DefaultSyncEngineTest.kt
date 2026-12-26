@@ -676,6 +676,7 @@ class DefaultSyncEngineTest : EngineTestBase() {
     fun `pause entre deux fichiers puis reprise`() {
         src.write("/Photos/a.txt", "A", t1)
         src.write("/Photos/b.txt", "B", t1)
+        rebuildEngine(transfers = 1) // sinon le deuxième est déjà parti : voir EngineParallelTest
         val id = job(SyncMethod.SendOnly)
         val control = RunControl()
         val seen = CopyOnWriteArrayList<String>()
