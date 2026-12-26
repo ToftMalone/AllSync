@@ -238,6 +238,14 @@ internal class StorageForm(
     /** Le port : celui de l'adresse si elle en porte un, sinon celui de son champ. */
     val portNumber: Int? get() = address?.port ?: port.toIntOrNull()?.takeIf { it in 1..65535 }
 
+    /** Le chiffrement FTP : une adresse « ftps:// » n'est jamais prise pour une connexion en clair. */
+    private val ftpSecurity: FtpSecurity
+        get() = when {
+            ftp != FtpSecurity.None || address?.tls != true -> ftp
+            portNumber == 990 -> FtpSecurity.Implicit
+            else -> FtpSecurity.Explicit
+        }
+
     /** Adresse WebDAV décomposée, null si ce n'est pas une URL http(s) avec un hôte. */
     private val webdav: Uri? get() = StorageAddress.webDav(url)
 
@@ -260,6 +268,7 @@ internal class StorageForm(
             return
         }
         val a = address ?: return
+        ftp = ftpSecurity
         host = a.host
         a.port?.let { port = it.toString() }
         if (a.share.isNotEmpty()) share = a.share
@@ -277,7 +286,7 @@ internal class StorageForm(
      * connexion (ce test, sinon celle du stockage enregistré à la même adresse) s'est faite sans chiffrement.
      */
     fun unencrypted(existing: Storage?): Boolean = when (type) {
-        StorageType.FTP -> ftp == FtpSecurity.None
+        StorageType.FTP -> ftpSecurity == FtpSecurity.None
         StorageType.WEBDAV -> webdav.isPlainHttp
         // Invité (sans utilisateur) : dit après un test réussi ou pour le stockage enregistré, pas sur un formulaire
         // qu'on commence à peine à remplir.
@@ -314,7 +323,7 @@ internal class StorageForm(
             },
             secure = when (type) {
                 StorageType.WEBDAV -> !uri.isPlainHttp
-                StorageType.FTP -> ftp != FtpSecurity.None
+                StorageType.FTP -> ftpSecurity != FtpSecurity.None
                 else -> false
             },
             // Sans utilisateur, connexion anonyme (FTP, SMB invité, WebDAV public) ; SFTP demande toujours un compte.
@@ -324,7 +333,7 @@ internal class StorageForm(
                 else -> StorageAuth.Password
             },
             domain = domain.takeIf { type == StorageType.SMB && it.isNotBlank() },
-            implicitTls = type == StorageType.FTP && ftp == FtpSecurity.Implicit,
+            implicitTls = type == StorageType.FTP && ftpSecurity == FtpSecurity.Implicit,
             passiveMode = passive,
             pinnedFingerprint = pinnedFingerprint,
             offlineSince = existing?.offlineSince?.takeIf { sameTarget },

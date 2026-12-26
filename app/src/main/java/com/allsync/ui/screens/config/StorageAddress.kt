@@ -6,9 +6,10 @@ import com.allsync.data.model.StorageType
 
 /**
  * L'adresse d'un serveur SMB, SFTP ou FTP telle qu'on la tape ou la colle, décomposée : « nas.local », « nas:445 »,
- * « smb://nas/photos », « \\NAS\photos ». [port] et [share] (SMB) sont ceux qu'elle contient, null ou vide sinon.
+ * « smb://nas/photos », « \\NAS\photos ». [port] et [share] (SMB) sont ceux qu'elle contient, null ou vide sinon ;
+ * [tls] : elle demande un FTP chiffré (« ftps:// »).
  */
-internal data class StorageAddress(val host: String, val port: Int? = null, val share: String = "") {
+internal data class StorageAddress(val host: String, val port: Int? = null, val share: String = "", val tls: Boolean = false) {
     companion object {
         private val WithScheme = Regex("^([a-z][a-z0-9+.-]*)://(.*)$", RegexOption.IGNORE_CASE)
         private val Bracketed = Regex("^(\\[[^]]+])(?::(\\d*))?$")
@@ -30,7 +31,8 @@ internal data class StorageAddress(val host: String, val port: Int? = null, val 
             if (!isHost(host)) return null
             val number = if (port.isEmpty()) null else port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
             val share = if (type == StorageType.SMB) rest.substringAfter('/', "").trim('/') else ""
-            return if (known) StorageAddress(host, number, share) else StorageAddress(host)
+            val tls = type == StorageType.FTP && scheme?.groupValues?.get(1)?.lowercase() in setOf("ftps", "ftpes")
+            return if (known) StorageAddress(host, number, share, tls) else StorageAddress(host)
         }
 
         /**

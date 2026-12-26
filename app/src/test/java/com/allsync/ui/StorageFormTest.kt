@@ -258,6 +258,24 @@ class StorageFormTest {
         assertEquals("NAS" to "photos", form.host to form.share)
     }
 
+    /** « ftps:// » enlevé de l'adresse, le mot de passe partirait en clair si le chiffrement n'était pas repris. */
+    @Test
+    fun `une adresse ftps collee reste chiffree`() {
+        for (scheme in listOf("ftps", "FTPES")) {
+            val s = saved(StorageType.FTP, "$scheme://box.local/dossier")
+            assertEquals(scheme, listOf("box.local", 21, true, false), listOf(s.host, s.port, s.secure, s.implicitTls))
+        }
+        val implicit = saved(StorageType.FTP, "ftps://box.local:990")
+        assertEquals(listOf(990, true, true), listOf(implicit.port, implicit.secure, implicit.implicitTls))
+        assertFalse(saved(StorageType.FTP, "ftp://box.local").secure)
+
+        val form = StorageForm.new(StorageType.FTP, null, names)
+        form.updateHost("ftps://box.local")
+        assertFalse(form.unencrypted(null))
+        form.tidyAddress()
+        assertEquals(FtpSecurity.Explicit, form.ftp)
+    }
+
     @Test
     fun `une adresse WebDAV sans https est completee, http reste http`() {
         val cloud = saved(StorageType.WEBDAV, "cloud.exemple.fr/remote.php/dav/files/moi")
