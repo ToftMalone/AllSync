@@ -3,6 +3,7 @@ package com.allsync.sync
 import androidx.room3.withWriteTransaction
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictEntity
+import com.allsync.data.db.DELETIONS_APPROVED
 import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.JobEntity
@@ -961,8 +962,6 @@ class DefaultSyncEngine(
         /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
         private var planWritten = false
         private var incompletePlan = false
-        /** Cette exécution, confirmée depuis l'Analyse, a levé [DELETIONS_TO_REVIEW]. */
-        private var reviewLifted = false
         /** Lignes de l'exécution reprise qui avaient un temporaire, par (action, chemin). */
         private var resumeTemps: Map<Pair<String, String>, RunItemEntity> = emptyMap()
 
@@ -1129,10 +1128,7 @@ class DefaultSyncEngine(
                 return failed(e.failure)
             }
             // Vues et voulues : si cette synchro est coupée, la suivante peut les finir sans les redemander.
-            if (confirmed && firstDeletions(plan) != null) {
-                db.jobs().setLastSuccessAt(jobId, clock())
-                reviewLifted = true
-            }
+            if (confirmed && firstDeletions(plan) != null) db.jobs().setLastSuccessAt(jobId, DELETIONS_APPROVED)
             applyStates(plan, srcHashes, dstHashes)
             val work = plan.actions.filter {
                 it.type != ActionType.RecordState && it.type != ActionType.ForgetState && it.type != ActionType.Conflict
@@ -2452,7 +2448,9 @@ class DefaultSyncEngine(
             db.runs().upsert(run)
             if (state == RunState.Cancelled) db.runs().pruneItems(run.id)
             // « Arrêter » pendant ces suppressions : celles qui restent ne se feront pas toutes seules à la synchro suivante.
-            if (state == RunState.Cancelled && reviewLifted) db.jobs().setLastSuccessAt(jobId, DELETIONS_TO_REVIEW)
+            if (state == RunState.Cancelled && db.jobs().get(jobId)?.lastSuccessAt == DELETIONS_APPROVED) {
+                db.jobs().setLastSuccessAt(jobId, DELETIONS_TO_REVIEW)
+            }
         }
     }
 

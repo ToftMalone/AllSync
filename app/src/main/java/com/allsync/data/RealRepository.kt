@@ -5,6 +5,7 @@ import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictDao
+import com.allsync.data.db.DELETIONS_APPROVED
 import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.StorageEntity
 import com.allsync.data.db.endpointsDiffer
@@ -311,7 +312,11 @@ class RealRepository(
         db.fileStates().clear(jobId)
         db.conflicts().clear(jobId)
         // « … puis supprimer » n'a pas d'état : sans ça, son nouveau dossier serait dit introuvable au lieu d'être créé.
-        db.jobs().setLastSuccessAt(jobId, null)
+        // Des suppressions encore à montrer le restent : l'état oublié, la méthode les ferait toutes à la première synchro.
+        val job = db.jobs().get(jobId) ?: return
+        val toReview = job.lastSuccessAt.let { it == DELETIONS_TO_REVIEW || it == DELETIONS_APPROVED } &&
+            !job.toModel().method.deletesAfterTransfer
+        db.jobs().setLastSuccessAt(jobId, if (toReview) DELETIONS_TO_REVIEW else null)
     }
 
     /** Oublie l'analyse du job, finie ou en cours. */
@@ -455,7 +460,10 @@ class RealRepository(
                 // arrêtée avant l'écriture (sinon le moteur la finirait en échec) et n'est pas relancée.
                 if (changed) stopThenReload()
                 val nowDeletes = existing.toModel().method != job.method && job.method.canDelete
-                val hasRun = entity.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
+                // Une adresse de stockage changée efface l'état et la dernière réussite, pas la dernière exécution.
+                // « … puis supprimer » n'en a que faire : il ne supprime que ce qu'il vient de copier.
+                val hasRun = entity.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty() ||
+                    entity.lastRunId != null && !job.method.deletesAfterTransfer
                 dao.upsert(if (nowDeletes && hasRun) entity.copy(lastSuccessAt = DELETIONS_TO_REVIEW) else entity)
                 // L'analyse non plus ne dit plus ce que la synchro ferait.
                 if (changed) dropAnalysis(entity.id)

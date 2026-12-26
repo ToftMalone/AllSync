@@ -22,6 +22,12 @@ import androidx.room3.PrimaryKey
  */
 const val DELETIONS_TO_REVIEW = 0L
 
+/**
+ * [JobEntity.lastSuccessAt] tant que la synchro confirmée depuis l'Analyse n'est pas finie : coupée, elle se reprend sans
+ * redemander ; arrêtée par l'utilisateur, même après une reprise, elle redevient [DELETIONS_TO_REVIEW].
+ */
+const val DELETIONS_APPROVED = 1L
+
 /** Un stockage (téléphone ou serveur). Aucun secret ici : ils sont dans le coffre (secrets/). */
 @Entity(tableName = "storages")
 data class StorageEntity(
@@ -102,7 +108,7 @@ data class JobEntity(
     @ColumnInfo(name = "last_run_at") val lastRunAt: Long? = null,
     /**
      * Fin de la dernière synchro allée au bout, null si aucune depuis la création du job ou le changement d'un de ses
-     * dossiers (premier passage : le dossier qui reçoit peut être créé), ou [DELETIONS_TO_REVIEW].
+     * dossiers (premier passage : le dossier qui reçoit peut être créé), ou [DELETIONS_TO_REVIEW], [DELETIONS_APPROVED].
      */
     @ColumnInfo(name = "last_success_at") val lastSuccessAt: Long? = null,
     /** Prochaine synchro planifiée, calculée par le planificateur. */

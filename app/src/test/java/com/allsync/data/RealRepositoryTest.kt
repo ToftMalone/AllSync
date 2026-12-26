@@ -781,6 +781,54 @@ class RealRepositoryTest {
         }
     }
 
+    /** Autre adresse pour le même NAS : l'état est oublié, pas la promesse de montrer les suppressions, dans les deux ordres. */
+    @Test
+    fun `methode changee et adresse du stockage changee - les suppressions restent a montrer`() = runBlocking {
+        for (methodFirst in listOf(true, false)) {
+            val jobId = savedThenEmptied()
+            nasFiles.write("/Photos/neuf.jpg", "N") // des deux côtés : la garde « tout un côté » ne suffirait pas
+            suspend fun move() {
+                val nas = db.storages().get(db.jobs().get(jobId)!!.remoteStorageId)!!.toModel()
+                repo.saveStorage(nas.copy(host = nas.host + "2"))
+            }
+            if (!methodFirst) move()
+            setMethod(jobId, SyncMethod.SendMirror)
+            if (methodFirst) move()
+            val out = sync(jobId)
+            assertTrue("methodFirst=$methodFirst $out", out.failure.needsDeletionReview)
+            assertEquals(3, saved())
+            repo.deleteJob(jobId)
+            nasFiles.files.clear()
+            phoneFiles.files.clear()
+        }
+    }
+
+    @Test
+    fun `methode changee, suppressions confirmees, coupees, reprises puis arretees - le reste est redemande`() = runBlocking {
+        val jobId = savedThenEmptied()
+        setMethod(jobId, SyncMethod.SendMirror)
+        suspend fun cut(request: SyncRequest, reason: StopReason, after: Int) {
+            val control = RunControl()
+            coroutineScope {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    val me = coroutineContext.job
+                    engine.run(request, control) { p ->
+                        if (saved() == after) {
+                            control.requestStop(reason)
+                            me.cancel()
+                        }
+                    }
+                }
+            }
+        }
+        cut(SyncRequest(jobId, RunTrigger.Manual, engine.analyze(jobId).copy(deletionsConfirmed = true)), StopReason.entries.first { it != StopReason.User }, after = 2)
+        assertEquals(2, saved())
+        cut(SyncRequest(jobId, RunTrigger.Resume), StopReason.User, after = 1)
+        assertEquals(1, saved())
+        assertTrue(sync(jobId).failure.needsDeletionReview)
+        assertEquals(1, saved())
+    }
+
     @Test
     fun `methode changee pendant la fin d'une synchro - la suppression reste a montrer`() = runBlocking {
         val jobId = savedThenEmptied()

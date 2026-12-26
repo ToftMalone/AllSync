@@ -460,7 +460,10 @@ l'utilisateur relance après vérification) :
   seraient supprimés d'un coup. Avec `last_success_at` = 0 (§3.2), la moindre suppression arrête la synchro comme une
   suppression massive (même échec, même passage par l'Analyse). Levé par une synchro confirmée depuis une Analyse qui
   montrait des suppressions, ou finie sans suppression et sans rien d'illisible ou d'inconnu (`SyncPlan.incomplete`) ;
-  ensuite, les suppressions sont ordinaires. Remis si l'utilisateur arrête la synchro confirmée (pas si le système la coupe).
+  ensuite, les suppressions sont ordinaires. Tant que la synchro
+  confirmée n'est pas finie, `last_success_at` = 1 (`DELETIONS_APPROVED`) : coupée par le système, elle se reprend sans
+  redemander ; arrêtée par l'utilisateur, même après une reprise, la revue revient. Un changement d'adresse ou de dossier
+  garde la revue à faire.
 - **Côté vidé** (décidé le 22/12/2026) : liste vide d'un côté, lue sans erreur, alors que l'état en connaît > 0 fichiers.
   « Envoyer uniquement » avec un téléphone vidé : rien n'est copié ni supprimé, la synchro réussit et l'état est gardé. Dans
   tous les autres cas (autre méthode, côté qui reçoit, les deux) : `FolderEmptied`, rien n'est touché ; l'Analyse montre
