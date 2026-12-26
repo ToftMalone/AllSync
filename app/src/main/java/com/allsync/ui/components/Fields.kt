@@ -28,8 +28,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -68,6 +66,9 @@ fun FieldLabel(text: String, modifier: Modifier = Modifier) {
  * repos, bord 2 dp `primary` quand il a le focus (fondu de 200 ms), libellé [label] au-dessus. [trailing] se place
  * au bout du champ, dans une zone de 48 dp à 4 dp du bord (l'œil du mot de passe). [containerColor] : un autre fond
  * quand le champ est posé sur `surfaceContainerHigh` (dans un dialogue).
+ *
+ * Le libellé est dans le champ (comme ceux de Material) et non dans sa `contentDescription`, qui prendrait la place du
+ * texte saisi : TalkBack dit les deux, et le libellé seul quand le champ est vide.
  */
 @Composable
 fun FilledField(
@@ -92,24 +93,21 @@ fun FilledField(
         tween(200, easing = Motion.Emphasized), label = "fieldEdge",
     )
     val style = rf(size.textSize, size.textSize + 6, size.textWeight).copy(color = cs.onSurface)
-    Column(modifier) {
-        if (label != null) FieldLabel(label, Modifier.padding(bottom = size.labelGap))
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(size.height)
-                .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
-            enabled = enabled,
-            textStyle = style,
-            singleLine = true,
-            keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions,
-            visualTransformation = visualTransformation,
-            interactionSource = interaction,
-            cursorBrush = SolidColor(cs.primary),
-            decorationBox = { inner ->
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
+        textStyle = style,
+        singleLine = true,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        visualTransformation = visualTransformation,
+        interactionSource = interaction,
+        cursorBrush = SolidColor(cs.primary),
+        decorationBox = { inner ->
+            Column {
+                if (label != null) FieldLabel(label, Modifier.padding(bottom = size.labelGap))
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -133,9 +131,9 @@ fun FilledField(
                         Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) { trailing() }
                     }
                 }
-            },
-        )
-    }
+            }
+        },
+    )
 }
 
 /**
