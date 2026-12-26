@@ -802,7 +802,8 @@ Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` �
   - Le prochain passage et le dernier déjà parti sont écrits sur le téléphone (`DailySlots`). Alarme reposée au démarrage
     du téléphone et de l'app, au retour dans l'app, après une mise à jour, un changement d'heure ou de fuseau, et par
     l'entretien quotidien. Un passage manqué (téléphone éteint, app arrêtée de force) part une fois, quel que soit le
-    nombre de jours ; un passage qui attend encore ses contraintes le lendemain vaut pour les deux.
+    nombre de jours ; un passage qui attend encore ses contraintes le lendemain vaut pour les deux
+    (il part même si celui de la veille a été fini entre-temps).
   - Un seul passage par date : à 02:30, 03:30 le jour où l'heure saute, la première des deux quand elle se répète.
   - Une synchro manuelle ne remplace pas celle du jour ; si elle tourne encore à l'heure dite, celle du jour réessaie
     ensuite (5, 10, 20 min…). Coupée par Android puis finie par une reprise, celle du jour ne repart pas.

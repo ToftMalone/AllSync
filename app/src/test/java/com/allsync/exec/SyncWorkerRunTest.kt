@@ -397,6 +397,31 @@ class SyncWorkerRunTest {
     }
 
     @Test
+    fun a_daily_sync_still_waiting_at_the_next_slot_runs_for_it() = runBlocking {
+        db.jobs().upsert(db.jobs().get(jobId)!!.copy(scheduled = true, dailyAt = 180, onNewFile = false, chargingOnly = true))
+        val scheduler = app.container.scheduler as WorkSyncScheduler
+        val slots = DailySlots(app)
+        val today = System.currentTimeMillis() - 3_600_000L
+        val yesterday = today - 86_400_000L
+        // Hier : la synchro attend la charge ; une reprise a fini entre-temps celle qui avait commencé à l'heure.
+        slots.put(jobId, DailySlot(180, next = yesterday))
+        scheduler.rescheduleDaily(jobId)
+        val waiting = infos(WorkSyncScheduler.dailyName(jobId)).single()
+        val run = db.runs().insert(
+            RunEntity(jobId = jobId, trigger = "Scheduled", state = "Success", startedAt = yesterday, endedAt = yesterday + 1),
+        )
+        db.jobs().setLastRun(jobId, run, yesterday + 1, null)
+        // Aujourd'hui : l'heure arrive, le même travail attend toujours.
+        slots.put(jobId, slots.get(jobId)!!.copy(next = today))
+        scheduler.rescheduleDaily(jobId)
+        assertEquals(waiting.id, infos(WorkSyncScheduler.dailyName(jobId)).single().id)
+
+        WorkManagerTestInitHelper.getTestDriver(app)!!.setAllConstraintsMet(waiting.id)
+        waitUntil { infos(WorkSyncScheduler.dailyName(jobId)).single().state.isFinished }
+        assertEquals(listOf(RunTrigger.Scheduled), runs)
+    }
+
+    @Test
     fun the_daily_sync_waits_for_a_running_one_instead_of_being_lost() = runBlocking {
         db.jobs().upsert(db.jobs().get(jobId)!!.copy(scheduled = true, dailyAt = 180))
         val end = CompletableDeferred<Unit>()

@@ -94,7 +94,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         // À heure fixe, coupée par le système puis finie par une reprise : une seule synchro par passage.
         if (trigger == RunTrigger.Scheduled && entity.dailyAt != null && !c.registry.isRunning(jobId) &&
-            alreadyDone(c.database, entity.lastRunId, slotAt = inputData.getLong(KEY_AT, 0))
+            alreadyDone(
+                c.database, entity.lastRunId,
+                // Le travail a pu attendre la charge ou le Wi-Fi jusqu'au passage suivant, confié à lui aussi.
+                slotAt = maxOf(inputData.getLong(KEY_AT, 0), scheduler?.lastDailySlot(jobId) ?: 0),
+            )
         ) {
             runCatching { scheduler?.refreshNextRun(jobId) }
             return Result.success()

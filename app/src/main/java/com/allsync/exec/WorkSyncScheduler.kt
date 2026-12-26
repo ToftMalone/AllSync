@@ -265,6 +265,9 @@ class WorkSyncScheduler(
         .addTag(TAG)
         .addTag(slotTag(slot))
 
+    /** Le dernier passage à heure fixe arrivé : un travail qui attendait encore celui d'avant vaut aussi pour lui. */
+    internal fun lastDailySlot(jobId: Long): Long? = slots.get(jobId)?.last
+
     private fun forgetDaily(jobId: Long) {
         alarms.cancel(jobId)
         slots.remove(jobId)
