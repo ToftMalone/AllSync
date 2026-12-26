@@ -10,7 +10,7 @@
 
     <!-- composants-contenu : badges, cartes de job, source/destination, listes, tuiles, conflits, avancement -->
     <string name="contenu_job_running">En cours · %1$d %%</string>
-    <string name="contenu_job_paused">En pause · %1$d %%</string>
+    <string name="contenu_job_paused">En pause · %1$d %%</string>
     <string name="contenu_percent">%1$d %%</string>
     <string name="contenu_separator">" · "</string>
     <plurals name="contenu_conflicts">
