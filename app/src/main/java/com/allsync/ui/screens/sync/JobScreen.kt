@@ -265,7 +265,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     if (confirmDelete) {
         ConfirmDialog(
             title = stringResource(R.string.sync_delete_title, job.name),
-            text = stringResource(R.string.sync_delete_text),
+            text = stringResource(if (job.options.encrypt) R.string.sync_delete_text_encrypted else R.string.sync_delete_text),
             confirm = stringResource(R.string.sync_menu_delete),
             onConfirm = {
                 nav.back()

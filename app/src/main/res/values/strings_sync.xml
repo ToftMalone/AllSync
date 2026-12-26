@@ -146,6 +146,7 @@
     <string name="sync_duplicate_password_refused">Job non dupliqué\u202F: le téléphone n’a pas pu enregistrer son mot de passe de chiffrement. Réessaie.</string>
     <string name="sync_delete_title">Supprimer «\u00A0%1$s\u00A0»\u202F?</string>
     <string name="sync_delete_text">Le job est retiré d’AllSync. Les fichiers déjà synchronisés restent en place.</string>
+    <string name="sync_delete_text_encrypted">Le job et son mot de passe de chiffrement sont retirés d’AllSync. Les fichiers du stockage restent chiffrés\u202F: garde ce mot de passe pour les relire.</string>
 
     <!-- Analyse -->
     <string name="sync_analysis_title">Analyse · %1$s</string>
