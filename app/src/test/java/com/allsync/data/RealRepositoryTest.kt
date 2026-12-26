@@ -12,6 +12,7 @@ import com.allsync.data.config.ConfigTransfer
 import com.allsync.data.config.ImportResult
 import com.allsync.data.db.AllSyncDatabase
 import com.allsync.data.db.ConflictEntity
+import com.allsync.data.db.DELETIONS_TO_REVIEW
 import com.allsync.data.db.FileStateEntity
 import com.allsync.data.db.RunEntity
 import com.allsync.data.db.toEpochMs
@@ -42,6 +43,8 @@ import com.allsync.storage.StorageClientFactory
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StorageSecret
+import com.allsync.storage.crypt.CryptKeys
+import com.allsync.storage.crypt.CryptStorageClient
 import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.RunControl
 import com.allsync.sync.RunState
@@ -1187,8 +1190,84 @@ class RealRepositoryTest {
         assertEquals("un nouveau", kept(id))
         assertTrue(db.fileStates().forJob(id).isEmpty())
         // Mal retapé puis corrigé : pas de dossier à changer, rien n'a été copié avec le faux.
+        put("le bon", "/Coffre 2")
         edit(id, typed("le bon"))
         assertEquals("le bon", kept(id))
+    }
+
+    /** Un fichier chiffré avec [password] dans le dossier distant [folder]. */
+    private suspend fun put(password: String, folder: String = "/Coffre") {
+        nasFiles.client().mkdirs(folder)
+        CryptStorageClient(nasFiles.client(), folder, CryptKeys.derive(password.toCharArray())).upload("$folder/a.jpg", "photo".byteInputStream(), 5)
+    }
+
+    /** Changer de mot de passe est refusé, et l'ancien reste dans le coffre. */
+    private suspend fun assertPasswordKept(id: Long, unverified: Boolean = false) {
+        val e = runCatching { edit(id, typed("un nouveau")) }.exceptionOrNull()
+        assertTrue("$e", e is EncryptedFolderChangeException)
+        assertEquals(unverified, (e as EncryptedFolderChangeException).unverified)
+        assertEquals("mot de passe", kept(id))
+    }
+
+    @Test
+    fun `changer de mot de passe - jamais sur des fichiers chiffres, meme quand l'etat du job est oublie`() = runBlocking {
+        val id = encryptedJob()
+        put("mot de passe")
+        // 1. L'adresse du NAS a changé.
+        synced(id)
+        val nas = db.storages().get(db.jobs().get(id)!!.remoteStorageId)!!.toModel()
+        repo.saveStorage(nas.copy(host = "192.168.1.9"))
+        assertNull(db.jobs().get(id)!!.lastSuccessAt)
+        assertPasswordKept(id)
+        // 2. Le dossier du téléphone a changé.
+        synced(id)
+        edit(id) { it.copy(local = it.local.copy(path = "/Autres photos")) }
+        assertTrue(db.fileStates().forJob(id).isEmpty())
+        assertPasswordKept(id)
+        // 3. « Envoyer puis supprimer », coupé à sa première synchro : aucun état.
+        edit(id) { it.copy(method = SyncMethod.SendThenDelete) }
+        db.runs().insert(RunEntity(jobId = id, trigger = "Manual", state = "Interrupted", startedAt = 1, sent = 500))
+        assertPasswordKept(id)
+        // 4. La méthode supprime maintenant, ses suppressions sont à revoir.
+        db.jobs().setLastSuccessAt(id, DELETIONS_TO_REVIEW)
+        assertPasswordKept(id)
+        // Un autre dossier : accepté.
+        edit(id, typed("un nouveau")) { it.copy(remote = it.remote.copy(path = "/Coffre 2")) }
+        assertEquals("un nouveau", kept(id))
+    }
+
+    @Test
+    fun `changer de mot de passe - garde si le dossier ne peut pas etre relu`() = runBlocking {
+        val id = encryptedJob()
+        connectError = StorageError.Unreachable("nas")
+        assertPasswordKept(id, unverified = true)
+        connectError = null
+        // Une synchro a pu écrire, et le dossier n'est plus là : disque débranché.
+        val run = db.runs().insert(RunEntity(jobId = id, trigger = "Manual", state = "Failed", startedAt = 1, doneFiles = 3))
+        assertPasswordKept(id, unverified = true)
+        nasFiles.client().mkdirs("/Coffre")
+        assertPasswordKept(id, unverified = true)
+        // Échouée avant le premier fichier, elle n'a rien écrit : une faute de frappe se corrige.
+        db.runs().upsert(db.runs().get(run)!!.copy(doneFiles = 0))
+        edit(id, typed("un nouveau"))
+        assertEquals("un nouveau", kept(id))
+    }
+
+    @Test
+    fun `changer de mot de passe - refuse si une synchro commencee pendant la verification a rempli le dossier`() = runBlocking {
+        val id = encryptedJob()
+        waitUntil { db.storages().get(db.jobs().get(id)!!.remoteStorageId)!!.status == "Online" }
+        put("ni l'un ni l'autre")
+        runGate = CompletableDeferred()
+        beforeRunEnds = { put("mot de passe") }
+        connectGate = {
+            if (!runStarted) {
+                repo.startSync(id)
+                waitUntil { runStarted }
+            }
+        }
+        assertPasswordKept(id)
+        assertTrue(runStarted)
     }
 
     @Test

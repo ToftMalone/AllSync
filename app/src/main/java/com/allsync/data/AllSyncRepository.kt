@@ -175,6 +175,7 @@ class EncryptionPasswordNotSavedException(cause: Throwable) : Exception("mot de 
 
 /**
  * Le chiffrement du job change alors que son dossier distant contient déjà des fichiers faits autrement : il faut un autre
- * dossier distant, qui ne contienne pas l'ancien et n'y soit pas. Rien n'est enregistré.
+ * dossier distant, qui ne contienne pas l'ancien et n'y soit pas. Rien n'est enregistré. [unverified] : on n'a pas pu
+ * voir si le dossier a des fichiers de l'ancien mot de passe ; il suffit peut-être de réessayer quand le stockage répond.
  */
-class EncryptedFolderChangeException : Exception("chiffrement changé dans le même dossier distant")
+class EncryptedFolderChangeException(val unverified: Boolean = false) : Exception("chiffrement changé dans le même dossier distant")

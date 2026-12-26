@@ -185,6 +185,13 @@ class ScreenBench {
             "analyseRenommages", "termineRenommages", "historiqueRenommages" -> ::renames
             "termineEchec" -> { fake -> photosFailed(fake, RunFailure.AuthRejected(FakeIds.NAS)) }
             "termineChiffrementIllisible" -> { fake -> photosFailed(fake, RunFailure.Unexpected(RunFailure.ENCRYPTED_FOLDER_UNREADABLE)) }
+            "termineDossierChiffre" -> { fake -> photosFailed(fake, RunFailure.Unexpected(RunFailure.FOLDER_ENCRYPTED)) }
+            "nouveau3DossierAVerifier" -> { fake ->
+                object : AllSyncRepository by fake {
+                    override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long =
+                        if (encryptionPassword == null) fake.saveJob(job) else throw EncryptedFolderChangeException(unverified = true)
+                }
+            }
             "nouveau3AutreDossier" -> { fake ->
                 object : AllSyncRepository by fake {
                     override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long =
@@ -620,6 +627,27 @@ class ScreenBench {
         vm.editJob(FakeIds.JOB_PHOTOS, 3)
         vm.updateDraft { it.copy(options = it.options.copy(encrypt = false)) }
         shell("Nouveau3-autre-dossier", dialog = true, interact = { rule.onNodeWithText("Enregistrer").performClick() })
+    }
+
+    /** « Enregistrer » refusé : le dossier n'a pas pu être relu avec l'ancien mot de passe. */
+    @Test fun nouveau3DossierAVerifier() {
+        encryptPhotos(missing = false)
+        vm.editJob(FakeIds.JOB_PHOTOS, 3)
+        vm.updateDraft { it.copy(encryptionPassword = StorageSecret.Password("un nouveau".toCharArray())) }
+        shell("Nouveau3-dossier-a-verifier", dialog = true, interact = { rule.onNodeWithText("Enregistrer").performClick() })
+    }
+
+    /** Une synchro refusée : le job n'est pas chiffré, son dossier distant l'est. */
+    @Test fun termineDossierChiffre() = shell("Termine-dossier-chiffre") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+
+    /** « Supprimer » un job chiffré : le mot de passe part avec lui. */
+    @Test fun jobChiffreSupprimer() {
+        encryptPhotos(missing = false)
+        shell("Job-chiffre-supprimer", dialog = true, interact = {
+            rule.onNodeWithContentDescription("Plus d’options").performClick()
+            pass(1_000)
+            rule.onNodeWithText("Supprimer").performClick()
+        }) { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
     }
 
     private fun encryptPhotos(missing: Boolean) {

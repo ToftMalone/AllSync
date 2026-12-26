@@ -526,12 +526,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hideDraftPasswordRefused() { _draftPasswordRefused.value = false }
 
-    private val _draftNeedsFolder = MutableStateFlow(false)
+    private val _draftNeedsFolder = MutableStateFlow<EncryptedFolderChangeException?>(null)
 
     /** Le brouillon n'a pas été enregistré : son chiffrement change, il lui faut un autre dossier distant. */
-    val draftNeedsFolder: StateFlow<Boolean> = _draftNeedsFolder.asStateFlow()
+    val draftNeedsFolder: StateFlow<EncryptedFolderChangeException?> = _draftNeedsFolder.asStateFlow()
 
-    fun hideDraftNeedsFolder() { _draftNeedsFolder.value = false }
+    fun hideDraftNeedsFolder() { _draftNeedsFolder.value = null }
 
     private val _draftOverlap = MutableStateFlow<Pair<JobDraft, List<JobOverlap>>?>(null)
 
@@ -593,7 +593,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: EncryptionPasswordNotSavedException) {
                 _draftPasswordRefused.value = true
             } catch (e: EncryptedFolderChangeException) {
-                _draftNeedsFolder.value = true
+                _draftNeedsFolder.value = e
             } catch (e: Exception) {
                 _draftSaveFailed.value = true
             } finally {

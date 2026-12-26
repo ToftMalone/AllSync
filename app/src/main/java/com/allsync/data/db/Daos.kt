@@ -167,6 +167,14 @@ interface RunDao {
     @Query("SELECT * FROM runs WHERE id = :id")
     suspend fun get(id: Long): RunEntity?
 
+    /** Une exécution du job a pu écrire : toutes, sauf les échecs qui n'ont fini aucun fichier. */
+    @Query("SELECT EXISTS(SELECT 1 FROM runs WHERE job_id = :jobId AND (state != 'Failed' OR done_files > 0))")
+    suspend fun mayHaveWritten(jobId: Long): Boolean
+
+    /** La dernière exécution commencée du job, quel que soit son état. */
+    @Query("SELECT MAX(id) FROM runs WHERE job_id = :jobId")
+    suspend fun lastStarted(jobId: Long): Long?
+
     /** Fin de la dernière exécution du job réussie sans erreur ni conflit. */
     @Query("SELECT MAX(ended_at) FROM runs WHERE job_id = :jobId AND state = 'Success'")
     suspend fun lastSuccessAt(jobId: Long): Long?

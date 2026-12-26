@@ -51,6 +51,8 @@ import com.allsync.exec.SyncLauncher
 import com.allsync.exec.SyncScheduler
 import com.allsync.secrets.SecretStore
 import com.allsync.storage.StorageClientFactory
+import com.allsync.storage.crypt.CryptKeys
+import com.allsync.storage.crypt.CryptStorageClient
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
@@ -501,8 +503,9 @@ class RealRepository(
      *
      * Règle (docs/spec/etape2.md §4.6) : désactiver le chiffrement demande toujours un autre dossier, sinon les fichiers
      * chiffrés seraient copiés tels quels sur le téléphone. L'activer ou changer de mot de passe en demande un autre si le
-     * job a déjà synchronisé dans celui-ci. Retaper un mot de passe absent du coffre n'en demande jamais : s'il est faux,
-     * le moteur refuse le dossier sans rien toucher.
+     * job a déjà synchronisé dans celui-ci. Le coffre a la seule copie de l'ancien mot de passe : il n'est remplacé
+     * qu'après avoir relu le dossier et vu qu'il n'ouvre rien ([opensWithOldPassword]). Retaper un mot de passe absent du
+     * coffre n'en demande jamais : s'il est faux, le moteur refuse le dossier sans rien toucher.
      */
     private suspend fun encryptionChanges(existing: JobEntity, entity: JobEntity, password: StorageSecret.Password?): Boolean {
         if (!existing.encrypt && !entity.encrypt) return false
@@ -512,7 +515,34 @@ class RealRepository(
         if (!sameRules && existing.remoteStorageId == entity.remoteStorageId &&
             foldersMeet(existing.remotePath, entity.remotePath) && (!entity.encrypt || hasSynced(existing))
         ) throw EncryptedFolderChangeException()
+        if (!sameRules && old != null && existing.remoteStorageId == entity.remoteStorageId &&
+            foldersMeet(existing.remotePath, entity.remotePath) && opensWithOldPassword(existing, old)
+        ) throw EncryptedFolderChangeException()
         return changed || existing.encrypt != entity.encrypt
+    }
+
+    /**
+     * Le dossier distant de [job] contient des noms chiffrés avec [old], son mot de passe d'avant. L'état du job ne suffit pas
+     * à le savoir : une adresse ou un dossier local changé l'efface, et « … puis supprimer » n'en garde pas. Dossier qui ne
+     * se lit pas, ou vide alors que le job a pu y écrire (disque débranché) : [EncryptedFolderChangeException.unverified].
+     */
+    private suspend fun opensWithOldPassword(job: JobEntity, old: StorageSecret.Password): Boolean {
+        if (registry.isRunning(job.id) || registry.isPaused(job.id)) return true // elle écrit avec lui
+        val storage = db.storages().get(job.remoteStorageId)?.toModel() ?: return false
+        val found = try {
+            withContext(Dispatchers.IO) {
+                val keys = CryptKeys.derive(old.value)
+                CryptStorageClient(clients.create(storage), job.remotePath, keys).use { it.holdsReadableNames() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw EncryptedFolderChangeException(unverified = true)
+        }
+        if (found != null) return found
+        val forgottenRun = job.lastRunId?.let { db.runs().get(it) == null } ?: false // historique effacé
+        if (forgottenRun || db.runs().mayHaveWritten(job.id)) throw EncryptedFolderChangeException(unverified = true)
+        return false
     }
 
     /** L'un des deux dossiers est l'autre, ou le contient. */
@@ -575,6 +605,7 @@ class RealRepository(
         var entity = valid.toEntity(existing, dao.nextPosition(), nowMs())
         // Un job ne devient jamais chiffré sans mot de passe : il ne pourrait pas tourner.
         require(!entity.encrypt || existing?.encrypt == true || password != null || !passwordRequired) { "mot de passe de chiffrement absent" }
+        val lastStarted = db.runs().lastStarted(job.id)
         val encryptionChanged = existing != null && encryptionChanges(existing, entity, password)
         val id = if (existing == null) {
             writeWithPassword(password) { dao.insert(entity.copy(id = 0)) }
@@ -588,6 +619,10 @@ class RealRepository(
                 // Autres dossiers, ou autre chiffrement : l'ancien état et les anciens conflits ne veulent plus rien dire.
                 // Une synchro en cours écrirait encore l'état d'avant : on l'arrête d'abord, puis on oublie tout.
                 stopThenReload()
+                // Une synchro a commencé entre-temps : elle a pu remplir le dossier avec l'ancien mot de passe.
+                if (encryptionChanged && db.runs().lastStarted(entity.id) != lastStarted) {
+                    encryptionChanges(dao.get(entity.id) ?: existing, entity, password)
+                }
                 // La signature des réglages ne dit rien du mot de passe : une synchro coupée se reprendrait avec l'autre.
                 if (encryptionChanged) engine.abandon(entity.id)
                 entity = valid.toEntity(dao.get(entity.id) ?: existing, entity.position, nowMs())

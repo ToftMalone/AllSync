@@ -55,7 +55,11 @@ son nom, et le serveur voit toujours le nombre de fichiers, leur taille et leur 
   fichiers du stockage illisibles pour toujours. Ceux du téléphone ne sont pas touchés.
 - **Pars d'un dossier distant vide.** Des fichiers déjà là ne sont pas chiffrés après coup. Si AllSync ne trouve que des
   fichiers qu'il ne sait pas déchiffrer, il s'arrête sans rien toucher.
-- Désactiver l'option, ou changer de mot de passe après une synchro, demande un autre dossier distant.
+- Désactiver l'option, ou changer de mot de passe après une synchro, demande un autre dossier distant. AllSync relit
+  d'abord le dossier : injoignable, l'ancien mot de passe est gardé.
+- Supprimer le job oublie aussi son mot de passe, les fichiers du stockage restent chiffrés.
+- Un nouveau job sans l'option s'arrête sur un dossier chiffré. Si des fichiers en clair y sont déjà mêlés, il n'est pas
+  reconnu.
 - Un nom de plus de 143 octets (143 lettres sans accent) est trop long une fois chiffré : le fichier est signalé et n'est
   pas copié. Un envoi coupé repart du début du fichier.
 

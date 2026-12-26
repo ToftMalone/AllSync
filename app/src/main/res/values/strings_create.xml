@@ -122,6 +122,8 @@
     <string name="create_encrypt_folder_title">Choisis un autre dossier distant</string>
     <string name="create_encrypt_folder_off">Le dossier %1$s contient des fichiers chiffrés. Sans le chiffrement, ils arriveraient illisibles sur le téléphone. Choisis un autre dossier, qui ne contienne pas celui-ci et n’y soit pas.</string>
     <string name="create_encrypt_folder_on">Le dossier %1$s contient déjà des fichiers de ce job, qui ne se liraient plus avec ce mot de passe. Choisis un dossier vide, qui ne contienne pas celui-ci et n’y soit pas.</string>
+    <string name="create_encrypt_folder_unverified_title">Dossier distant à vérifier</string>
+    <string name="create_encrypt_folder_unverified">AllSync ne retrouve pas les fichiers du dossier %1$s, qui ne se liraient plus sans l’ancien mot de passe. Vérifie que le stockage répond et réessaie, ou choisis un dossier vide, qui ne contienne pas celui-ci et n’y soit pas.</string>
     <string name="create_encrypt_folder_choose">Choisir un dossier</string>
     <string name="create_notify">Notifier à la fin</string>
     <string name="create_notify_never">Jamais</string>

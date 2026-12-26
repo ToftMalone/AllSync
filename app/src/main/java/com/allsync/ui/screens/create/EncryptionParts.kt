@@ -97,14 +97,20 @@ internal fun EncryptionDialogs(vm: MainViewModel, nav: Navigator, draft: JobDraf
         )
     }
     val needsFolder by vm.draftNeedsFolder.collectAsStateWithLifecycle()
-    if (needsFolder) {
+    needsFolder?.let { refusal ->
         AlertDialog(
             onDismissRequest = vm::hideDraftNeedsFolder,
-            title = { Text(stringResource(R.string.create_encrypt_folder_title)) },
+            title = {
+                Text(stringResource(if (refusal.unverified) R.string.create_encrypt_folder_unverified_title else R.string.create_encrypt_folder_title))
+            },
             text = {
                 Text(
                     stringResource(
-                        if (draft.options.encrypt) R.string.create_encrypt_folder_on else R.string.create_encrypt_folder_off,
+                        when {
+                            refusal.unverified -> R.string.create_encrypt_folder_unverified
+                            draft.options.encrypt -> R.string.create_encrypt_folder_on
+                            else -> R.string.create_encrypt_folder_off
+                        },
                         draft.editJobId?.let(vm.repository::job)?.remote?.path.orEmpty(),
                     ),
                     style = rf(14, 20),

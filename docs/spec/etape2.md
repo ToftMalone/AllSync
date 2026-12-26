@@ -346,14 +346,21 @@ copie), et un serveur qui échange deux fichiers entiers.
 **À l'ouverture**, avant toute lecture ou écriture (`checkFolder`) :
 | Dossier distant | Synchro et analyse |
 |---|---|
-| absent ou vide (`.DS_Store`, `@eaDir`, `Thumbs.db`… ne comptent pas) | normales |
+| absent ou vide (`.DS_Store`, `@eaDir`, `$RECYCLE.BIN`… ne comptent pas) | normales |
 | au moins un nom se déchiffre | normales ; les noms illisibles sont signalés, jamais pris pour absents, ni supprimés, ni copiés |
 | des éléments, aucun ne se déchiffre | échec `ENCRYPTED_FOLDER_UNREADABLE`, rien n'est touché |
 | mot de passe absent du coffre | échec `ENCRYPTION_PASSWORD_MISSING`, rien n'est touché |
 
+**Job non chiffré sur un dossier chiffré** (option oubliée après une réinstallation) : tant qu'il n'a ni état ni synchro
+réussie, si tous les noms à la racine sont de ceux que donne le chiffrement et que le premier fichier trouvé dessous (20
+dossiers ouverts au plus) commence par `RCLONE\0\0`, échec `FOLDER_ENCRYPTED`, rien n'est touché ; il mène aux options.
+Un dossier où du clair est déjà mêlé, ou un job qui a déjà synchronisé, n'est pas arrêté. Conséquence voulue : copier tel
+quel un dossier chiffré par rclone avec un job neuf sans l'option n'est pas possible.
+
 **Mot de passe** : 8 caractères au moins, tapé deux fois, pris tel quel (espaces compris). Dans le coffre (§8), par job ;
 jamais dans Room, un export, un journal ou l'état sauvegardé d'Android (la feuille le perd à une rotation). Le coffre le
-refuse : rien n'est enregistré, le job reste comme avant. « Dupliquer » le copie, « Supprimer » l'oublie. Un job importé
+refuse : rien n'est enregistré, le job reste comme avant. « Dupliquer » le copie, « Supprimer » l'oublie et le
+dit. Un job importé
 arrive en pause sans lui : `Job.encryptionPasswordMissing`, bandeau sur le Détail, « Mot de passe à saisir » dans ses
 options ; il se retape alors sans longueur minimale.
 
@@ -366,6 +373,11 @@ reprendre oubliés. Règle du dossier, tenue par le dépôt (`EncryptedFolderCha
 | activer, ou changer un mot de passe connu | si le job a déjà synchronisé ici |
 | retaper un mot de passe absent du coffre, ou corriger un faux qui n'a rien copié | non : faux, le dossier est refusé à l'ouverture |
 | retaper le même | non, et rien n'est oublié |
+
+Un mot de passe connu n'est remplacé, dans le même dossier, qu'après avoir relu ce dossier avec lui : l'état du job ne suffit
+pas (une adresse ou un dossier local changé l'efface, « … puis supprimer » n'en garde pas), et le coffre a la seule copie.
+Un nom se déchiffre, ou la synchro tourne : autre dossier exigé. Stockage injoignable, ou dossier absent ou vide alors
+qu'une synchro a pu y écrire : refusé aussi (`unverified`), en proposant de réessayer.
 
 ---
 
