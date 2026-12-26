@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -355,7 +356,8 @@ class FtpFaultsTest {
     @Test(timeout = 60_000)
     fun `envoi - disque plein annonce apres la coupure des donnees`() = clearThenTls { c ->
         fun cutThen(reply: String) = { s: Socket ->
-            s.getInputStream().readNBytes(100_000)
+            // Pas readNBytes : il finit par une lecture de 0 octet, où Conscrypt (laissé en place par Robolectric) boucle sans fin.
+            DataInputStream(s.getInputStream()).readFully(ByteArray(100_000))
             reply
         }
         script.store = cutThen("552 Exceeded storage allocation")
