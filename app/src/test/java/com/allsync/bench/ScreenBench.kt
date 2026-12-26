@@ -199,7 +199,6 @@ class ScreenBench {
                         if (job.options.encrypt) fake.saveJob(job, encryptionPassword) else throw EncryptedFolderChangeException()
                 }
             }
-            "termineEchec" -> ::photosRejected
             "jobHeure", "jobsHeure", "termineHeure" -> ::photosAtThree
             else -> { fake -> fake }
         }
