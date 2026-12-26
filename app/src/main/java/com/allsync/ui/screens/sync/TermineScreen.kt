@@ -76,7 +76,8 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
     val storageList by repo.storages.collectAsStateWithLifecycle()
     val storages = remember(storageList) { storageList.associateBy { it.id } }
     // Une synchro plus ancienne a eu ses conflits, mais ils ne sont plus à trancher ici : la dernière les a repris.
-    val toDecide = entry.outcome == RunOutcome.Conflicts && job != null && job.lastRunId == entry.runId
+    val last = job != null && job.lastRunId == entry.runId
+    val toDecide = last && entry.outcome == RunOutcome.Conflicts && job.pendingConflicts > 0
     // Fermer et Terminé ramènent à l’onglet d’origine (Historique si la synchro y a été ouverte), décision de Thomas.
     val close = { nav.closePages() }
 
@@ -143,6 +144,12 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
                     TextPillButton(
                         stringResource(R.string.sync_done_decide), onClick = { nav.open(Screen.Analyse(job.id)) },
                         modifier = Modifier.padding(top = 8.dp), icon = Sym.Tune,
+                    )
+                } else if (last && entry.outcome == RunOutcome.Conflicts && job.choicesToApply > 0) {
+                    // Tout est tranché : « Synchroniser », dans l'Analyse, applique les choix.
+                    TextPillButton(
+                        stringResource(R.string.sync_analyze), onClick = { nav.open(Screen.Analyse(job.id)) },
+                        modifier = Modifier.padding(top = 8.dp), icon = Sym.Search,
                     )
                 }
             }

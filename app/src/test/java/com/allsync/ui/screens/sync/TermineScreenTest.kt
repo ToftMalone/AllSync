@@ -12,7 +12,11 @@ import com.allsync.data.model.RunOutcome
 import com.allsync.nav.Screen
 import com.allsync.ui.ScreenTest
 import com.allsync.util.AppClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Duration
@@ -22,7 +26,17 @@ class TermineScreenTest : ScreenTest() {
     private val history = MutableStateFlow<List<HistoryEntry>>(emptyList())
     private var lastRun: HistoryEntry? = null
 
+    /** Conflits du job « Photos » : à trancher, puis choix faits mais pas encore appliqués. */
+    private val pending = MutableStateFlow(0 to 0)
+
     override fun repository(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+        override val jobs = MutableStateFlow(fake.jobs.value).also { shown ->
+            pending.onEach { (toDecide, toApply) ->
+                shown.value = fake.jobs.value.map {
+                    if (it.id == FakeIds.JOB_PHOTOS) it.copy(pendingConflicts = toDecide, choicesToApply = toApply) else it
+                }
+            }.launchIn(CoroutineScope(Dispatchers.Unconfined))
+        }
         override val history = this@TermineScreenTest.history
         override fun historyEntry(runId: Long) = history.value.firstOrNull { it.runId == runId } ?: lastRun?.takeIf { it.runId == runId }
     }
@@ -78,5 +92,21 @@ class TermineScreenTest : ScreenTest() {
         pass(1_000)
         rule.onNodeWithText("Dernière synchro").assertExists()
         rule.onNodeWithText("NAS injoignable", substring = true).assertExists()
+    }
+
+    /** Conflits tranchés depuis : plus rien « à trancher », mais l'Analyse reste à portée pour appliquer les choix. */
+    @Test
+    fun decided_conflicts_are_no_longer_to_decide() {
+        val runId = checkNotNull(repo.job(FakeIds.JOB_PHOTOS)?.lastRunId)
+        history.value = listOf(entry(runId).copy(outcome = RunOutcome.Conflicts, conflicts = 2))
+        pending.value = 2 to 0
+        open(runId)
+        rule.onNodeWithText("Conflits à trancher").assertExists()
+        pending.value = 0 to 2
+        pass(1_000)
+        rule.onNodeWithText("Conflits à trancher").assertDoesNotExist()
+        rule.onNodeWithText("Analyser").performSemanticsAction(SemanticsActions.OnClick)
+        pass()
+        assertEquals(Screen.Analyse(FakeIds.JOB_PHOTOS), vm.nav.current)
     }
 }
