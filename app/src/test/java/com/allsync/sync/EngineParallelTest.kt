@@ -1,6 +1,7 @@
 package com.allsync.sync
 
 import com.allsync.data.db.runState
+import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.FileErrorKind
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
@@ -562,6 +563,33 @@ class EngineParallelTest : EngineTestBase() {
         }
     }
 
+    @Test
+    fun `Les deux - une copie de retour ratee ne garde pas la place du telephone, les fichiers suivants passent`() {
+        val mib = 1L shl 20
+        // Deux fichiers à recevoir ensemble, un seul, puis deux l'un après l'autre (FTP).
+        for ((files, type) in listOf(2 to "SMB", 1 to "SMB", 2 to "FTP")) {
+            val what = "$files $type"
+            tearDownBase()
+            setUpBase()
+            runBlocking { db.storages().upsert(db.storages().get(2)!!.copy(type = type)) }
+            src.write("/Photos/a.bin", "tel", t1)
+            dst.write("/Backup/a.bin", "x".repeat(30 shl 20), t2)
+            repeat(files) { dst.write("/Backup/g$it.bin", "y".repeat(20 shl 20), t1) }
+            src.space = SpaceInfo(60 * mib, 1L shl 30)
+            watched()
+            var failures = 0
+            hooks.upload = { c, path, s, l, a ->
+                if (path.startsWith("/Photos/") && "conflit" in path && failures++ == 0) throw StorageException(StorageError.Io("coupé"))
+                c.upload(path, s, l, a)
+            }
+            val out = sync(job(SyncMethod.TwoWay, ConflictPolicy.KeepBoth))
+            assertEquals(what, 1, failures)
+            repeat(files) { assertEquals(what, 20 shl 20, src.files["/Photos/g$it.bin"]?.bytes?.size) }
+            with(run(out.runId)) { assertEquals(what, listOf(files, 0, totalFiles), listOf(received, errors, doneFiles)) }
+            assertQuiet(what)
+        }
+    }
+
     // ---- Avancement ----------------------------------------------------------------------------------------------------
 
     private fun assertProgress(all: List<SyncProgress>) {
@@ -610,6 +638,32 @@ class EngineParallelTest : EngineTestBase() {
         assertNull(progress.last().currentPath)
         assertEquals(20, progress.last().recent.size)
         assertEquals(20, progress.last().recent.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun `avancement - la copie de retour de Les deux n'est comptee qu'une fois`() {
+        src.write("/Photos/a.bin", "a".repeat(1_000), t1)
+        dst.write("/Backup/a.bin", "b".repeat(50_000), t2)
+        repeat(5) { src.write("/Photos/f$it.bin", "c".repeat(10_000), t1) }
+        watched()
+        hooks.upload = { c, path, s, l, a ->
+            now += 300 // chaque envoi est affiché
+            c.upload(path, s, l, a)
+        }
+        val progress = CopyOnWriteArrayList<SyncProgress>()
+        val out = sync(job(SyncMethod.TwoWay, ConflictPolicy.KeepBoth), listener = { progress += it })
+        assertEquals(RunState.Success, out.state)
+        assertProgress(progress)
+        val seen = progress.filter { it.phase == SyncPhase.Transferring }
+        assertEquals(101_000L, seen.last().totalBytes)
+        // Pendant la copie de retour : la première copie reste comptée, et le nom du fichier affiché.
+        assertTrue(seen.any { it.doneFiles == 0 && it.doneBytes in 1_001L..51_000L && it.currentPath == "a.bin" })
+        // Jamais plus que les fichiers finis et ceux en cours (trois au plus).
+        for (p in seen.filter { it.doneFiles in 1..5 }) {
+            val finished = 51_000L + (p.doneFiles - 1) * 10_000L
+            assertTrue("${p.doneFiles} : ${p.doneBytes}", p.doneBytes in finished..minOf(101_000L, finished + 30_000L))
+        }
+        assertTrue(seen.any { it.doneFiles == 1 && it.doneBytes < 101_000L })
     }
 
     // ---- Tout ensemble ---------------------------------------------------------------------------------------------------

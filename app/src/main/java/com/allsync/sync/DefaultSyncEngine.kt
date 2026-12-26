@@ -1685,6 +1685,8 @@ class DefaultSyncEngine(
         /** [transfer] : pendant [transferAll] seulement ; le résultat peut alors être [ItemResult.Alone]. */
         private suspend fun perform(a: PlannedAction, item: RunItemEntity, s: Session, transfer: Transfer? = null): ItemResult {
             checkpoint()
+            // Aucune autre copie en cours : aucune place à lui réserver, ce fichier n'a personne à attendre.
+            if (transfer == null || transfer.alone) rooms.clear()
             progress.start(item.id, a.path)
             progress.emit()
             val result = try {
@@ -2162,7 +2164,7 @@ class DefaultSyncEngine(
                     while (back == null) {
                         back = try {
                             copyFile(s.key(fromConflictRel), to, from, conflictRel, fromConflictRel, renamed, null,
-                                firstTry = true, item = null)
+                                firstTry = true, item = null, line = item.id, before = copied.from.size)
                         } catch (_: PausedCopy) {
                             checkpoint()
                             null
@@ -2353,7 +2355,8 @@ class DefaultSyncEngine(
         /**
          * Copie sûre (docs/spec/etape2.md §5.7). [expectedTo] : ce que l'analyse a vu à la destination (null = rien).
          * [firstTry] faux : cette action a déjà été essayée, la destination peut aussi être ce que cet essai y a mis (réponse
-         * perdue), ou rien (mise de côté par cet essai).
+         * perdue), ou rien (mise de côté par cet essai). [line] : la ligne de `run_items` qui compte ses octets et sa place, et
+         * [before] les octets que cette ligne a déjà copiés ; [item] null : le temporaire n'y est pas noté, ni repris.
          */
         private suspend fun copyFile(
             key: String,
@@ -2366,6 +2369,8 @@ class DefaultSyncEngine(
             firstTry: Boolean,
             item: RunItemEntity?,
             verifyFinal: Boolean = false,
+            line: Long = checkNotNull(item).id,
+            before: Long = 0,
         ): CopyResult {
             refuseInternal(toRel)?.let { return CopyResult.NotCopied(it) }
             val name = StoragePaths.name(toRel)
@@ -2417,8 +2422,7 @@ class DefaultSyncEngine(
                     }
                 }
             }
-            val id = item?.id ?: 0
-            noRoom(id, to, parentPath, tempPath, src.size, offset)?.let { return CopyResult.NotCopied(it) }
+            noRoom(line, to, parentPath, tempPath, src.size, offset)?.let { return CopyResult.NotCopied(it) }
             if (item != null) {
                 db.runs().updateItem(item.id, ItemStatus.Pending.name, offset, tempPath, null, null, clock())
             }
@@ -2426,10 +2430,10 @@ class DefaultSyncEngine(
             suspend fun transfer(base: Long) {
                 val job = currentCoroutineContext()[Job]
                 val input = from.client.openRead(from.abs(fromRel), base)
-                val room = rooms[id]
+                val room = rooms[line]
                 val stream = TransferInputStream(input, digest, job, control.paused, maxOpenPauseMs, { fatal != null }) { n ->
                     room?.wrote(n)
-                    progress.live(id, base + n)
+                    progress.live(line, before + base + n)
                 }
                 try {
                     to.client.upload(tempPath, stream, src.size - base, append = base > 0)
