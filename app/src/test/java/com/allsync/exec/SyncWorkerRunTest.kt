@@ -213,6 +213,27 @@ class SyncWorkerRunTest {
         assertEquals(Result.success(), worker(RunTrigger.NewFile, SyncWorker.RETRY_SLOT, attempt = 3).doWork())
     }
 
+    /** Le passage en cours n'est pas coupé par un changement de réglage, mais ce qui le suit doit le respecter. */
+    @Test
+    fun the_retry_follows_the_constraints_changed_during_the_run() = runBlocking {
+        val run = failedRun()
+        fun charging() = infos(WorkSyncScheduler.retryName(jobId)).map { it.constraints.requiresCharging() }
+        outcome = { _, _ ->
+            db.jobs().upsert(db.jobs().get(jobId)!!.copy(chargingOnly = true))
+            SyncOutcome(run, jobId, RunState.Failed, RunFailure.StorageUnreachable(2))
+        }
+        worker(RunTrigger.NewFile).doWork()
+        assertEquals(listOf(true), charging())
+        WorkManager.getInstance(app).cancelAllWork()
+        // « À chaque nouvelle photo » retiré pendant le passage : rien ne le suit.
+        outcome = { _, _ ->
+            db.jobs().upsert(db.jobs().get(jobId)!!.copy(onNewFile = false))
+            SyncOutcome(run, jobId, RunState.Failed, RunFailure.StorageUnreachable(2))
+        }
+        worker(RunTrigger.NewFile).doWork()
+        assertTrue(infos(WorkSyncScheduler.retryName(jobId)).all { it.state.isFinished })
+    }
+
     /** Un MediaStore où seul le média n° 1 (DCIM) existe encore ; le n° 3 donne une erreur. */
     class Medias : ContentProvider() {
         override fun onCreate() = true

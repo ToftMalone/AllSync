@@ -97,16 +97,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 // Le job tourne déjà (synchro manuelle, ou celle qu'on vient d'interrompre qui n'a pas encore rendu la
                 // main) : une reprise ou un rattrapage réessaie plus tard au lieu de se perdre.
                 if (trigger == RunTrigger.NewFile && slot >= 0) {
-                    if (scheduler != null && newFile != null) scheduler.enqueueNewFileCatchUp(jobId, newFile)
+                    newFileConstraintsNow(scheduler, jobId)?.let { scheduler?.enqueueNewFileCatchUp(jobId, it) }
                 } else if ((trigger == RunTrigger.Resume || trigger == RunTrigger.NewFile) && runAttemptCount < MAX_BUSY_RETRIES) {
                     return Result.retry()
                 }
                 return Result.success()
             }
             if (outcome != null && outcome.shouldRetry && trigger == RunTrigger.NewFile && slot != RETRY_SLOT) {
-                if (scheduler != null && newFile != null) {
+                newFileConstraintsNow(scheduler, jobId)?.let {
                     runCatching { c.database.runs().setRetryAt(outcome.runId, System.currentTimeMillis() + backoffMs(0)) }
-                    scheduler.enqueueNewFileRetry(jobId, newFile)
+                    scheduler?.enqueueNewFileRetry(jobId, it)
                 }
                 return Result.success()
             }
@@ -131,6 +131,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (scheduler != null && trigger == RunTrigger.Scheduled) runCatching { scheduler.refreshNextRun(jobId) }
         }
     }
+
+    /**
+     * Les contraintes « nouveau fichier » relues à la fin du passage : « Wi-Fi uniquement » activé pendant qu'il tournait
+     * vaut pour la synchro qui le suit. Null si le déclencheur n'est plus voulu.
+     */
+    private suspend fun newFileConstraintsNow(scheduler: WorkSyncScheduler?, jobId: Long): SyncConstraints? =
+        runCatching { scheduler?.newFileConstraintsOf(jobId) }.getOrNull()
 
     /** Une exécution interrompue, ou l'échec passager d'une reprise dont c'est le nouvel essai. */
     private suspend fun hasSomethingToResume(db: AllSyncDatabase, jobId: Long, lastRunId: Long?): Boolean {
