@@ -94,10 +94,12 @@ class DefaultSyncEngine(
     /**
      * Connexions perdues par des copies en parallèle, par stockage, sans groupe réussi depuis. Certains serveurs acceptent
      * une connexion de plus puis coupent l'ancienne : la synchro suivante copie donc un fichier à la fois, et après deux
-     * pertes, toutes celles qui suivent (jusqu'au redémarrage de l'app).
+     * pertes, toutes celles des [ONE_AT_A_TIME_MS] qui suivent.
      */
     private val parallelLosses = ConcurrentHashMap<Long, Int>()
-    private val oneAtATime: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    /** Stockage → heure de la dernière perte ; absent = plusieurs copies à la fois. */
+    private val oneAtATime = ConcurrentHashMap<Long, Long>()
 
     // ---- API ----------------------------------------------------------------------------------------------------
 
@@ -1595,7 +1597,7 @@ class DefaultSyncEngine(
         /** FTP n'a qu'un canal, et souvent peu de connexions permises : un fichier à la fois. */
         private fun transfersAtOnce(s: Session): Int = when {
             s.src.storage.type == StorageType.FTP || s.dst.storage.type == StorageType.FTP -> 1
-            setup.destination.id in oneAtATime -> 1
+            oneAtATime[setup.destination.id]?.let { clock() - it in 0 until ONE_AT_A_TIME_MS } == true -> 1
             else -> maxTransfers
         }
 
@@ -1709,7 +1711,7 @@ class DefaultSyncEngine(
             fatal?.let {
                 if ((it as? FatalError)?.failure is RunFailure.StorageUnreachable) {
                     parallelLosses.merge(setup.destination.id, 1, Int::plus)
-                    oneAtATime += setup.destination.id
+                    oneAtATime[setup.destination.id] = clock()
                 }
                 throw it
             }
@@ -2997,6 +2999,7 @@ class DefaultSyncEngine(
 
         /** Fichiers copiés en même temps (docs/spec/etape2.md §5.1), chacun avec ses propres connexions. */
         const val MAX_TRANSFERS = 3
+        const val ONE_AT_A_TIME_MS = 24 * 3_600_000L
 
         /** Une erreur arrête la synchro : temps laissé aux autres copies pour finir leur dernière opération et leur état. */
         private const val STOP_GRACE_MS = 5_000L

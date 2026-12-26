@@ -444,6 +444,9 @@ doublons de casse, noms illisibles) que si elle avait fait le parcours elle-mêm
 - **Connexions** : chaque copie de plus a sa propre paire de clients, ouverte par le même chemin que la première
   (`openSession` : épinglage, chiffrement…), seulement s'il y a au moins deux fichiers. Refusée ou trop lente : on continue avec
   moins, sans erreur et sans marquer le stockage.
+- **Serveur qui coupe l'ancienne connexion quand une autre s'ouvre** : après une connexion perdue pendant des copies en
+  parallèle, la synchro suivante vers ce stockage copie un fichier à la fois ; après deux pertes, pendant 24 h (retenu en
+  mémoire seulement).
 - **Erreur qui arrête tout** (connexion perdue, réglages changés, stockage plein) : la première compte ; les autres copies ne
   commencent plus rien, s'arrêtent au bloc suivant et ont 5 s pour finir une mise en place et noter leur état, puis sont
   annulées. La synchro ne rend la main qu'une fois toutes arrêtées. Chaque temporaire reste noté, donc repris.
@@ -934,7 +937,8 @@ Notes : section `<!-- fr …-->` ou corps. Aucune publication de release sans le
 ```
 Jamais : mot de passe, clé, empreinte épinglée, historique, état de synchro. Import : ajoute (ne remplace pas), noms en
 double suffixés « (2) », « phone » = stockage Téléphone local, stockages importés sans secret → listés dans
-`ImportResult.storagesNeedingSecret`, jobs chiffrés (`options.encrypt`) comptés dans `jobsNeedingPassword`. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
+`ImportResult.storagesNeedingSecret`, jobs chiffrés (`options.encrypt`) comptés dans `jobsNeedingPassword`. Un fichier avec un job chiffré est en
+**version 3** (2 sinon) : les apps d'avant la 0.8, qui écriraient en clair dans le dossier chiffré, le refusent. Un export **version 1** (v0.1 : `source`, `destination`, `mode`) est accepté et
 converti comme la migration de la base (§3.8, `LegacyJobs`) ; un job aux deux dossiers du même genre est importé
 désactivé, à recréer. **Rien ne part tout seul après un import** : tous les jobs arrivent en pause (`enabled` du fichier
 est ignoré) et doivent être activés à la main ; le fichier ne peut ni activer la synchronisation en arrière-plan, ni élargir

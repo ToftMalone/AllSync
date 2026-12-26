@@ -300,6 +300,18 @@ class EngineParallelTest : EngineTestBase() {
             assertEquals(1, most.get())
         }
         assertEquals(12, tree(dst, "/Backup").size)
+
+        // Le lendemain, plusieurs à la fois sont essayés à nouveau.
+        now += 25 * 3_600_000L
+        hooks.upload = { c, path, s, size, a ->
+            most.accumulateAndGet(busy.incrementAndGet(), ::maxOf)
+            delay(30)
+            c.upload(path, s, size, a)
+            busy.decrementAndGet()
+        }
+        repeat(4) { src.write("/Photos/demain-$it.jpg", "demain $it $big", t1) }
+        assertEquals(RunState.Success, sync(id).state)
+        assertTrue(most.get() > 1)
     }
 
     @Test
