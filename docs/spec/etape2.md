@@ -493,8 +493,7 @@ supprimer des fichiers de l'autre, un dialogue nomme l'autre job, le dossier et 
   double sens », sauf si l'autre job ne fait qu'y lire (« … uniquement ») : il ne reporte que des suppressions voulues.
 - Pas de question si le job du dossier du dessus exclut l'autre dossier par ses filtres, ni face à un job à recréer.
 - Demandé pour un nouveau job, un job recréé, un dossier ou une méthode qui changent ; pour une autre modification,
-  seulement si le partage est nouveau (un filtre retiré). « Dupliquer » ne demande rien : la question vient en modifiant
-  la copie. Ni l'import d'une configuration ni un changement d'adresse de stockage ne posent la question.
+  seulement si le partage est nouveau (un filtre retiré). « Dupliquer » ne demande rien : la question vient en changeant le dossier ou la méthode de la copie. Ni l'import d'une configuration ni un changement d'adresse de stockage ne posent la question.
 
 ### 5.4 Filtres glob
 

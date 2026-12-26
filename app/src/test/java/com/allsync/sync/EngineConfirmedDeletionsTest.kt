@@ -199,4 +199,20 @@ class EngineConfirmedDeletionsTest : EngineTestBase() {
             dst.files.clear()
         }
     }
+
+    /** Sans aucune suppression à faire, une synchro qui n'a pas tout lu ne vaut pas la confirmation périmée. */
+    @Test
+    fun `methode changee, confirmation perdue et dossier illisible - ce qu'il cache reste a montrer`() {
+        newProcess()
+        src.write("/Photos/a.txt", "A", t1)
+        repeat(3) { src.write("/Photos/d/f$it.txt", "x$it", t1) }
+        val id = job(SyncMethod.SendMirror, keepVersions = 0)
+        sync(id)
+        runBlocking { db.jobs().setLastSuccessAt(id, DELETIONS_APPROVED) } // coupée, puis sa confirmation perdue
+        src.files.remove("/Photos/d/f0.txt")
+        dst.failNext["/Backup/d"] = StorageError.AccessDenied("/Backup/d")
+        assertEquals(RunState.Partial, sync(id, RunTrigger.Scheduled).state)
+        assertEquals(DELETIONS_TO_REVIEW, lastSuccess(id))
+        refused(id)
+    }
 }

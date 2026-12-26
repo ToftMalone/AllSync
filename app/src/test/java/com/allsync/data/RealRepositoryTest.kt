@@ -339,6 +339,21 @@ class RealRepositoryTest {
         waitUntil { repo.runs.value.isEmpty() }
     }
 
+    /** Analysée pendant sa pause, puis reprise : l'écran Analyse ne doit pas pouvoir rejouer ce plan d'avant. */
+    @Test
+    fun `reprendre une synchro arretee par le systeme oublie l'analyse faite entre-temps`() = runBlocking {
+        val jobId = pausedThenCut()
+        analysisGate = CompletableDeferred(Unit)
+        repo.analyze(jobId)
+        waitUntil { jobId in repo.analyses.value }
+        repo.resumeSync(jobId)
+        assertFalse(jobId in repo.analyses.value)
+        waitUntil { registry.isRunning(jobId) }
+        assertFalse(registry.isPaused(jobId))
+        runGate!!.complete(Unit)
+        waitUntil { repo.runs.value.isEmpty() }
+    }
+
     @Test
     fun `arreter une synchro en pause que le systeme a deja arretee l'abandonne`() = runBlocking {
         val jobId = pausedThenCut()

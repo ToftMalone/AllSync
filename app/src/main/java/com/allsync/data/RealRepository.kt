@@ -654,7 +654,10 @@ class RealRepository(
     }
 
     override fun pauseSync(jobId: Long) = launcher.pause(jobId)
-    override fun resumeSync(jobId: Long) = launcher.resume(jobId)
+    override fun resumeSync(jobId: Long) {
+        // Arrêtée par Android pendant sa pause, elle est relancée : l'analyse faite entre-temps ne vaut plus.
+        if (registry.isPaused(jobId) && !registry.isRunning(jobId)) startSync(jobId) else launcher.resume(jobId)
+    }
     override fun stopSync(jobId: Long) {
         awaitingChoices.remove(jobId)
         launcher.stop(jobId)

@@ -2493,14 +2493,17 @@ class DefaultSyncEngine(
                 failureDetail = null, mainErrorKind = errorKinds.maxByOrNull { it.value }?.key?.name,
             )
             db.runs().upsert(run)
+            // Confirmées pour cette synchro, ou pour celle qu'elle reprend.
+            val approved = confirmations == null || confirmations.get(jobId) != null
             confirmations?.clear(jobId)
             db.runs().pruneItems(run.id)
             db.withWriteTransaction {
                 // Des suppressions restent à montrer si cette synchro n'a pas tout lu, ou si la méthode vient de changer.
                 val job = db.jobs().get(jobId)
-                val toReview = job?.lastSuccessAt == DELETIONS_TO_REVIEW &&
-                    (incompletePlan || signatureOf(job) != setup.signature)
-                db.jobs().setLastRun(jobId, run.id, now, if (toReview) null else now)
+                val pendingReview = job?.lastSuccessAt == DELETIONS_TO_REVIEW ||
+                    job?.lastSuccessAt == DELETIONS_APPROVED && !approved
+                val toReview = pendingReview && (incompletePlan || signatureOf(job!!) != setup.signature)
+                db.jobs().setLastRun(jobId, run.id, now, if (toReview) DELETIONS_TO_REVIEW else now)
             }
             progress.update { it.copy(conflicts = pending, currentPath = null) }
             progress.emit(force = true)
