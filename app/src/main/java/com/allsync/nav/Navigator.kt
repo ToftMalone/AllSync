@@ -69,12 +69,14 @@ class Navigator(initial: NavState = NavState()) {
     /**
      * Ouvre [screen] par-dessus la page courante. Une racine d'onglet change d'onglet ; un écran déjà dans la pile y
      * ramène en retirant ce qui a été ouvert après lui. [origin] : clé de la carte touchée (transformation de
-     * conteneur), seulement utile pour la première page de la pile.
+     * conteneur), seulement utile pour la première page de la pile. Le choix de dossier d'un assistant recouvert par un
+     * autre ne compte pas : y ramener fermerait celui du dessus.
      */
     fun open(screen: Screen, origin: Any? = null) {
         Tab.entries.firstOrNull { it.root == screen }?.let { selectTab(it); return }
         _state.update { s ->
-            val i = s.stack.indexOf(screen)
+            val own = if (screen is Screen.Dossier) s.stack.indexOfLast { !it.holdsInput } + 1 else 0
+            val i = s.stack.lastIndexOf(screen).takeIf { it >= own } ?: -1
             when {
                 i >= 0 -> s.copy(stack = s.stack.subList(0, i + 1))
                 s.stack.isEmpty() -> s.copy(stack = listOf(screen), origin = origin)

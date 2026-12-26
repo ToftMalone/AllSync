@@ -99,6 +99,22 @@ class NavigatorTest {
     }
 
     @Test
+    fun `parcourir dans un assistant ouvert par dessus un autre ne le ferme pas`() {
+        nav.open(Screen.Nouveau1())
+        nav.open(Screen.Dossier(Side.Remote))
+        nav.push(Screen.Job(2))
+        nav.open(Screen.Nouveau1(2))
+        nav.open(Screen.Dossier(Side.Remote))
+        nav.back()
+        assertEquals(listOf(Screen.Nouveau1(), Screen.Dossier(Side.Remote), Screen.Job(2), Screen.Nouveau1(2)), stack)
+        // Dans un même assistant, on ramène toujours au choix déjà ouvert.
+        nav.back(); nav.back()
+        nav.open(Screen.AjoutStockage())
+        nav.open(Screen.Dossier(Side.Remote))
+        assertEquals(listOf(Screen.Nouveau1(), Screen.Dossier(Side.Remote)), stack)
+    }
+
+    @Test
     fun `terminer une page ouverte par une notification ramene au formulaire de stockage`() {
         nav.open(Screen.Nouveau1())
         nav.open(Screen.AjoutStockage())
