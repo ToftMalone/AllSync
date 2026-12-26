@@ -954,8 +954,8 @@ Cette section décrit l'état réel du code là où il s'écarte des sections pr
 - **WebDAV** : `setModified` essaie PROPPATCH `lastmodified` (Nextcloud) puis `getlastmodified`, relit la date et
   renvoie `false` si le serveur l'a ignorée. Un nom qui n'est pas de l'UTF-8 (Apache montre les noms bruts du
   disque) est signalé comme en SFTP et FTP (`UndecodableName`), jamais pris pour un fichier absent.
-- **Données mobiles « Petits fichiers »** : traitée comme « Jamais » pour les synchros automatiques (WorkManager ne
-  filtre pas par taille).
+- **Données mobiles « Fichiers de moins de 10 Mo »** : choix retiré le 26/12/2026, il n'avait aucun effet. La valeur
+  gardée sur le téléphone ou lue dans un ancien export (`SmallFiles`) se lit « Jamais ».
 - **Interface** : l'Analyse ouvre un dialogue « règle pour tous les conflits » et montre les suppressions de chaque
   côté ; les champs SMB domaine, FTP passif/actif et phrase secrète sont sous « Options avancées » ; l'icône des
   stockages FTP est `archive` (A2).

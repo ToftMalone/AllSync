@@ -275,6 +275,14 @@ class JsonConfigTransferTest {
         }
     }
 
+    /** Le choix « Fichiers de moins de 10 Mo » d'un ancien export n'existe plus : il se lit « Jamais ». */
+    @Test
+    fun `les petits fichiers d'un ancien export valent Jamais`() = runBlocking {
+        settings.setMobileData(MobileDataUse.Always)
+        transfer.import("""{"format":"allsync-config","version":2,"settings":{"mobileData":"SmallFiles"},"storages":[],"jobs":[]}""")
+        assertEquals(MobileDataUse.Never, settings.settings.first().mobileData)
+    }
+
     @Test
     fun `un intervalle personnalise s'exporte en minutes et se reimporte, les anciens fichiers se lisent encore`() = runBlocking {
         db.jobs().insert(

@@ -25,6 +25,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], application = Application::class)
 class SettingsRepositoryTest {
     @Test
+    fun `le choix des petits fichiers, retire, se lit Jamais`() {
+        assertEquals(MobileDataUse.Never, MobileDataUse.named("SmallFiles"))
+        assertEquals(MobileDataUse.Always, MobileDataUse.named("Always"))
+        assertEquals(null, MobileDataUse.named("autre"))
+    }
+
+    @Test
     fun `un fichier abime est remis a zero, sans synchro en arriere-plan`() = runBlocking {
         val file = File(RuntimeEnvironment.getApplication().filesDir, "abime.preferences_pb")
         file.writeBytes(ByteArray(64) { 0xFF.toByte() })

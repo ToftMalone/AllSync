@@ -167,7 +167,7 @@ internal fun String.capitalized(): String = replaceFirstChar { it.titlecase(Loca
 
 /**
  * Vrai si les synchros automatiques de [t] attendent le Wi-Fi alors que le job ne l'exige pas : Réglages › Données
- * mobiles vaut pour tous les jobs (« Moins de 10 Mo » compte comme « Jamais », `SyncConstraints.of`).
+ * mobiles vaut pour tous les jobs (`SyncConstraints.of`).
  */
 @Composable
 internal fun mobileDataOffInSettings(t: Triggers): Boolean =

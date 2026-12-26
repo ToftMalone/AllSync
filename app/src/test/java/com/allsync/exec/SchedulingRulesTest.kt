@@ -26,11 +26,8 @@ class SchedulingRulesTest {
     fun wifi_only_or_mobile_data_never_means_unmetered() {
         val always = AppSettings(mobileData = MobileDataUse.Always)
         val never = AppSettings(mobileData = MobileDataUse.Never)
-        val small = AppSettings(mobileData = MobileDataUse.SmallFiles)
         assertEquals(NetworkType.UNMETERED, SyncConstraints.of(job(wifiOnly = true), phone, nas, always).network)
         assertEquals(NetworkType.UNMETERED, SyncConstraints.of(job(wifiOnly = false), phone, nas, never).network)
-        // « Petits fichiers » ne peut pas être garanti par WorkManager : prudence.
-        assertEquals(NetworkType.UNMETERED, SyncConstraints.of(job(wifiOnly = false), phone, nas, small).network)
         assertEquals(NetworkType.CONNECTED, SyncConstraints.of(job(wifiOnly = false), phone, nas, always).network)
     }
 

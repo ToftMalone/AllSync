@@ -75,7 +75,7 @@ private enum class SettingsDialog { Theme, MobileData, About }
  * Réglages (maquette `Reglages.dc.html`) : Retour → Accueil. Thème (dialogue Système / Clair / Sombre) et couleurs
  * dynamiques s'appliquent tout de suite (SPEC 10.A Q19) ; arrière-plan et notifications sont gardés dans DataStore ;
  * l'optimisation de batterie lit l'état réel du système et ouvre son réglage ; données mobiles par dialogue (Jamais /
- * Fichiers de moins de 10 Mo / Toujours). La carte « À propos » ouvre les mentions légales (SPEC 10.A Q20).
+ * Toujours). La carte « À propos » ouvre les mentions légales (SPEC 10.A Q20).
  */
 @Composable
 fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
@@ -99,12 +99,10 @@ fun ReglagesScreen(vm: MainViewModel, nav: Navigator) {
     )
     val mobileLabels = listOf(
         MobileDataUse.Never to stringResource(R.string.cfg_settings_mobile_never),
-        MobileDataUse.SmallFiles to stringResource(R.string.cfg_settings_mobile_small),
         MobileDataUse.Always to stringResource(R.string.cfg_settings_mobile_always),
     )
     val mobileShort = when (s.mobileData) {
         MobileDataUse.Never -> stringResource(R.string.cfg_settings_mobile_never)
-        MobileDataUse.SmallFiles -> stringResource(R.string.cfg_settings_mobile_small_short)
         MobileDataUse.Always -> stringResource(R.string.cfg_settings_mobile_always)
     }
     val updater = vm.container.updater

@@ -69,7 +69,7 @@ class SettingsRepository(private val context: Context) {
             dynamicColor = p[K.dynamicColor] ?: d.dynamicColor,
             onboardingDone = p[K.onboarding] ?: d.onboardingDone,
             backgroundSync = p[K.backgroundSync] ?: d.backgroundSync,
-            mobileData = p[K.mobileData]?.let { runCatching { MobileDataUse.valueOf(it) }.getOrNull() } ?: d.mobileData,
+            mobileData = p[K.mobileData]?.let(MobileDataUse::named) ?: d.mobileData,
             notifyIssues = p[K.notifyIssues] ?: d.notifyIssues,
         )
     }

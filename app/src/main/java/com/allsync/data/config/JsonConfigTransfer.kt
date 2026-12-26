@@ -324,7 +324,7 @@ class JsonConfigTransfer(
             theme = o.optStringOrNull("theme")?.let { v -> ThemeMode.entries.firstOrNull { it.name == v } },
             dynamicColor = bool("dynamicColor"),
             backgroundSync = bool("backgroundSync"),
-            mobileData = o.optStringOrNull("mobileData")?.let { v -> MobileDataUse.entries.firstOrNull { it.name == v } },
+            mobileData = o.optStringOrNull("mobileData")?.let(MobileDataUse::named),
             notifyIssues = bool("notifyIssues"),
         )
     }

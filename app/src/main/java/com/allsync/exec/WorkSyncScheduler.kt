@@ -57,8 +57,7 @@ data class SyncConstraints(
         /**
          * docs/spec/etape2.md §6.3 :
          * - les deux côtés sur le téléphone : pas de réseau ;
-         * - « Seulement en Wi-Fi » ou Réglages › Données mobiles autre que « Toujours » : réseau non facturé à l'usage
-         *   (« Petits fichiers » ne peut pas être garanti par WorkManager : traité comme « Jamais », le choix prudent) ;
+         * - « Seulement en Wi-Fi » ou Réglages › Données mobiles autre que « Toujours » : réseau non facturé à l'usage ;
          * - sinon : n'importe quel réseau connecté.
          */
         fun of(job: Job, sourceType: StorageType?, destinationType: StorageType?, settings: AppSettings): SyncConstraints {

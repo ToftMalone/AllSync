@@ -223,8 +223,6 @@
     <string name="cfg_settings_battery_on">Activée\u202F: les synchros peuvent être retardées</string>
     <string name="cfg_settings_mobile">Données mobiles</string>
     <string name="cfg_settings_mobile_never">Jamais</string>
-    <string name="cfg_settings_mobile_small">Fichiers de moins de 10\u00A0Mo</string>
-    <string name="cfg_settings_mobile_small_short">Moins de 10\u00A0Mo</string>
     <string name="cfg_settings_mobile_always">Toujours</string>
     <string name="cfg_settings_notifications">Notifications</string>
     <string name="cfg_settings_notify">Conflits et erreurs</string>
