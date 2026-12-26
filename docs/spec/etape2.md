@@ -464,6 +464,13 @@ l'utilisateur relance après vérification) :
   confirmée n'est pas finie, `last_success_at` = 1 (`DELETIONS_APPROVED`) : coupée par le système, elle se reprend sans
   redemander ; arrêtée par l'utilisateur, même après une reprise, la revue revient. Un changement d'adresse ou de dossier
   garde la revue à faire.
+- **Confirmation gardée jusqu'à la fin** (décidé le 26/12/2026) : les suppressions (et les côtés vidés) confirmées depuis
+  l'Analyse sont notées dans `noBackupFilesDir/confirmed-deletions/<job>.bin` (`ConfirmedDeletions`). Une synchro coupée par
+  le système ou par le réseau les finit à la reprise sans les redemander. Seulement celles-là : même côté, même nom, même
+  taille et même date ; les garde-fous comptent tout le reste comme si elles étaient déjà faites, et la première suppression
+  non montrée après un changement de méthode arrête de nouveau la synchro. La confirmation ne passe qu'à l'exécution qui
+  reprend la coupée ; elle tombe avec un arrêt par l'utilisateur, un autre échec, 24 h, des réglages ou une adresse de
+  stockage changés.
 - **Côté vidé** (décidé le 22/12/2026) : liste vide d'un côté, lue sans erreur, alors que l'état en connaît > 0 fichiers.
   « Envoyer uniquement » avec un téléphone vidé : rien n'est copié ni supprimé, la synchro réussit et l'état est gardé. Dans
   tous les autres cas (autre méthode, côté qui reçoit, les deux) : `FolderEmptied`, rien n'est touché ; l'Analyse montre

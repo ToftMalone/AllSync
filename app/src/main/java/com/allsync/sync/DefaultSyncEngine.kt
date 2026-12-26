@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
  * @param clock heure courante en ms epoch (figée dans les tests).
  * @param installId identifiant stable de cette installation : avec le job, il marque les fichiers temporaires, pour ne pas
  *   toucher à ceux qu'un autre job ou un autre téléphone est en train d'écrire au même endroit. Vide = pas de marque.
+ * @param confirmations suppressions confirmées d'une synchro pas encore finie ; null = redemandées à chaque reprise.
  * @param maxOpenPauseMs au-delà, une pause au milieu d'un fichier ferme le transfert, repris ensuite.
  */
 class DefaultSyncEngine(
@@ -69,6 +70,7 @@ class DefaultSyncEngine(
     private val retryDelaysMs: List<Long> = listOf(1_000L, 5_000L),
     private val installId: String = "",
     private val maxOpenPauseMs: Long = 20_000L,
+    private val confirmations: ConfirmedDeletions? = null,
 ) : SyncEngine {
 
     // ---- API ----------------------------------------------------------------------------------------------------
@@ -104,6 +106,7 @@ class DefaultSyncEngine(
     override suspend fun abandon(jobId: Long): Unit = withContext(Dispatchers.IO) {
         db.runs().unfinished().filter { it.jobId == jobId }.forEach { cancelRun(it, clock()) }
         forgetApproval(jobId)
+        confirmations?.clear(jobId)
     }
 
     /** « Arrêter » : l'exécution ne se reprendra pas (les fichiers déjà copiés et leur état restent). */
@@ -152,6 +155,11 @@ class DefaultSyncEngine(
         val sourceRoot: String = StoragePaths.normalize(job.localPath)
         val destinationRoot: String = StoragePaths.normalize(job.remotePath)
         val signature: String = signatureOf(job)
+
+        /** [signature] et les adresses des deux stockages : ce pour quoi une confirmation a été donnée. */
+        val confirmedFor: String = signature + listOf(sourceEntity, destinationEntity).joinToString("") {
+            "\n" + listOf(it.type, it.host, it.port, it.share, it.username, it.domain).joinToString("\t")
+        }
     }
 
     private suspend fun loadSetup(jobId: Long): Setup? {
@@ -375,13 +383,13 @@ class DefaultSyncEngine(
             }
     }
 
-    /** [confirmed] : plan montré par l'Analyse avec un dossier vidé, puis confirmé ; sans lui, un dossier vidé arrête tout. */
+    /** [confirmedSides] : dossiers vidés montrés par l'Analyse, puis confirmés ; un autre dossier vidé arrête tout. */
     private suspend fun buildPlan(
         session: Session,
         dryRun: Boolean,
         progress: Progress,
         started: Long,
-        confirmed: SyncPlan? = null,
+        confirmedSides: Set<JobSide> = emptySet(),
     ): PlanResult {
         val setup = session.setup
         val jobId = setup.job.id
@@ -468,7 +476,7 @@ class DefaultSyncEngine(
         }
         val nothingToSend = setup.method == SyncMethod.SendOnly && JobSide.Local in emptied
         if (nothingToSend) emptied.clear()
-        if (!dryRun && !confirmed?.emptiedSides.orEmpty().containsAll(emptied)) throw PlanFailure(emptiedFailure(setup, emptied))
+        if (!dryRun && !confirmedSides.containsAll(emptied)) throw PlanFailure(emptiedFailure(setup, emptied))
 
         val srcItems = srcScan
 
@@ -975,6 +983,10 @@ class DefaultSyncEngine(
         private var noSpaceStreak = 0
         /** Exécution coupée par une perte de connexion dont on reprend les temporaires. */
         private var cutRunId: Long? = null
+        /** [cutRunId], si c'est bien le réseau qui l'a coupée, avec les mêmes réglages. */
+        private var networkCutRunId: Long? = null
+        /** Ce que l'utilisateur avait confirmé pour la synchro coupée que celle-ci reprend. */
+        private var approval: Confirmation? = null
         /** Le plan de cette exécution est dans `run_items` (à la place de ce qu'elle reprenait). */
         private var planWritten = false
         private var incompletePlan = false
@@ -1000,6 +1012,17 @@ class DefaultSyncEngine(
             if (carried.isNotEmpty()) db.runs().insertItems(carried.map { it.copy(id = 0, runId = run.id) })
             // Les lignes reprises restent en base jusqu'à l'écriture du nouveau plan : une coupure d'ici là ne perd rien.
             resumeTemps = (cutRun(started) + pendingTemps(run.id)).associateBy { it.action to it.path }
+            if (confirmedPlan != null) {
+                // Dès maintenant : une coupure avant la comparaison ne doit pas non plus les faire redemander.
+                confirm(confirmedPlan, started)
+            } else {
+                // Seule l'exécution qui en reprend une autre hérite de sa confirmation.
+                approval = confirmations?.get(jobId)?.takeIf {
+                    it.setup == setup.confirmedFor && started - it.at in 0 until RESUME_WINDOW_MS &&
+                        (it.runId == resumed?.id || resumed == null && it.runId == networkCutRunId)
+                }?.also { confirmations.put(jobId, it.copy(runId = run.id)) }
+                if (approval == null) confirmations?.clear(jobId)
+            }
             progress = Progress(run.id, jobId, run.startedAt, listener, clock).also {
                 it.update { p ->
                     p.copy(
@@ -1017,6 +1040,29 @@ class DefaultSyncEngine(
                 return failed(RunFailure.Unexpected(e.message ?: e.toString()))
             } finally {
                 session?.close()
+            }
+        }
+
+        /** Garde pour une reprise les suppressions de [plan], que l'utilisateur a confirmées, et les côtés vidés. */
+        private fun confirm(plan: SyncPlan, at: Long) {
+            val deletions = plan.actions.mapNotNull { a ->
+                val entry = if (a.type == ActionType.DeleteOnDestination) a.destination else a.source
+                if (!a.type.deletes) null
+                else ConfirmedDeletion(a.type, a.key, a.isDirectory, entry?.size ?: 0, entry?.modifiedAt)
+            }
+            if (deletions.isEmpty() && plan.emptiedSides.isEmpty()) confirmations?.clear(jobId)
+            else confirmations?.put(jobId, Confirmation(run.id, at, setup.confirmedFor, plan.emptiedSides, deletions))
+        }
+
+        /** Les suppressions de [plan] déjà confirmées avant la coupure : les mêmes fichiers, pas modifiés depuis. */
+        private fun approved(plan: SyncPlan, s: Session): Set<PlannedAction> {
+            val known = approval?.deletions.orEmpty().associateBy { it.type to it.key }
+            if (known.isEmpty()) return emptySet()
+            return plan.actions.filterTo(HashSet()) { a ->
+                val c = if (a.type.deletes) known[a.type to a.key] else null
+                val (entry, side) = if (a.type == ActionType.DeleteOnDestination) a.destination to s.dst else a.source to s.src
+                c != null && c.isDirectory == a.isDirectory && (a.isDirectory || entry != null && entry.size == c.size &&
+                    FileComparator.sameTime(entry.modifiedAt, c.modifiedAt, side.caps.mtimeToleranceMs))
             }
         }
 
@@ -1052,6 +1098,7 @@ class DefaultSyncEngine(
             if (last.id == run.id || last.jobId != jobId || last.state != RunState.Failed.name) return emptyList()
             cutRunId = last.id
             if (last.failureKind != UNREACHABLE || last.failureDetail != setup.signature) return emptyList()
+            networkCutRunId = last.id
             return pendingTemps(last.id).filter { now - it.updatedAt < RESUME_WINDOW_MS }
         }
 
@@ -1103,7 +1150,7 @@ class DefaultSyncEngine(
                     dstFiles = reusable.destinationFiles
                     firstSync = reusable.firstSync
                 } else {
-                    val r = buildPlan(s, dryRun = false, progress = progress, started = clock(), confirmed = emptiedPlan)
+                    val r = buildPlan(s, dryRun = false, progress = progress, started = clock(), confirmedSides = emptiedPlan?.emptiedSides ?: approval?.emptiedSides.orEmpty())
                     plan = r.plan
                     srcHashes = r.srcHashes
                     dstHashes = r.dstHashes
@@ -1129,8 +1176,18 @@ class DefaultSyncEngine(
             val seen = emptiedPlan?.let { deletionKeys(it) + it.conflictKeys }.orEmpty()
             val confirmed = reusable != null && reusable.deletionsConfirmed && request.trigger == RunTrigger.Manual ||
                 emptiedPlan != null && seen.containsAll(deletionKeys(plan))
-            if (!confirmed && plan.emptiedSides.isNotEmpty()) return failed(emptiedFailure(setup, plan.emptiedSides))
-            if (!confirmed) (massDeletion(plan, dstFiles, firstSync) ?: firstDeletions(plan))?.let { return failed(it) }
+            // Reprise d'une synchro confirmée : ce qui l'avait été ne se redemande pas ; tout le reste passe les garde-fous.
+            val before = if (confirmed) emptySet() else approved(plan, s)
+            if (!confirmed && plan.emptiedSides.isNotEmpty() &&
+                !(approval != null && plan.actions.all { !it.type.deletes || it in before })
+            ) {
+                return failed(emptiedFailure(setup, plan.emptiedSides))
+            }
+            if (!confirmed) (massDeletion(plan, dstFiles, firstSync, before) ?: firstDeletions(plan, before))?.let {
+                // L'Analyse remontre tout : plus rien n'est voulu d'avance.
+                if (approval != null) forgetApproval(jobId)
+                return failed(it)
+            }
             incompletePlan = plan.incomplete
 
             folders.getValue(s.src.kind) += plan.sourceFolders
@@ -1143,7 +1200,8 @@ class DefaultSyncEngine(
                 return failed(e.failure)
             }
             // Vues et voulues : si cette synchro est coupée, la suivante peut les finir sans les redemander.
-            if (confirmed && firstDeletions(plan) != null) db.jobs().setLastSuccessAt(jobId, DELETIONS_APPROVED)
+            if (confirmed) confirm(plan, clock())
+            if ((confirmed || before.isNotEmpty()) && firstDeletions(plan) != null) db.jobs().setLastSuccessAt(jobId, DELETIONS_APPROVED)
             applyStates(plan, srcHashes, dstHashes)
             val work = plan.actions.filter {
                 it.type != ActionType.RecordState && it.type != ActionType.ForgetState && it.type != ActionType.Conflict
@@ -1231,17 +1289,26 @@ class DefaultSyncEngine(
         }
 
         private fun deletionKeys(plan: SyncPlan): Set<String> = plan.actions
-            .filter { it.type == ActionType.DeleteOnDestination || it.type == ActionType.DeleteOnSource }
+            .filter { it.type.deletes }
             .map { it.key }.toSet()
+
+        private val ActionType.deletes: Boolean
+            get() = this == ActionType.DeleteOnDestination || this == ActionType.DeleteOnSource
 
         /**
          * Suppression massive : plus de 100 fichiers et plus de la moitié d'un côté, ou tout un côté quand c'est le
          * premier passage (dossier mal choisi) ou que rien ne remplace ce qui est supprimé.
+         *
+         * [approved] : déjà confirmées avant une coupure. Le compte se fait comme si elles étaient faites.
          */
-        private fun massDeletion(plan: SyncPlan, dstFiles: Int, firstSync: Boolean): RunFailure? {
-            val delDst = plan.actions.count { it.type == ActionType.DeleteOnDestination && !it.isDirectory }
-            val delSrc = plan.actions.count { it.type == ActionType.DeleteOnSource && !it.isDirectory }
-            val srcFiles = plan.sourceFiles
+        private fun massDeletion(plan: SyncPlan, allDstFiles: Int, firstSync: Boolean, approved: Set<PlannedAction>): RunFailure? {
+            fun files(type: ActionType, among: Collection<PlannedAction>) = among.count { it.type == type && !it.isDirectory }
+            val doneDst = files(ActionType.DeleteOnDestination, approved)
+            val doneSrc = files(ActionType.DeleteOnSource, approved)
+            val delDst = files(ActionType.DeleteOnDestination, plan.actions) - doneDst
+            val delSrc = files(ActionType.DeleteOnSource, plan.actions) - doneSrc
+            val dstFiles = allDstFiles - doneDst
+            val srcFiles = plan.sourceFiles - doneSrc
             val tooMany = { del: Int, known: Int -> del > MASS_DELETE_MIN && del * 2 > known }
             val keepBothTo = if (setup.receives) ActionType.CopyToSource else ActionType.CopyToDestination
             fun writes(t: ActionType, copy: ActionType) = t == copy || (t == ActionType.KeepBoth && keepBothTo == copy)
@@ -1256,12 +1323,20 @@ class DefaultSyncEngine(
             }
         }
 
-        /** Méthode changée pour une qui supprime ([DELETIONS_TO_REVIEW]) : la moindre suppression passe par l'Analyse. */
-        private fun firstDeletions(plan: SyncPlan): RunFailure? = when {
-            setup.job.lastSuccessAt != DELETIONS_TO_REVIEW -> null
-            plan.toDeleteOnRemote > 0 -> deletionsToReview(plan.toDeleteOnRemote, onPhone = false)
-            plan.toDeleteOnLocal > 0 -> deletionsToReview(plan.toDeleteOnLocal, onPhone = true)
-            else -> null
+        /**
+         * Méthode changée pour une qui supprime ([DELETIONS_TO_REVIEW]) : la moindre suppression passe par l'Analyse, sauf
+         * celles déjà confirmées ([approved]) ; une nouvelle, trouvée à la reprise d'une synchro confirmée, aussi.
+         */
+        private fun firstDeletions(plan: SyncPlan, approved: Set<PlannedAction> = emptySet()): RunFailure? {
+            val toReview = setup.job.lastSuccessAt == DELETIONS_TO_REVIEW ||
+                setup.job.lastSuccessAt == DELETIONS_APPROVED && approval != null
+            if (!toReview) return null
+            val left = if (approved.isEmpty()) plan else plan.copy(actions = plan.actions - approved)
+            return when {
+                left.toDeleteOnRemote > 0 -> deletionsToReview(left.toDeleteOnRemote, onPhone = false)
+                left.toDeleteOnLocal > 0 -> deletionsToReview(left.toDeleteOnLocal, onPhone = true)
+                else -> null
+            }
         }
 
         private fun deletionsToReview(count: Int, onPhone: Boolean): RunFailure = RunFailure.Unexpected(
@@ -2417,6 +2492,7 @@ class DefaultSyncEngine(
                 failureDetail = null, mainErrorKind = errorKinds.maxByOrNull { it.value }?.key?.name,
             )
             db.runs().upsert(run)
+            confirmations?.clear(jobId)
             db.runs().pruneItems(run.id)
             db.withWriteTransaction {
                 // Des suppressions restent à montrer si cette synchro n'a pas tout lu, ou si la méthode vient de changer.
@@ -2451,6 +2527,8 @@ class DefaultSyncEngine(
             if (temps.isNotEmpty()) db.runs().insertItems(temps.map { it.copy(id = 0, runId = run.id) })
             cutRunId?.let { db.runs().pruneItems(it) }
             db.jobs().setLastRun(jobId, run.id, now, null)
+            // Coupée par le réseau, elle se reprendra ; un autre échec demande de regarder de nouveau.
+            if (!resumable) confirmations?.clear(jobId)
             return SyncOutcome(run.id, jobId, RunState.Failed, failure)
         }
 
@@ -2462,7 +2540,10 @@ class DefaultSyncEngine(
             if (state == RunState.Cancelled) run = run.copy(failureDetail = null)
             db.runs().upsert(run)
             if (state == RunState.Cancelled) db.runs().pruneItems(run.id)
-            if (state == RunState.Cancelled) forgetApproval(jobId)
+            if (state == RunState.Cancelled) {
+                forgetApproval(jobId)
+                confirmations?.clear(jobId)
+            }
         }
     }
 

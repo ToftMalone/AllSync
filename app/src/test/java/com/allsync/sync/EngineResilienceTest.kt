@@ -372,7 +372,7 @@ class EngineResilienceTest : EngineTestBase() {
         }
         runCatching { sync(id, plan = analyze(id).copy(deletionsConfirmed = true), control = control) }
         assertNotNull(runBlocking { db.runs().unfinishedForJob(id) })
-        // Reprise automatique : sans confirmation, le garde-fou reste (rien n'est supprimé).
+        // Reprise automatique, confirmation perdue (ce moteur ne la garde pas) : le garde-fou reste, rien n'est supprimé.
         val plan = analyze(id).copy(deletionsConfirmed = true)
         assertEquals(RunState.Failed, sync(id, RunTrigger.Scheduled).state)
         assertEquals(150, tree(dst, "/Backup").keys.count { it.startsWith("f") })

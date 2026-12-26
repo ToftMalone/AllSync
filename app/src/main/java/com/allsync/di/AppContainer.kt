@@ -29,12 +29,14 @@ import com.allsync.exec.SyncScheduler
 import com.allsync.secrets.SecretStore
 import com.allsync.storage.DefaultStorageClientFactory
 import com.allsync.storage.StorageClientFactory
+import com.allsync.sync.ConfirmedDeletions
 import com.allsync.sync.DefaultSyncEngine
 import com.allsync.sync.SyncEngine
 import com.allsync.system.AndroidSystemStatus
 import com.allsync.system.SystemStatus
 import com.allsync.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
+import java.io.File
 
 /**
  * Les objets partagés de l'app, créés une fois par processus (docs/spec/etape2.md §2.2). Pas de bibliothèque
@@ -82,7 +84,12 @@ open class DefaultAppContainer(
         )
     }
 
-    override val engine: SyncEngine by lazy { DefaultSyncEngine(database, storageClients, installId = installId()) }
+    override val engine: SyncEngine by lazy {
+        DefaultSyncEngine(
+            database, storageClients, installId = installId(),
+            confirmations = ConfirmedDeletions(File(context.noBackupFilesDir, "confirmed-deletions")),
+        )
+    }
 
     /** Il ne sort que haché avec le job, dans le nom des fichiers temporaires (deux téléphones, un même dossier). */
     @SuppressLint("HardwareIds")
