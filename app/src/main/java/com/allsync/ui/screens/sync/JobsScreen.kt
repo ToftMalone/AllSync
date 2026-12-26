@@ -178,7 +178,7 @@ private fun cardDescription(job: Job, storages: Map<Long, Storage>): String {
 @Composable
 private fun cardStatus(job: Job, run: SyncRun?, notCopied: Int?, now: LocalDateTime): JobCardStatus = when {
     // En pause avant la fin de la comparaison : rien n'est fait, le nombre de fichiers n'est pas connu.
-    run != null -> JobCardStatus.Running(if (run.paused && run.totalFiles == 0) 0 else run.percent, run.paused)
+    run != null -> JobCardStatus.Running(if (run.totalFiles == 0) 0 else run.percent, run.paused)
     !job.isValid -> JobCardStatus.Failed(stringResource(R.string.dash_job_to_recreate))
     job.status == JobStatus.Conflicts -> JobCardStatus.Conflicts(job.pendingConflicts)
     job.hasChoicesToApply -> JobCardStatus.ChoicesToApply(job.choicesToApply)

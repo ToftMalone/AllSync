@@ -137,6 +137,11 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
             IconActionButton(Sym.Home, onClick = { haptics.tick(); nav.home() })
             val paused = run?.paused == true
+            // Arrêtée par Android pendant la pause, elle est relancée à la main : même question qu'un lancement.
+            val resume = rememberManualStart(if (live?.pausedAtRest == true) listOf(job) else emptyList()) {
+                haptics.confirm()
+                repo.resumeSync(jobId)
+            }
             BarButton(
                 stringResource(if (paused) R.string.sync_resume else R.string.sync_pause),
                 icon = if (paused) Sym.PlayArrow else Sym.Pause,
@@ -144,8 +149,12 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 enabled = live != null,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    haptics.confirm()
-                    if (paused) repo.resumeSync(jobId) else repo.pauseSync(jobId)
+                    if (paused) {
+                        resume()
+                    } else {
+                        haptics.confirm()
+                        repo.pauseSync(jobId)
+                    }
                 },
             )
             IconActionButton(

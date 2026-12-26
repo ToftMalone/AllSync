@@ -668,7 +668,8 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
   (« Synchroniser » / « Annuler »), depuis le Détail, l'Analyse et « Tout lancer » (une seule fois pour tous ; refusé, rien
   ne part). Un seul endroit : `rememberManualStart`. Un Wi-Fi facturé à l'usage (partage de connexion) pose la même
   question avec son propre titre ; rien n'est demandé hors ligne, sur un réseau libre, ni pour un VPN sans données mobiles
-  dessous. Accepté, tout se passe comme avant. « Reprendre » ne demande rien.
+  dessous. Accepté, tout se passe comme avant. « Reprendre » ne le
+  demande que si Android avait arrêté la synchro pendant sa pause (elle est relancée).
 - `pause/resume/stop` → `RunRegistry` (+ annulation de la coroutine pour stop).
 - Écran Synchro en cours : une synchro arrêtée depuis la notification ou interrompue par le système n'a pas de
   résultat ; la page se ferme après 1,5 s avec « Synchro arrêtée » ou « Synchro interrompue » (`runs.state`).

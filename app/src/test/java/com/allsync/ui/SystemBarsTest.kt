@@ -9,9 +9,11 @@ import com.allsync.MainViewModel
 import com.allsync.bench.BenchApplication
 import com.allsync.data.ThemeMode
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -20,7 +22,15 @@ import org.robolectric.annotation.Config
 /** L'heure et la batterie restent lisibles quand le thème de l'app n'est pas celui du téléphone. */
 @RunWith(RobolectricTestRunner::class)
 class SystemBarsTest {
-    @get:Rule
+    /** Comme [ScreenTest] : les erreurs laissées par un autre test ne sont pas pour celui-ci. */
+    @get:Rule(order = 0)
+    val leftovers = object : ExternalResource() {
+        override fun before() {
+            runCatching { runTest {} }
+        }
+    }
+
+    @get:Rule(order = 1)
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun darkIcons(): Pair<Boolean, Boolean> = rule.runOnUiThread {

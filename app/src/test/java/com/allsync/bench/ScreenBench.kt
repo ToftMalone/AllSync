@@ -49,7 +49,6 @@ import com.allsync.system.SystemStatus
 import com.allsync.update.AppUpdater
 import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
-import com.allsync.data.model.Endpoint
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.JobDraft

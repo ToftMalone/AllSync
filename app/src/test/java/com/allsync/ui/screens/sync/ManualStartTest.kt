@@ -1,5 +1,6 @@
 package com.allsync.ui.screens.sync
 
+import com.allsync.data.model.SyncRun
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.net.NetworkCapabilities.TRANSPORT_ETHERNET
 import android.net.NetworkCapabilities.TRANSPORT_VPN
@@ -41,7 +42,12 @@ class ManualStartTest : ScreenTest() {
     private val started = mutableListOf<Pair<Long, Boolean>>()
     private val analyses = MutableStateFlow<Map<Long, Analysis>>(emptyMap())
 
+    private val runs = MutableStateFlow<Map<Long, SyncRun>>(emptyMap())
+    private var resumed = 0
+
     override fun repository(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+        override val runs = this@ManualStartTest.runs
+        override fun resumeSync(jobId: Long) { resumed++ }
         override val analyses = this@ManualStartTest.analyses
         override fun startSync(jobId: Long, fromAnalysis: Boolean): Long {
             started += jobId to fromAnalysis
@@ -224,5 +230,26 @@ class ManualStartTest : ScreenTest() {
         pass()
         rule.onNodeWithText(title).assertDoesNotExist()
         assertEquals(emptyList<Any>(), started)
+    }
+
+    /** « Reprendre » une synchro qu'Android a arrêtée la relance : même question. Encore en cours, elle continue. */
+    @Test
+    fun resuming_a_sync_stopped_by_android_asks_too() {
+        wifiOnly(true)
+        mobileData()
+        val paused = repo.runs.value.values.first().copy(jobId = photos, paused = true)
+        runs.value = mapOf(photos to paused)
+        vm.nav.open(Screen.EnCours(photos))
+        showShell()
+        tap("Reprendre")
+        assertEquals(1, resumed)
+
+        runs.value = mapOf(photos to paused.copy(atRest = true))
+        pass()
+        tap("Reprendre")
+        rule.onNodeWithText(title).assertExists()
+        assertEquals(1, resumed)
+        answer("Synchroniser")
+        assertEquals(2, resumed)
     }
 }

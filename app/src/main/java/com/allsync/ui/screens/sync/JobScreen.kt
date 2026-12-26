@@ -99,8 +99,10 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val enabledText = stringResource(R.string.sync_job_enabled_toast)
     val disabledText = stringResource(R.string.sync_job_disabled_toast)
     val runs by repo.runs.collectAsStateWithLifecycle()
-    // Déjà en cours : le bouton y mène sans rien lancer, il n'y a rien à demander.
-    val start = rememberManualStart(if (jobId in runs) emptyList() else listOf(job)) {
+    // Déjà en cours : le bouton y mène sans rien lancer, il n'y a rien à demander. En pause et arrêtée par Android, elle
+    // repart : on demande.
+    val live = runs[jobId]?.let { !it.pausedAtRest } == true
+    val start = rememberManualStart(if (live) emptyList() else listOf(job)) {
         haptics.confirm()
         repo.startSync(jobId)
         nav.open(Screen.EnCours(jobId))
