@@ -173,7 +173,14 @@ class SftpStorageClient(
             }
             s.setServerAliveInterval(KEEPALIVE_MS)
             s.serverAliveCountMax = 4
-            s.connect(CONNECT_TIMEOUT_MS)
+            try {
+                s.connect(CONNECT_TIMEOUT_MS)
+            } catch (e: OutOfMemoryError) {
+                // Clé ouverte avec une mauvaise phrase secrète : jsch y lit une longueur au hasard, parfois énorme.
+                if (secret !is StorageSecret.SshKey) throw e
+                cut(s)
+                throw StorageException(SftpErrors.ofKey(secret) ?: StorageError.Io(e.message), e)
+            }
             return s
         } catch (e: StorageException) {
             throw e

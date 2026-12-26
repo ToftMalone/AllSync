@@ -56,6 +56,8 @@ internal object SftpErrors {
                 pair.decrypt(pass)
             } catch (e: Exception) {
                 false
+            } catch (e: OutOfMemoryError) {
+                false // mauvaise phrase secrète : jsch lit une longueur au hasard dans la clé mal déchiffrée
             } finally {
                 pass.fill(0)
             }
