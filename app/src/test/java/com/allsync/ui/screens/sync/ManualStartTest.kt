@@ -199,7 +199,10 @@ class ManualStartTest : ScreenTest() {
         pass(1_000)
         tap("Synchroniser 3 fichiers")
         rule.onNodeWithText(title).assertExists()
+        // L'horloge arrêtée, l'ancien écran ne serait jamais détruit : la question resterait sans avoir été gardée.
+        rule.mainClock.autoAdvance = true
         tester.emulateSavedInstanceStateRestore()
+        rule.mainClock.autoAdvance = false
         pass(1_000)
         rule.onNodeWithText(title).assertExists()
         assertEquals(emptyList<Any>(), started)
