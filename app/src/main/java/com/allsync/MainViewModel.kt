@@ -13,10 +13,13 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.JobInvalidReason
 import com.allsync.data.model.Storage
+import com.allsync.storage.StorageSecret
 import com.allsync.nav.NavState
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.nav.Tab
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import com.allsync.notify.UpdateNotifier
@@ -288,8 +292,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         nav.open(Screen.Historique)
         // Une saisie recouverte ramène à elle au lieu de l'Historique : rien à filtrer alors.
         val shown = nav.state.value.let { it.tab == Tab.History && it.stack.isEmpty() }
-        if (shown) _historyJob.value = jobId
+        if (shown) {
+            _historyJob.value = jobId
+            _journalOpened.value = true
+        }
     }
+
+    private val _journalOpened = MutableStateFlow(false)
+
+    /** « Voir le journal » vient d'ouvrir l'Historique : il repart de « Tous », en haut, puis [journalShown]. */
+    val journalOpened: StateFlow<Boolean> = _journalOpened.asStateFlow()
+
+    fun journalShown() { _journalOpened.value = false }
 
     fun clearHistoryJob() { _historyJob.value = null }
 
@@ -346,11 +360,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: SecretNotSavedException) {
                 form.keepWithoutSecret(e.storageId)
+                val key = secret is StorageSecret.SshKey
+                sayIfClosed(form, if (key) R.string.cfg_add_key_not_saved else R.string.cfg_add_password_not_saved)
             } catch (e: Exception) {
                 form.saving = false
                 form.saveFailed = true
+                sayIfClosed(form, R.string.cfg_add_save_failed_text)
             }
         }
+    }
+
+    private val _messages = Channel<Int>(Channel.BUFFERED)
+
+    /** Textes à dire en bas de l'écran, quand la page qui les dirait n'est plus là. */
+    val messages: Flow<Int> = _messages.receiveAsFlow()
+
+    /** Page quittée pendant l'enregistrement : son échec n'a plus que ce message pour être dit. */
+    private fun sayIfClosed(form: StorageForm, text: Int) {
+        if (storageForms.values.none { it === form }) _messages.trySend(text)
     }
 
     init {
@@ -398,16 +425,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Le job de [saved] vient d'être enregistré : une modification du même job, recouverte par celle-ci, repart de lui et
      * n'y ajoute que ce qui y a été changé. Sinon l'enregistrer ensuite remettrait l'ancienne méthode sans rien dire.
      */
-    private fun rebaseCovered(saved: JobDraft) {
-        coveredDrafts.replaceAll { covered ->
-            val (draft, baseline) = covered
-            if (saved.editJobId == null || draft.editJobId != saved.editJobId) return@replaceAll covered
-            fun <T> pick(field: JobDraft.() -> T): T = if (draft.field() == baseline.field()) saved.field() else draft.field()
-            draft.copy(
-                name = pick { name }, remote = pick { remote }, local = pick { local }, method = pick { method },
-                triggers = pick { triggers }, filters = pick { filters }, options = pick { options },
-            ) to saved
+    private fun rebase(covered: Pair<JobDraft, JobDraft>, saved: JobDraft): Pair<JobDraft, JobDraft> {
+        val (draft, baseline) = covered
+        if (saved.editJobId == null || draft.editJobId != saved.editJobId) return covered
+        fun <T> pick(field: JobDraft.() -> T): T = if (draft.field() == baseline.field()) saved.field() else draft.field()
+        return draft.copy(
+            name = pick { name }, remote = pick { remote }, local = pick { local }, method = pick { method },
+            triggers = pick { triggers }, filters = pick { filters }, options = pick { options },
+        ) to saved
+    }
+
+    /**
+     * L'assistant n° [rank] a enregistré [saved] : il se ferme où qu'il soit dans la pile, une notification touchée
+     * entre-temps ayant pu poser une page, voire un autre assistant, par-dessus. [created] : le job créé, montré à sa place.
+     */
+    private fun closeSavedWizard(rank: Int, saved: JobDraft, created: Long?) {
+        if (nav.state.value.wizards > rank) {
+            coveredDrafts.removeAt(rank - 1)
+            val (draft, baseline) = rebase(_draft.value to draftBaseline, saved)
+            draftBaseline = baseline
+            _draft.value = draft
         }
+        coveredDrafts.replaceAll { rebase(it, saved) }
+        nav.closeWizard(rank, created?.let { Screen.Job(it) })
     }
 
     /** Prépare un nouveau job à partir de [draft] (idée de premier job pré-remplie), sans ouvrir d'écran. */
@@ -493,15 +533,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             filters = d.filters, options = d.options,
         )
         _savingDraft.value = true
+        val rank = nav.state.value.wizards
         viewModelScope.launch {
             try {
                 val id = repository.saveJob(job)
-                if (existing != null) rebaseCovered(JobDraft.from(job))
                 // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas),
                 // sauf un miroir : sa première synchro automatique supprimerait sans confirmation dans un dossier neuf.
                 if (existing?.invalidReason != null && !d.method.isMirror) repository.setJobEnabled(id, true)
                 // Modification : on ferme toutes les étapes ouvertes (deux pour « Recréer »), retour au Détail.
-                if (existing == null) nav.finishWizard(id) else nav.closeWizard()
+                closeSavedWizard(rank, JobDraft.from(job), created = id.takeIf { existing == null })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.ui.components.LocalToaster
@@ -26,6 +27,8 @@ fun AllSyncApp(vm: MainViewModel) {
     val settings = vm.settings.collectAsStateWithLifecycle().value ?: return
     // Un seul message court pour toute l'app ; chaque coquille le dessine au-dessus de ses barres du bas.
     val toaster = remember { Toaster() }
+    val resources = LocalResources.current
+    LaunchedEffect(vm, resources) { vm.messages.collect { toaster.show(resources.getString(it)) } }
     val activity = LocalActivity.current as? ComponentActivity
     LaunchedEffect(activity, settings.theme) { activity?.edgeToEdge(vm) }
     AllSyncTheme(settings) {

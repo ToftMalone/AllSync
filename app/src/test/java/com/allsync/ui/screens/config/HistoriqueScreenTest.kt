@@ -114,4 +114,20 @@ class HistoriqueScreenTest : ScreenTest() {
         assertEquals(Screen.AjoutStockage(), vm.nav.current)
         assertEquals(null, vm.historyJob.value)
     }
+
+    /** L'onglet garde son filtre d'une visite à l'autre : « Voir le journal » montre quand même la synchro demandée. */
+    @Test
+    fun the_journal_opens_without_the_filter_left_on_the_tab() {
+        history.value = listOf(entry(5, FakeIds.JOB_PHOTOS, RunOutcome.Success))
+        vm.nav.selectTab(Tab.History)
+        showShell()
+        tapRow("Erreurs")
+        pass(1_000)
+        rule.onNodeWithText("Photos · ", substring = true).assertDoesNotExist()
+        vm.nav.selectTab(Tab.Jobs)
+        pass(1_000)
+        vm.openJournal(FakeIds.JOB_PHOTOS)
+        pass(1_000)
+        rule.onNodeWithText("Photos · ", substring = true).assertIsDisplayed()
+    }
 }

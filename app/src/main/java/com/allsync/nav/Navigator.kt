@@ -147,13 +147,35 @@ class Navigator(initial: NavState = NavState()) {
     }
 
     /**
+     * Ferme l'assistant n° [rank] en partant du bas ([NavState.wizards]) : celui du dessus comme [closeWizard] ou
+     * [finishWizard], un autre sans toucher aux pages ouvertes par-dessus. [created] prend sa place.
+     */
+    fun closeWizard(rank: Int, created: Screen.Job?) {
+        val s = _state.value
+        val from = s.stack.indices.filter { s.stack[it].isWizard && (it == 0 || !s.stack[it - 1].isWizard) }.getOrNull(rank - 1)
+            ?: return
+        val above = s.stack.drop(from).dropWhile { it.isWizard }
+        when {
+            above.isNotEmpty() -> {
+                val stack = s.stack.take(from) + listOfNotNull(created) + above
+                _state.value = s.copy(stack = stack.filterIndexed { i, page -> i == 0 || page != stack[i - 1] })
+            }
+            created != null -> finishWizard(created.jobId)
+            else -> closeWizard()
+        }
+    }
+
+    /**
      * Une synchro s'est terminée : chaque « Synchro en cours » de [jobId] dans la pile devient « Synchro terminée »
      * ([runId]) à la même place ; on ne revient pas sur une synchro finie.
      */
     fun onSyncFinished(jobId: Long, runId: Long) {
         _state.update { s ->
-            if (s.stack.none { it == Screen.EnCours(jobId) }) s
-            else s.copy(stack = s.stack.map { if (it == Screen.EnCours(jobId)) Screen.Termine(runId) else it }.distinct())
+            if (s.stack.none { it == Screen.EnCours(jobId) }) return@update s
+            // Une seule page de ce bilan. Les autres restent à leur place, même en double : elles séparent deux saisies.
+            val done = Screen.Termine(runId)
+            val stack = s.stack.map { if (it == Screen.EnCours(jobId)) done else it }
+            s.copy(stack = stack.filterIndexed { i, page -> page != done || stack.indexOf(done) == i })
         }
     }
 

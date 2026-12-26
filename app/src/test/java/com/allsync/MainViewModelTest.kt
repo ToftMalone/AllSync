@@ -12,7 +12,10 @@ import com.allsync.data.model.SyncMethod
 import com.allsync.nav.Screen
 import com.allsync.nav.isWizard
 import com.allsync.ui.screens.config.StorageForm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -180,6 +183,8 @@ class MainViewModelTest {
             assertTrue(form.secretNotSaved)
             assertFalse("le bouton sert de nouveau", form.saving)
             assertNull("la page reste ouverte", form.savedId)
+            assertFalse("déjà enregistré : rien à abandonner", form.hasUnsavedInput)
+            assertEquals(db.storages().all().single { it.host == "nas.local" }.id, form.keptId)
         }
         assertEquals(1, db.storages().all().count { it.host == "nas.local" })
         form.updatePassword("")
@@ -339,6 +344,55 @@ class MainViewModelTest {
         vm.nav.home()
         settle()
         assertNotSame("page fermée : formulaire oublié", first, form())
+        app.container.database.close()
+    }
+
+    /** Notification touchée pendant l'enregistrement, puis « Modifier » un autre job : seul l'assistant enregistré se ferme. */
+    @Test
+    fun a_wizard_saved_under_another_one_closes_alone() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        suspend fun job(name: String) = db.jobs().insert(
+            JobEntity(name = name, localStorageId = phone, localPath = "/$name", remoteStorageId = nas, remotePath = "/$name", method = "SendOnly"),
+        )
+        val photos = job("Photos")
+        val music = job("Musique")
+        val vm = MainViewModel(app)
+        suspend fun until(done: suspend () -> Boolean) = withTimeout(5_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        }
+        until { vm.repository.job(music) != null }
+        vm.nav.open(Screen.Job(photos))
+        vm.editJob(photos, step = 1)
+        vm.updateDraft { it.copy(name = "Vacances") }
+        vm.saveDraft()
+        vm.openRun(music)
+        vm.editJob(music, step = 1)
+        vm.updateDraft { it.copy(name = "Disques") }
+        until { !vm.savingDraft.value }
+        assertEquals("Vacances", db.jobs().get(photos)!!.name)
+        assertEquals(listOf(Screen.Job(photos), Screen.Job(music), Screen.Nouveau1(music)), vm.nav.state.value.stack)
+        assertEquals("sa saisie est intacte", "Disques", vm.draft.value.name)
+        assertEquals("Musique", vm.draftBaseline.name)
+        db.close()
+    }
+
+    @Test
+    fun a_password_refused_after_the_page_was_left_is_still_said() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        val vm = MainViewModel(app)
+        val form = StorageForm.new(StorageType.FTP, "nas.local") { it.name }
+        form.updateUser("moi")
+        form.updatePassword("secret")
+        vm.saveStorageForm(form, null) // sa page n'est pas dans la pile : quittée
+        val said = async(Dispatchers.Default) { vm.messages.first() }
+        withTimeout(5_000) { while (!said.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) } }
+        assertEquals(R.string.cfg_add_password_not_saved, said.await())
         app.container.database.close()
     }
 }

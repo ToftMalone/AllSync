@@ -202,4 +202,25 @@ class NavigatorTest {
         assertEquals(Tab.Home, nav.state.value.tab)
         assertTrue(stack.isEmpty())
     }
+
+    /** Deux saisies séparées par le Détail du même job : la fin d'une synchro ne doit pas les coller. */
+    @Test
+    fun a_finished_sync_keeps_two_wizards_apart() {
+        val nav = Navigator(
+            NavState(stack = listOf(Screen.Job(1), Screen.Nouveau1(1), Screen.Job(1), Screen.Nouveau2(1), Screen.EnCours(2), Screen.Termine(9))),
+        )
+        nav.onSyncFinished(2, 9)
+        assertEquals(listOf(Screen.Job(1), Screen.Nouveau1(1), Screen.Job(1), Screen.Nouveau2(1), Screen.Termine(9)), nav.state.value.stack)
+        assertEquals(2, nav.state.value.wizards)
+    }
+
+    @Test
+    fun a_saved_wizard_closes_under_the_pages_opened_over_it() {
+        val nav = Navigator(NavState(stack = listOf(Screen.Job(1), Screen.Nouveau2(1), Screen.EnCours(1))))
+        nav.closeWizard(1, created = null)
+        assertEquals(listOf(Screen.Job(1), Screen.EnCours(1)), nav.state.value.stack)
+        val two = Navigator(NavState(stack = listOf(Screen.Nouveau1(), Screen.Nouveau2(), Screen.Job(2), Screen.Nouveau1(2))))
+        two.closeWizard(1, created = Screen.Job(3))
+        assertEquals(listOf(Screen.Job(3), Screen.Job(2), Screen.Nouveau1(2)), two.state.value.stack)
+    }
 }

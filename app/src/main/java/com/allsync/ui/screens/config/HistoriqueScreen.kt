@@ -57,6 +57,8 @@ import com.allsync.ui.components.IconCircleButton
 import com.allsync.ui.components.LocalToaster
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.StatusBadge
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import com.allsync.ui.components.Symbol
 import com.allsync.ui.components.groupShape
 import com.allsync.ui.components.rememberListEntrance
@@ -144,7 +146,16 @@ fun HistoriqueScreen(vm: MainViewModel, nav: Navigator) {
     val fileName = stringResource(R.string.cfg_history_export_file, today.toString())
 
     val entrance = rememberListEntrance(filter to journal?.id)
-    PageLazyColumn {
+    val list = rememberLazyListState()
+    // L'onglet garde son filtre et son défilement : « Voir le journal » ne doit pas y cacher la synchro demandée.
+    val journalOpened by vm.journalOpened.collectAsStateWithLifecycle()
+    LaunchedEffect(journalOpened) {
+        if (!journalOpened) return@LaunchedEffect
+        filter = HistoryFilter.All
+        list.scrollToItem(0)
+        vm.journalShown()
+    }
+    PageLazyColumn(state = list) {
         item(key = "header") {
             PageHeader.Tab(
                 title = stringResource(R.string.screen_historique),
