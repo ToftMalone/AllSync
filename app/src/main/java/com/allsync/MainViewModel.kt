@@ -12,6 +12,8 @@ import com.allsync.di.AppContainer
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobDraft
 import com.allsync.data.model.JobInvalidReason
+import com.allsync.data.model.JobOverlap
+import com.allsync.data.model.overlaps
 import com.allsync.data.model.Storage
 import com.allsync.storage.StorageSecret
 import com.allsync.nav.NavState
@@ -514,13 +516,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hideDraftSaveFailed() { _draftSaveFailed.value = false }
 
+    private val _draftOverlap = MutableStateFlow<Pair<JobDraft, List<JobOverlap>>?>(null)
+
+    /**
+     * Le brouillon n'a pas été enregistré : son dossier sert aussi à d'autres jobs, et l'un peut supprimer les fichiers de
+     * l'autre. L'assistant demande, tant que son brouillon est celui-là : « Enregistrer quand même » ([saveDraft]) ou
+     * « Modifier » ([hideDraftOverlap]).
+     */
+    val draftOverlap: StateFlow<Pair<JobDraft, List<JobOverlap>>?> = _draftOverlap.asStateFlow()
+
+    fun hideDraftOverlap() { _draftOverlap.value = null }
+
+    /**
+     * Les dossiers partagés dont il faut avertir avant d'enregistrer [job] : pour un nouveau job, ou un dossier ou une
+     * méthode qui changent ; sinon seulement ceux qui n'existaient pas (un filtre retiré), les autres ont été acceptés.
+     */
+    private fun newOverlaps(job: Job, before: Job?): List<JobOverlap> {
+        val storages = repository.storages.value
+        val now = job.overlaps(repository.jobs.value, storages)
+        if (before == null || !before.isValid || before.method != job.method) return now
+        if (before.remote != job.remote || before.local != job.local) return now
+        val known = before.overlaps(repository.jobs.value, storages).map { it.other.id to it.side }
+        return now.filter { (it.other.id to it.side) !in known }
+    }
+
     /**
      * Enregistre le brouillon : crée le job (« Créer le job », l'assistant laisse place au Détail du job) ou applique la
      * modification (« Enregistrer », retour au Détail). Sans effet si le brouillon est incomplet. L'écriture se fait
      * hors du fil principal ; la navigation suit une fois le job enregistré. Un échec laisse l'assistant ouvert
-     * ([draftSaveFailed]).
+     * ([draftSaveFailed]), un dossier partagé dangereusement aussi ([draftOverlap]), sauf [despiteOverlap].
      */
-    fun saveDraft() {
+    fun saveDraft(despiteOverlap: Boolean = false) {
         val d = _draft.value
         if (!d.isComplete || _savingDraft.value) return
         val remote = d.remote ?: return
@@ -532,6 +558,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             triggers = if (d.method.sendsFromPhone) d.triggers else d.triggers.copy(onNewFile = false),
             filters = d.filters, options = d.options,
         )
+        val overlaps = if (despiteOverlap) emptyList() else newOverlaps(job, existing)
+        _draftOverlap.value = if (overlaps.isEmpty()) null else d to overlaps
+        if (overlaps.isNotEmpty()) return
         _savingDraft.value = true
         val rank = nav.state.value.wizards
         viewModelScope.launch {

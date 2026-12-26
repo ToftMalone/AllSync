@@ -12,6 +12,17 @@
     <!-- Sous le titre « Enregistrement impossible » -->
     <string name="create_save_failed_text">Le job n’a pas été créé. Réessaie.</string>
     <string name="create_save_failed_edit_text">Les modifications n’ont pas été enregistrées. Réessaie.</string>
+    <!-- Avant d’enregistrer, un job dont le dossier sert aussi à d’autres -->
+    <plurals name="create_overlap_title">
+        <item quantity="one">Dossier partagé avec un autre job</item>
+        <item quantity="many">Dossier partagé avec d’autres jobs</item>
+        <item quantity="other">Dossier partagé avec d’autres jobs</item>
+    </plurals>
+    <!-- %1$s = nom de l’autre job, %2$s = dossier, %3$s = stockage -->
+    <string name="create_overlap_deletes">Ce job peut supprimer des fichiers de «\u00A0%1$s\u00A0» dans %2$s (%3$s).</string>
+    <string name="create_overlap_deleted">«\u00A0%1$s\u00A0» peut supprimer des fichiers de ce job dans %2$s (%3$s).</string>
+    <string name="create_overlap_both">Ce job et «\u00A0%1$s\u00A0» peuvent supprimer les fichiers l’un de l’autre dans %2$s (%3$s).</string>
+    <string name="create_overlap_save">Enregistrer quand même</string>
 
     <!-- Types de stockage, accolés au nom (« NAS · SMB ») -->
     <string name="create_type_smb">SMB</string>

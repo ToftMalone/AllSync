@@ -483,6 +483,19 @@ l'utilisateur relance après vérification) :
   (assertion, `DecisionsTest`).
 - Jamais d'écriture ni de suppression hors de la racine du job, jamais dans `.allsync/` sauf la gestion des versions.
 
+**Dossier partagé par deux jobs** (décidé le 26/12/2026, `data/model/JobOverlap.kt`). À l'enregistrement d'un job depuis
+l'assistant, si un de ses dossiers est le même qu'un dossier d'un autre job, dedans, ou le contient, et que l'un peut y
+supprimer des fichiers de l'autre, un dialogue nomme l'autre job, le dossier et le risque : « Enregistrer quand même » ou
+« Modifier » (rien n'est enregistré).
+- Même endroit : même stockage, ou même type, hôte et port, le partage ou le dossier de base comptant dans le chemin (pas
+  le compte) ; casse ignorée sur le téléphone et en SMB, comme le moteur.
+- Peut supprimer du côté partagé : un miroir qui y reçoit et « … puis supprimer » qui y prend ses fichiers, toujours ; « À
+  double sens », sauf si l'autre job ne fait qu'y lire (« … uniquement ») : il ne reporte que des suppressions voulues.
+- Pas de question si le job du dossier du dessus exclut l'autre dossier par ses filtres, ni face à un job à recréer.
+- Demandé pour un nouveau job, un job recréé, un dossier ou une méthode qui changent ; pour une autre modification,
+  seulement si le partage est nouveau (un filtre retiré). « Dupliquer » ne demande rien : la question vient en modifiant
+  la copie. Ni l'import d'une configuration ni un changement d'adresse de stockage ne posent la question.
+
 ### 5.4 Filtres glob
 
 Motifs relatifs à la racine du job, séparateur `/`, insensibles à la casse si un côté l'est. `*` = tout sauf `/` ;

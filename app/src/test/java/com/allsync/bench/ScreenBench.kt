@@ -49,6 +49,7 @@ import com.allsync.system.SystemStatus
 import com.allsync.update.AppUpdater
 import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
+import com.allsync.data.model.Endpoint
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.JobDraft
@@ -500,6 +501,15 @@ class ScreenBench {
         vm.startDraft(photosDraft())
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
+        open(Screen.Nouveau3())
+    }
+
+    /** « Créer le job » alors que « Musique », un miroir, contient le dossier choisi. */
+    @Test fun nouveau3DossierPartage() = shell("Nouveau3-dossier-partage", interact = { rule.onNodeWithText("Créer le job").performClick() }) {
+        vm.startDraft(
+            photosDraft().copy(name = "Vinyles", local = Endpoint(FakeIds.PHONE, "/Music/Vinyles"), method = SyncMethod.ReceiveOnly),
+        )
+        open(Screen.Nouveau1())
         open(Screen.Nouveau3())
     }
 

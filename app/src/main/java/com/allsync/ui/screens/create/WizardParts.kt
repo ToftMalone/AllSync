@@ -2,6 +2,8 @@ package com.allsync.ui.screens.create
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -26,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.model.JobDraft
+import com.allsync.data.model.JobOverlap
 import com.allsync.data.model.Side
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageType
@@ -112,6 +116,10 @@ internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDr
             onDismiss = vm::hideDraftSaveFailed,
         )
     }
+    val overlap by vm.draftOverlap.collectAsStateWithLifecycle()
+    overlap?.takeIf { (saved, _) -> saved == draft }?.let { (_, jobs) ->
+        OverlapDialog(jobs, vm, onSave = { vm.saveDraft(despiteOverlap = true) }, onDismiss = vm::hideDraftOverlap)
+    }
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
@@ -132,6 +140,31 @@ internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDr
         )
     }
     return { if (!saving) { if (changed) asking = true else nav.closeWizard() } }
+}
+
+/** Avant d'enregistrer : le dossier sert aussi à d'autres jobs, et des fichiers peuvent être supprimés. Une phrase par job. */
+@Composable
+private fun OverlapDialog(overlaps: List<JobOverlap>, vm: MainViewModel, onSave: () -> Unit, onDismiss: () -> Unit) {
+    val storages by vm.repository.storages.collectAsStateWithLifecycle()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(pluralStringResource(R.plurals.create_overlap_title, overlaps.distinctBy { it.other.id }.size)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                overlaps.forEach { o ->
+                    val storage = storages.firstOrNull { it.id == o.folder.storageId }?.name.orEmpty()
+                    val risk = when {
+                        o.deletes && o.deleted -> R.string.create_overlap_both
+                        o.deletes -> R.string.create_overlap_deletes
+                        else -> R.string.create_overlap_deleted
+                    }
+                    Text(stringResource(risk, o.other.name, o.folder.path, storage), style = rf(14, 20))
+                }
+            }
+        },
+        confirmButton = { TextButton(onSave) { Text(stringResource(R.string.create_overlap_save)) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.a11y_edit)) } },
+    )
 }
 
 /**
