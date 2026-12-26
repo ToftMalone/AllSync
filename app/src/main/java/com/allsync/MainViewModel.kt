@@ -285,8 +285,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** « Voir le journal » de Synchro terminée : l'Historique, sur les synchros de [jobId]. */
     fun openJournal(jobId: Long) {
-        _historyJob.value = jobId
         nav.open(Screen.Historique)
+        // Une saisie recouverte ramène à elle au lieu de l'Historique : rien à filtrer alors.
+        val shown = nav.state.value.let { it.tab == Tab.History && it.stack.isEmpty() }
+        if (shown) _historyJob.value = jobId
     }
 
     fun clearHistoryJob() { _historyJob.value = null }

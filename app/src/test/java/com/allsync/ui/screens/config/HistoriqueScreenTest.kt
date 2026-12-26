@@ -103,4 +103,15 @@ class HistoriqueScreenTest : ScreenTest() {
         pass(1_000)
         rule.onNodeWithText("Musique · ", substring = true).assertIsDisplayed()
     }
+
+    /** « Voir le journal » au-dessus d'une saisie ramène à elle : l'Historique ouvert plus tard montre tout. */
+    @Test
+    fun a_journal_that_did_not_open_leaves_no_filter() {
+        vm.nav.selectTab(Tab.History)
+        vm.nav.open(Screen.AjoutStockage())
+        vm.nav.open(Screen.Termine(5))
+        vm.openJournal(FakeIds.JOB_PHOTOS)
+        assertEquals(Screen.AjoutStockage(), vm.nav.current)
+        assertEquals(null, vm.historyJob.value)
+    }
 }
