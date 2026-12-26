@@ -255,6 +255,42 @@ class MainViewModelTest {
     }
 
     @Test
+    fun saving_over_an_edit_of_the_same_job_is_not_undone_by_that_edit() = runBlocking {
+        ShadowEnvironment.addExternalDir("emulated/0")
+        val app = RuntimeEnvironment.getApplication() as AllSyncApplication
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+        val db = app.container.database
+        val phone = db.storages().insert(StorageEntity(type = "PHONE", name = "Téléphone", auth = "None"))
+        val nas = db.storages().insert(StorageEntity(type = "SMB", name = "NAS", host = "nas", auth = "Password"))
+        val photos = db.jobs().insert(
+            JobEntity(name = "Photos", localStorageId = phone, localPath = "/DCIM", remoteStorageId = nas, remotePath = "/Copie", method = "SendMirror"),
+        )
+        val vm = MainViewModel(app)
+        suspend fun until(done: suspend () -> Boolean) = withTimeout(5_000) {
+            while (!done()) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+        }
+        until { vm.repository.job(photos) != null }
+
+        // Le nom est en cours de saisie ; la notification mène au Détail du même job, où le miroir est abandonné.
+        vm.nav.open(Screen.Job(photos))
+        vm.editJob(photos, step = 1)
+        vm.updateDraft { it.copy(name = "Vacances") }
+        vm.openRun(photos)
+        vm.editJob(photos, step = 2)
+        vm.updateDraft { it.withMethod(SyncMethod.SendOnly) }
+        vm.saveDraft()
+        until { vm.nav.current == Screen.Job(photos) && db.jobs().get(photos)!!.method == "SendOnly" }
+        vm.nav.back()
+        assertEquals(Screen.Nouveau1(photos), vm.nav.current)
+        assertEquals("Vacances", vm.draft.value.name)
+        vm.saveDraft()
+        until { db.jobs().get(photos)!!.name == "Vacances" }
+        assertEquals("le miroir ne revient pas", "SendOnly", db.jobs().get(photos)!!.method)
+        until { vm.nav.state.value.stack.none { it.isWizard } }
+        db.close()
+    }
+
+    @Test
     fun a_second_storage_form_leaves_the_first_one_alone() = runBlocking {
         ShadowEnvironment.addExternalDir("emulated/0")
         val app = RuntimeEnvironment.getApplication() as AllSyncApplication

@@ -354,6 +354,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         nav.open(page)
     }
 
+    /**
+     * Le job de [saved] vient d'être enregistré : une modification du même job, recouverte par celle-ci, repart de lui et
+     * n'y ajoute que ce qui y a été changé. Sinon l'enregistrer ensuite remettrait l'ancienne méthode sans rien dire.
+     */
+    private fun rebaseCovered(saved: JobDraft) {
+        coveredDrafts.replaceAll { covered ->
+            val (draft, baseline) = covered
+            if (saved.editJobId == null || draft.editJobId != saved.editJobId) return@replaceAll covered
+            fun <T> pick(field: JobDraft.() -> T): T = if (draft.field() == baseline.field()) saved.field() else draft.field()
+            draft.copy(
+                name = pick { name }, remote = pick { remote }, local = pick { local }, method = pick { method },
+                triggers = pick { triggers }, filters = pick { filters }, options = pick { options },
+            ) to saved
+        }
+    }
+
     /** Prépare un nouveau job à partir de [draft] (idée de premier job pré-remplie), sans ouvrir d'écran. */
     fun startDraft(draft: JobDraft = JobDraft()) {
         _draft.value = draft.copy(editJobId = null)
@@ -427,6 +443,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val id = repository.saveJob(job)
+                if (existing != null) rebaseCovered(JobDraft.from(job))
                 // Un job à recréer qui a maintenant un dossier de chaque côté reprend (le dépôt refuse s'il ne l'est pas),
                 // sauf un miroir : sa première synchro automatique supprimerait sans confirmation dans un dossier neuf.
                 if (existing?.invalidReason != null && !d.method.isMirror) repository.setJobEnabled(id, true)
