@@ -89,6 +89,30 @@ class TinkSecretStoreTest {
         assertNull(store.get(6))
     }
 
+    /** Un job et un stockage de même id ont chacun leur secret, et l'un ne se lit jamais à la place de l'autre. */
+    @Test
+    fun job_password_is_kept_apart_from_storage_secrets() = runBlocking {
+        store.put(1, StorageSecret.Password("du stockage".toCharArray()))
+        store.putJobPassword(1, StorageSecret.Password("du job é€".toCharArray()))
+        store.putJobPassword(2, StorageSecret.Password("d'un autre".toCharArray()))
+        assertEquals("du stockage", String((store.get(1) as StorageSecret.Password).value))
+        assertEquals("du job é€", String(store.jobPassword(1)!!.value))
+        assertFalse(File(dir, "job-1.bin").readBytes().toString(Charsets.ISO_8859_1).contains("job"))
+
+        File(dir, "1.bin").copyTo(File(dir, "job-3.bin"))
+        File(dir, "job-1.bin").copyTo(File(dir, "3.bin"))
+        File(dir, "job-1.bin").copyTo(File(dir, "job-2.bin"), overwrite = true)
+        assertNull(store.jobPassword(3))
+        assertNull(store.get(3))
+        assertNull(store.jobPassword(2))
+
+        store.delete(1)
+        assertEquals("du job é€", String(store.jobPassword(1)!!.value))
+        store.deleteJobPassword(1)
+        assertNull(store.jobPassword(1))
+        store.deleteJobPassword(1)
+    }
+
     @Test
     fun missing_secret_is_null() = runBlocking {
         assertNull(store.get(42))

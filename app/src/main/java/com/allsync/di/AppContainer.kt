@@ -88,6 +88,7 @@ open class DefaultAppContainer(
         DefaultSyncEngine(
             database, storageClients, installId = installId(),
             confirmations = ConfirmedDeletions(File(context.noBackupFilesDir, "confirmed-deletions")),
+            encryptionPassword = { secrets.jobPassword(it)?.value },
         )
     }
 

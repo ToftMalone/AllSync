@@ -34,6 +34,7 @@ import com.allsync.storage.StorageClientFactory
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
 import com.allsync.storage.StoragePaths
+import com.allsync.storage.crypt.CryptStorageClient
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDateTime
@@ -70,19 +71,24 @@ import kotlinx.coroutines.withContext
  * @param installId identifiant stable de cette installation : avec le job, il marque les fichiers temporaires, pour ne pas
  *   toucher à ceux qu'un autre job ou un autre téléphone est en train d'écrire au même endroit. Vide = pas de marque.
  * @param confirmations suppressions confirmées d'une synchro pas encore finie ; null = redemandées à chaque reprise.
+ * @param encryptionPassword mot de passe de chiffrement d'un job, null s'il manque (un job chiffré échoue alors).
  * @param maxOpenPauseMs au-delà, une pause au milieu d'un fichier ferme le transfert, repris ensuite.
  * @param maxTransfers fichiers copiés en même temps (1 quand un côté est en FTP).
  */
 class DefaultSyncEngine(
     private val db: AllSyncDatabase,
-    private val clients: StorageClientFactory,
+    clients: StorageClientFactory,
     private val clock: () -> Long = System::currentTimeMillis,
     private val retryDelaysMs: List<Long> = listOf(1_000L, 5_000L),
     private val installId: String = "",
     private val maxOpenPauseMs: Long = 20_000L,
     private val confirmations: ConfirmedDeletions? = null,
     private val maxTransfers: Int = MAX_TRANSFERS,
+    encryptionPassword: suspend (jobId: Long) -> CharArray? = { null },
 ) : SyncEngine {
+
+    /** Le seul moyen d'ouvrir un client ici : un job chiffré n'en a jamais qui écrive en clair sur son stockage. */
+    private val jobClients = JobClients(clients, encryptionPassword)
 
     // ---- API ----------------------------------------------------------------------------------------------------
 
@@ -225,9 +231,9 @@ class DefaultSyncEngine(
         if (setup.source.id == setup.destination.id && nested(setup.sourceRoot, setup.destinationRoot)) {
             throw PlanFailure(RunFailure.Unexpected(RunFailure.GUARD_NESTED), StorageError.Unsupported("dossiers imbriqués"))
         }
-        val src = connect(setup.source, setup.sourceRoot, FileComparator.SideKind.Source, markStorages)
+        val src = connect(setup, setup.source, setup.sourceRoot, FileComparator.SideKind.Source, markStorages)
         val dst = try {
-            connect(setup.destination, setup.destinationRoot, FileComparator.SideKind.Destination, markStorages)
+            connect(setup, setup.destination, setup.destinationRoot, FileComparator.SideKind.Destination, markStorages)
         } catch (e: Throwable) {
             runCatching { src.client.close() }
             throw e
@@ -241,9 +247,9 @@ class DefaultSyncEngine(
         }
     }
 
-    private suspend fun connect(storage: Storage, root: String, kind: FileComparator.SideKind, mark: Boolean): Side {
+    private suspend fun connect(setup: Setup, storage: Storage, root: String, kind: FileComparator.SideKind, mark: Boolean): Side {
         val client = try {
-            clients.create(storage)
+            jobClients.open(setup.job, storage)
         } catch (e: StorageException) {
             if (mark) markFailed(storage, e.error)
             throw SideFailure(storage.id, root, e.error, e)
@@ -254,6 +260,8 @@ class DefaultSyncEngine(
                 db.storages().markOnline(storage.id, clock(), info.space?.freeBytes, info.space?.totalBytes)
                 if (info.encrypted == false) db.storages().markUnencrypted(storage.id)
             }
+            // Avant de lire ou d'écrire quoi que ce soit : mauvais mot de passe, ou dossier de fichiers non chiffrés.
+            (client as? CryptStorageClient)?.checkFolder()
         } catch (e: StorageException) {
             runCatching { client.close() }
             if (mark) markFailed(storage, e.error)
@@ -330,7 +338,11 @@ class DefaultSyncEngine(
         return scan.duplicates.map {
             ScanNote(it, FileErrorKind.NameNotAllowed, "même nom qu'un autre fichier à la casse près ($where)")
         } + scan.unreadable.toSortedMap().map { (rel, error) -> ScanNote(rel, kindOf(error), "dossier illisible ($where) : $error") } +
-            scan.undecodable.sorted().map { ScanNote(it, FileErrorKind.NameNotAllowed, "nom illisible ($where)") } +
+            scan.undecodable.sorted().map {
+                // Dans un dossier chiffré, c'est le plus souvent un fichier qu'on y a posé en clair.
+                val kind = if (side.client is CryptStorageClient) FileErrorKind.Undecryptable else FileErrorKind.NameNotAllowed
+                ScanNote(it, kind, "nom illisible ($where)")
+            } +
             scan.unresolvedSwaps.sorted().map {
                 ScanNote(it, FileErrorKind.Other, "fichier mis de côté, nom d'origine incertain : à renommer ($where)")
             } + scan.doubled.toSortedMap().map { (real, shown) ->
@@ -2860,7 +2872,7 @@ class DefaultSyncEngine(
                     val now = db.storages().get(id)
                     val before = if (id == setup.job.localStorageId) setup.sourceEntity else setup.destinationEntity
                     now == null || now.targetDiffers(before)
-                }
+                } || session?.let { !jobClients.samePassword(job, it.dst.client) } == true
             if (changed) throw FatalError(RunFailure.Unexpected("réglages du job modifiés pendant la synchro"), settingsChanged = true)
         }
 
@@ -3091,6 +3103,7 @@ class DefaultSyncEngine(
             StorageError.NoSpace -> FileErrorKind.NoSpace
             is StorageError.TooLarge -> FileErrorKind.TooLarge
             is StorageError.NameNotAllowed -> FileErrorKind.NameNotAllowed
+            is StorageError.Undecryptable -> FileErrorKind.Undecryptable
             is StorageError.Io, is StorageError.Protocol, is StorageError.Unreachable -> FileErrorKind.Network
             else -> FileErrorKind.Other
         }
@@ -3113,6 +3126,8 @@ class DefaultSyncEngine(
             is StorageError.NotADirectory -> RunFailure.FolderMissing(storageId, path ?: error.path)
             StorageError.AllFilesAccessMissing -> RunFailure.AllFilesAccessMissing
             StorageError.NoSpace -> RunFailure.NoSpace(storageId)
+            StorageError.EncryptionPasswordMissing -> RunFailure.Unexpected(RunFailure.ENCRYPTION_PASSWORD_MISSING)
+            is StorageError.EncryptedFolderUnreadable -> RunFailure.Unexpected(RunFailure.ENCRYPTED_FOLDER_UNREADABLE)
             else -> RunFailure.Unexpected(error.toString())
         }
     }

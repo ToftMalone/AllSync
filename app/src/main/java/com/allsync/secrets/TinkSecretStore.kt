@@ -27,11 +27,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Le coffre de l'app (docs/spec/etape2.md §8) : un fichier chiffré par stockage dans `noBackupFilesDir/secrets/<id>.bin`,
- * en AES-256-GCM (Tink), avec la clé Tink elle-même chiffrée par une clé maîtresse de l'Android Keystore
+ * et un par job chiffré (`job-<id>.bin`), en AES-256-GCM (Tink), avec la clé Tink elle-même chiffrée par une clé maîtresse de l'Android Keystore
  * (`allsync_master`, non exportable, sans authentification de l'utilisateur pour que les synchros tournent en
  * arrière-plan).
  *
- * - Données associées = `allsync-secret:<id>` : un fichier copié sous un autre id ne se déchiffre pas.
+ * - Données associées = `allsync-secret:<id>` ou `allsync-job-password:<id>` : un fichier copié sous un autre id ne se déchiffre pas.
  * - Écriture atomique (fichier temporaire, synchronisé, puis renommé).
  * - Déchiffrement impossible (clé perdue après une restauration, fichier abîmé) : [get] renvoie null et l'interface
  *   redemande le mot de passe ; rien n'est jamais écrit en clair, journalisé ni exporté.
@@ -46,24 +46,42 @@ class TinkSecretStore(
 ) : SecretStore {
     private val lock = Mutex()
 
-    override suspend fun put(storageId: Long, secret: StorageSecret) = withContext(Dispatchers.IO) {
+    override suspend fun put(storageId: Long, secret: StorageSecret) = write(storageEntry(storageId), secret)
+
+    override suspend fun get(storageId: Long): StorageSecret? = read(storageEntry(storageId))
+
+    override suspend fun delete(storageId: Long) = remove(storageEntry(storageId))
+
+    override suspend fun putJobPassword(jobId: Long, password: StorageSecret.Password) = write(jobEntry(jobId), password)
+
+    override suspend fun jobPassword(jobId: Long): StorageSecret.Password? = read(jobEntry(jobId)) as? StorageSecret.Password
+
+    override suspend fun deleteJobPassword(jobId: Long) = remove(jobEntry(jobId))
+
+    /** Un secret : son fichier, et les données associées qui le lient à son stockage ou à son job. */
+    private class Entry(val file: File, val associatedData: ByteArray)
+
+    private fun storageEntry(id: Long) = Entry(File(dir, "$id.bin"), associatedData(id))
+
+    private fun jobEntry(id: Long) = Entry(File(dir, "job-$id.bin"), jobAssociatedData(id))
+
+    private suspend fun write(entry: Entry, secret: StorageSecret) = withContext(Dispatchers.IO) {
         lock.withLock {
             val plain = encode(secret)
             try {
-                val cipher = aead(true).encrypt(plain, associatedData(storageId))
-                writeAtomically(fileOf(storageId), cipher)
+                val cipher = aead(true).encrypt(plain, entry.associatedData)
+                writeAtomically(entry.file, cipher)
             } finally {
                 plain.fill(0)
             }
         }
     }
 
-    override suspend fun get(storageId: Long): StorageSecret? = withContext(Dispatchers.IO) {
+    private suspend fun read(entry: Entry): StorageSecret? = withContext(Dispatchers.IO) {
         lock.withLock {
-            val file = fileOf(storageId)
-            if (!file.isFile) return@withLock null
+            if (!entry.file.isFile) return@withLock null
             val plain = try {
-                aead(false).decrypt(file.readBytes(), associatedData(storageId))
+                aead(false).decrypt(entry.file.readBytes(), entry.associatedData)
             } catch (e: GeneralSecurityException) {
                 // Clé perdue ou fichier abîmé : l'interface redemandera le secret (rien n'est journalisé).
                 return@withLock null
@@ -80,14 +98,12 @@ class TinkSecretStore(
         }
     }
 
-    override suspend fun delete(storageId: Long) = withContext(Dispatchers.IO) {
+    private suspend fun remove(entry: Entry) = withContext(Dispatchers.IO) {
         lock.withLock {
-            fileOf(storageId).delete()
+            entry.file.delete()
             Unit
         }
     }
-
-    private fun fileOf(storageId: Long) = File(dir, "$storageId.bin")
 
     private fun writeAtomically(target: File, bytes: ByteArray) {
         dir.mkdirs()
@@ -115,6 +131,8 @@ class TinkSecretStore(
         private const val MASTER_KEY_URI = "android-keystore://$MASTER_KEY_ALIAS"
 
         fun associatedData(storageId: Long): ByteArray = "allsync-secret:$storageId".toByteArray(Charsets.UTF_8)
+
+        fun jobAssociatedData(jobId: Long): ByteArray = "allsync-job-password:$jobId".toByteArray(Charsets.UTF_8)
 
         /** Le coffre de l'app, avec la clé Tink protégée par l'Android Keystore. */
         fun create(context: Context): TinkSecretStore {

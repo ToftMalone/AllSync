@@ -42,6 +42,9 @@ abstract class EngineTestBase {
     protected lateinit var engine: DefaultSyncEngine
     protected val hooks = Hooks()
 
+    /** Mot de passe de chiffrement que donne le coffre, pour un job avec `encrypt`. */
+    @Volatile protected var encryptionPassword: String? = null
+
     protected open fun sourceCaps() = StorageCapabilities(atomicReplace = true, resumeWrite = true)
     protected open fun destinationCaps() = StorageCapabilities(atomicReplace = true, resumeWrite = true)
 
@@ -61,7 +64,7 @@ abstract class EngineTestBase {
 
     /** [transfers] : 1 pour un test où l'ordre des fichiers compte. */
     protected fun rebuildEngine(transfers: Int = 3) {
-        engine = DefaultSyncEngine(db, HookedFactory(mapOf(1L to src, 2L to dst), hooks), { now }, listOf(0L, 0L), maxTransfers = transfers)
+        engine = DefaultSyncEngine(db, HookedFactory(mapOf(1L to src, 2L to dst), hooks), { now }, listOf(0L, 0L), maxTransfers = transfers, encryptionPassword = { encryptionPassword?.toCharArray() })
     }
 
     @After
@@ -80,12 +83,14 @@ abstract class EngineTestBase {
         compareByHash: Boolean = false,
         sourcePath: String = "/Photos",
         destinationPath: String = "/Backup",
+        encrypt: Boolean = false,
     ): Long = runBlocking {
         db.jobs().insert(
             JobEntity(
                 name = "Job", localStorageId = 1, localPath = sourcePath, remoteStorageId = 2,
                 remotePath = destinationPath, method = method.name, includeGlobs = include, excludeGlobs = exclude,
                 conflictPolicy = policy.name, keepVersions = keepVersions, compareByHash = compareByHash,
+                encrypt = encrypt,
             ),
         )
     }
