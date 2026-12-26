@@ -57,7 +57,7 @@ class JsonConfigTransfer(
         val jobs = db.jobs().all().sortedBy { it.position }
         JSONObject()
             .put("format", FORMAT)
-            .put("version", VERSION)
+            .put("version", if (jobs.any { it.encrypt }) VERSION else PLAIN_VERSION)
             .put("exportedAt", now().truncatedTo(ChronoUnit.SECONDS).toString())
             .put("settings", settingsJson(s))
             .put("storages", JSONArray(storages.filter { it.type != StorageType.PHONE.name }.map { storageJson(it, refs.getValue(it.id)) }))
@@ -368,7 +368,9 @@ class JsonConfigTransfer(
     companion object {
         const val FORMAT = "allsync-config"
         /** Version écrite ; la version 1 (v0.1) se lit encore et est convertie. */
-        const val VERSION = 2
+        /** 3 : un job au moins est chiffré. Une app plus ancienne refuse ce fichier, au lieu d'écrire en clair dans son dossier. */
+        const val VERSION = 3
+        const val PLAIN_VERSION = 2
         const val PHONE_REF = "phone"
 
         private val LEGACY_MODES = setOf("Miroir", "Bidirectionnel", "Sauvegarde")

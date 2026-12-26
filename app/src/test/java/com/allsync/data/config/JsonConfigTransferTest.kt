@@ -138,6 +138,8 @@ class JsonConfigTransferTest {
         db.jobs().upsert(original.copy(encrypt = true))
         val json = transfer.export()
         assertTrue(JSONObject(json).getJSONArray("jobs").getJSONObject(0).toString().contains("\"encrypt\":true"))
+        // Refusé par une app d'avant le chiffrement, qui enverrait en clair.
+        assertEquals(3, JSONObject(json).getInt("version"))
         val result = transfer.import(json)
         assertEquals(1, result.jobsNeedingPassword)
         val copy = db.jobs().all().single { it.id != original.id }
@@ -155,7 +157,7 @@ class JsonConfigTransferTest {
         val bad = listOf(
             "pas du json",
             """{"format":"autre","version":1}""",
-            """{"format":"allsync-config","version":3,"storages":[],"jobs":[]}""",
+            """{"format":"allsync-config","version":4,"storages":[],"jobs":[]}""",
             """{"format":"allsync-config","version":2,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
                "jobs":[{"name":"J","remote":{"storage":"s1","path":"/b"},"local":{"storage":"phone","path":"/a"},"method":"Miroir"}]}""",
             """{"format":"allsync-config","version":1,"storages":[{"ref":"s1","type":"SMB","name":"NAS","auth":"Password"}],
