@@ -17,7 +17,7 @@ import java.io.InputStream
  *   doivent être lus ou fermés sur `Dispatchers.IO`.
  * - **Connexion** paresseuse : la première opération connecte ; une connexion perdue est rétablie une fois, puis
  *   [StorageError.Unreachable]. Un client n'est pas partagé entre deux coroutines qui transfèrent en même temps (FTP n'a
- *   qu'un canal) : le moteur ouvre un client par côté.
+ *   qu'un canal) : le moteur ouvre un client par côté, et une autre paire pour chaque copie simultanée.
  * - **Sécurité des données** : [upload] écrit exactement le chemin donné (le moteur lui donne un nom temporaire puis
  *   appelle [rename]) ; [delete] refuse un dossier non vide ; [rename] n'écrase jamais une cible existante sauf si
  *   `replace = true` ET [StorageCapabilities.atomicReplace].

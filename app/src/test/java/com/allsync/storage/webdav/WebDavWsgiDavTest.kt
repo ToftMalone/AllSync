@@ -38,8 +38,12 @@ open class WebDavWsgiDavTest : StorageClientContract() {
     protected val srv: WsgiDavServer get() = server!!
 
     override fun newClient(): StorageClient {
-        val s = WsgiDavServer(share, digest).also { server = it }
-        return WebDavStorageClient(storage(s), StorageSecret.Password(WsgiDavServer.PASSWORD.toCharArray()))
+        server = WsgiDavServer(share, digest)
+        return anotherClient()
+    }
+
+    override fun anotherClient(): StorageClient {
+        return WebDavStorageClient(storage(srv), StorageSecret.Password(WsgiDavServer.PASSWORD.toCharArray()))
     }
 
     override fun cleanup() {

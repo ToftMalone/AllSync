@@ -30,6 +30,10 @@ class SftpContractTest : StorageClientContract() {
             fileSystemFactory = VirtualFileSystemFactory(Files.createDirectories(dir.resolve("root")))
         }
         server.start()
+        return anotherClient()
+    }
+
+    override fun anotherClient(): StorageClient {
         val fp = KeyUtils.getFingerPrint(BuiltinDigests.sha256, server.keyPairProvider.loadKeys(null).first().public)
         val storage = Storage(
             id = 1, type = StorageType.SFTP, name = "t", host = "127.0.0.1", port = server.port, username = "u",

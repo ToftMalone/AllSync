@@ -29,8 +29,10 @@ class SmbContractIT : StorageClientContract() {
 
     override fun newClient(): StorageClient {
         SmbStorageClient(storage(share), secret()).use { runBlocking { it.mkdirs("/$base") } }
-        return SmbStorageClient(storage("$share/$base"), secret())
+        return anotherClient()
     }
+
+    override fun anotherClient(): StorageClient = SmbStorageClient(storage("$share/$base"), secret())
 
     override fun cleanup() {
         SmbStorageClient(storage(share), secret()).use { root ->

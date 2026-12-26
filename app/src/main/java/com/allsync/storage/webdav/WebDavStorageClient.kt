@@ -361,7 +361,8 @@ class WebDavStorageClient(
         r.close()
         when (r.code) {
             200, 201, 204 -> {}
-            405, 403, 409, in REDIRECTS -> {
+            // 423 et 5xx : la réponse de certains serveurs quand deux clients créent le même dossier au même moment.
+            405, 403, 409, 423, in 500..599, in REDIRECTS -> {
                 val e = statBlocking(dir) // créé entre-temps par un autre ?
                 when {
                     e == null -> throw redirectError(r) ?: httpError(r.code, dir, "MKCOL")

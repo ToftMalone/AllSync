@@ -3,6 +3,9 @@ package com.allsync.storage.contract
 import com.allsync.storage.StorageClient
 import com.allsync.storage.StorageError
 import com.allsync.storage.StorageException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -14,6 +17,8 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 
 /**
  * Le contrat de [StorageClient] (docs/spec/etape2.md §4.1), éprouvé de la même façon sur chaque protocole : une
@@ -24,6 +29,9 @@ abstract class StorageClientContract {
 
     /** Un client sur un stockage vide (appelé avant chaque test). */
     protected abstract fun newClient(): StorageClient
+
+    /** Un autre client du même stockage que [client] ; null si le moteur n'en ouvre jamais plusieurs (FTP). */
+    protected open fun anotherClient(): StorageClient? = null
 
     /**
      * Noms accentués : le disque de la JVM de test ne les écrit correctement qu'avec `sun.jnu.encoding` = UTF-8 (sur
@@ -69,6 +77,33 @@ abstract class StorageClientContract {
         }
         fail("Attendu ${E::class.simpleName}, aucune erreur")
         throw AssertionError()
+    }
+
+    /** Ce que font les copies simultanées du moteur : chacune son client, les mêmes dossiers à créer. */
+    @Test
+    fun severalClientsAtOnce(): Unit = runBlocking {
+        val clients = listOf(client) + List(2) { anotherClient() ?: return@runBlocking }
+        fun bytes(i: Int, n: Int) = ByteArray(300_000 + n) { (it * 7 + i * 31 + n).toByte() }
+        try {
+            clients.map { launch(Dispatchers.IO) { it.testConnection() } }.joinAll()
+            repeat(6) { n ->
+                val dir = "/commun/$n/sous"
+                val ready = CyclicBarrier(clients.size)
+                clients.mapIndexed { i, c ->
+                    launch(Dispatchers.IO) {
+                        ready.await(20, TimeUnit.SECONDS)
+                        c.mkdirs(dir)
+                        c.upload("$dir/.f$i.part", ByteArrayInputStream(bytes(i, n)), bytes(i, n).size.toLong())
+                        if (c.capabilities.setModified) c.setModified("$dir/.f$i.part", 1_700_000_000_000 + i * 60_000)
+                        c.rename("$dir/.f$i.part", "$dir/f$i.bin")
+                        assertTrue(c.openRead("$dir/f$i.bin").use { it.readBytes() }.contentEquals(bytes(i, n)))
+                    }
+                }.joinAll()
+                assertEquals(clients.indices.map { "f$it.bin" }, client.list(dir).map { it.name }.sorted())
+            }
+        } finally {
+            clients.drop(1).forEach { it.close() }
+        }
     }
 
     @Test
