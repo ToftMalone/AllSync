@@ -326,9 +326,12 @@ class RunControl {
         _paused.value = false
     }
 
-    /** Note la raison ; l'appelant annule ensuite la coroutine du moteur. */
+    /**
+     * Note la raison ; l'appelant annule ensuite la coroutine du moteur. « Arrêter » l'emporte sur un arrêt du système qui
+     * n'a pas fini : sinon la synchro serait reprise plus tard malgré l'utilisateur.
+     */
     fun requestStop(reason: StopReason) {
-        if (stopReason == null) stopReason = reason
+        if (stopReason == null || reason == StopReason.User) stopReason = reason
         _paused.value = false
     }
 

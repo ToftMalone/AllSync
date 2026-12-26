@@ -236,6 +236,17 @@ class SyncExecutionTest {
         assertEquals(emptySet<Long>(), PausedRuns(app).all())
     }
 
+    @Test
+    fun stopping_a_paused_sync_while_the_system_is_cutting_it_ends_it() = runBlocking {
+        registry.tryStart(a)
+        registry.pause(a)
+        registry.requestStop(a, StopReason.System)
+        launcher.stop(a)
+        assertEquals(StopReason.User, registry.control(a)!!.stopReason)
+        registry.finish(a, null)
+        assertFalse(registry.isPaused(a))
+    }
+
     /** Un job vers un NAS : il passe par un job UIDT. */
     private suspend fun nasJob(n: String): JobEntity {
         val storages = db.storages().all()
