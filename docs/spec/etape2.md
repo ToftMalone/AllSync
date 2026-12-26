@@ -462,7 +462,7 @@ l'utilisateur relance après vérification) :
   montrait des suppressions, ou finie sans suppression et sans rien d'illisible ou d'inconnu (`SyncPlan.incomplete`) ;
   ensuite, les suppressions sont ordinaires. Tant que la synchro
   confirmée n'est pas finie, `last_success_at` = 1 (`DELETIONS_APPROVED`) : coupée par le système, elle se reprend sans
-  redemander ; arrêtée par l'utilisateur, même après une reprise, la revue revient. Un changement d'adresse ou de dossier
+  redemander (celles montrées seulement, voir plus bas) ; arrêtée par l'utilisateur, même après une reprise, la revue revient. Un changement d'adresse ou de dossier
   garde la revue à faire.
 - **Confirmation gardée jusqu'à la fin** (décidé le 26/12/2026) : les suppressions (et les côtés vidés) confirmées depuis
   l'Analyse sont notées dans `noBackupFilesDir/confirmed-deletions/<job>.bin` (`ConfirmedDeletions`). Une synchro coupée par

@@ -23,8 +23,8 @@ import androidx.room3.PrimaryKey
 const val DELETIONS_TO_REVIEW = 0L
 
 /**
- * [JobEntity.lastSuccessAt] tant que la synchro confirmée depuis l'Analyse n'est pas finie : coupée, elle se reprend sans
- * redemander ; arrêtée par l'utilisateur, même après une reprise, elle redevient [DELETIONS_TO_REVIEW].
+ * [JobEntity.lastSuccessAt] tant que la synchro confirmée depuis l'Analyse n'est pas finie : coupée, elle finit sans
+ * redemander les suppressions que `ConfirmedDeletions` a gardées, et celles-là seulement ; arrêtée par l'utilisateur, même après une reprise, elle redevient [DELETIONS_TO_REVIEW].
  */
 const val DELETIONS_APPROVED = 1L
 

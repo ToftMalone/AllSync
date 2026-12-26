@@ -186,4 +186,17 @@ class EngineConfirmedDeletionsTest : EngineTestBase() {
             dst.files.clear()
         }
     }
+
+    @Test
+    fun `methode changee, confirmation trop vieille ou perdue - tout est redemande`() {
+        for (lost in listOf(false, true)) {
+            val id = mirror(removed = 60)
+            runBlocking { db.jobs().setLastSuccessAt(id, DELETIONS_TO_REVIEW) }
+            confirmThenCut(id)
+            if (lost) dir.deleteRecursively() else now += 25 * hour
+            refused(id)
+            assertEquals(DELETIONS_TO_REVIEW, lastSuccess(id))
+            dst.files.clear()
+        }
+    }
 }

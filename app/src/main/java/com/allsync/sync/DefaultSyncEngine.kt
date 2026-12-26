@@ -1185,7 +1185,7 @@ class DefaultSyncEngine(
             }
             if (!confirmed) (massDeletion(plan, dstFiles, firstSync, before) ?: firstDeletions(plan, before))?.let {
                 // L'Analyse remontre tout : plus rien n'est voulu d'avance.
-                if (approval != null) forgetApproval(jobId)
+                if (confirmations != null) forgetApproval(jobId)
                 return failed(it)
             }
             incompletePlan = plan.incomplete
@@ -1325,11 +1325,12 @@ class DefaultSyncEngine(
 
         /**
          * Méthode changée pour une qui supprime ([DELETIONS_TO_REVIEW]) : la moindre suppression passe par l'Analyse, sauf
-         * celles déjà confirmées ([approved]) ; une nouvelle, trouvée à la reprise d'une synchro confirmée, aussi.
+         * celles déjà confirmées ([approved]). Synchro confirmée jamais finie ([DELETIONS_APPROVED]) : pareil, et toutes si la
+         * confirmation ne vaut plus (24 h, autre échec, illisible).
          */
         private fun firstDeletions(plan: SyncPlan, approved: Set<PlannedAction> = emptySet()): RunFailure? {
             val toReview = setup.job.lastSuccessAt == DELETIONS_TO_REVIEW ||
-                setup.job.lastSuccessAt == DELETIONS_APPROVED && approval != null
+                setup.job.lastSuccessAt == DELETIONS_APPROVED && confirmations != null
             if (!toReview) return null
             val left = if (approved.isEmpty()) plan else plan.copy(actions = plan.actions - approved)
             return when {
