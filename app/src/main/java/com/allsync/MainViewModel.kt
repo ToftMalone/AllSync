@@ -148,6 +148,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     val shownRuns = mutableMapOf<Long, Long>()
 
+    /** La page montre [runId]. Sans effet si elle est en train de se fermer : la prochaine synchro repartira de zéro. */
+    fun showRun(jobId: Long, runId: Long) {
+        if (Screen.EnCours(jobId) in nav.state.value.stack) shownRuns[jobId] = runId
+    }
+
     init {
         viewModelScope.launch {
             nav.state.collect { s -> shownRuns.keys.retainAll { Screen.EnCours(it) in s.stack } }

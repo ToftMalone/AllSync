@@ -90,6 +90,20 @@ class EnCoursScreenTest : ScreenTest() {
         rule.onNodeWithText("Démarrage de la synchro…").assertIsDisplayed()
     }
 
+    /** La page avance encore pendant sa fermeture : cela ne doit pas rester en mémoire pour la synchro suivante. */
+    @Test
+    fun a_page_updated_while_closing_forgets_its_run() {
+        openRun()
+        vm.nav.back()
+        repo.pauseSync(job)
+        pass(1_000)
+        repo.stopSync(job)
+        vm.nav.open(Screen.EnCours(job))
+        pass(3_000)
+        assertEquals(Screen.EnCours(job), vm.nav.current)
+        rule.onNodeWithText("Démarrage de la synchro…").assertIsDisplayed()
+    }
+
     /** Sans réseau, Android ne commence pas la synchro : la page le dit, et suit le retour du réseau. */
     @Test
     fun a_missing_network_is_said_and_followed() {

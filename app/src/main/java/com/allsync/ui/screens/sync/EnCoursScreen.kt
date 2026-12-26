@@ -82,7 +82,7 @@ fun EnCoursScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val run = rememberLast(live)
     // Montrée ici, même avant une rotation : elle ne démarre plus, elle est finie.
     val shown = vm.shownRuns[jobId]
-    if (live != null) SideEffect { vm.shownRuns[jobId] = live.runId } else if (shown != null) GoneRun(jobId, shown, vm, nav)
+    if (live != null) SideEffect { vm.showRun(jobId, live.runId) } else if (shown != null) GoneRun(jobId, shown, vm, nav)
     val haptics = AllSyncTheme.haptics
     var menu by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
