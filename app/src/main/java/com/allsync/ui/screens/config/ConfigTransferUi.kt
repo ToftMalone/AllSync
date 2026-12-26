@@ -54,6 +54,9 @@ internal fun importResultText(res: Resources, r: ImportResult): String {
     val done = if (r.jobs == 0) added
     else res.getString(R.string.dash_two_parts, added, res.getQuantityString(R.plurals.data_import_jobs_paused, r.jobs))
     val secrets = r.storagesNeedingSecret.size
-    return if (secrets == 0) done
+    val withSecrets = if (secrets == 0) done
     else res.getString(R.string.dash_two_parts, done, res.getQuantityString(R.plurals.cfg_import_needs_secret, secrets, secrets))
+    val encrypted = r.jobsNeedingPassword
+    return if (encrypted == 0) withSecrets
+    else res.getString(R.string.dash_two_parts, withSecrets, res.getQuantityString(R.plurals.cfg_import_needs_encryption, encrypted, encrypted))
 }

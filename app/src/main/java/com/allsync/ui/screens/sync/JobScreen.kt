@@ -33,11 +33,12 @@ import com.allsync.data.model.Filters
 import com.allsync.data.model.HistoryEntry
 import com.allsync.data.model.Job
 import com.allsync.data.model.JobInvalidReason
-import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
+import com.allsync.data.EncryptionPasswordNotSavedException
 import com.allsync.data.model.needsDeletionReview
+import com.allsync.data.model.needsEncryptionPassword
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BarButton
@@ -96,6 +97,7 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     var confirmDelete by remember { mutableStateOf(false) }
     val copyName = stringResource(R.string.sync_copy_name, job.name)
     val duplicatedText = stringResource(R.string.sync_duplicated, copyName)
+    val notDuplicatedText = stringResource(R.string.sync_duplicate_password_refused)
     val enabledText = stringResource(R.string.sync_job_enabled_toast)
     val disabledText = stringResource(R.string.sync_job_disabled_toast)
     val runs by repo.runs.collectAsStateWithLifecycle()
@@ -122,14 +124,14 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         listOf(
                             MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate), enabled = valid) {
                                 scope.launch {
-                                    // Désactivée : elle vise les mêmes dossiers, rien ne part avant d'avoir été relu.
-                                    repo.saveJob(
-                                        job.copy(
-                                            id = 0, name = copyName, status = JobStatus.Idle, lastRunAt = null,
-                                            lastRunId = null, pendingConflicts = 0, nextRunAt = null, enabled = false,
-                                        ),
-                                    )
-                                    toaster.show(duplicatedText)
+                                    // La copie est désactivée : elle vise les mêmes dossiers.
+                                    val text = try {
+                                        repo.duplicateJob(jobId, copyName)
+                                        duplicatedText
+                                    } catch (e: EncryptionPasswordNotSavedException) {
+                                        notDuplicatedText
+                                    }
+                                    toaster.show(text)
                                 }
                             },
                             // Désactivé : plus de planification ni de déclencheur, « Synchroniser » reste possible.
@@ -166,11 +168,19 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     style = rf(13, 18), color = cs.onSurfaceVariant,
                 )
             }
+            if (invalid == null && job.encryptionPasswordMissing) {
+                JobNoticeCard(
+                    stringResource(R.string.sync_job_password_title), stringResource(R.string.sync_job_password_text),
+                    stringResource(R.string.sync_job_password_action), Sym.Key, onAction = { vm.editJob(jobId, step = 3) },
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
 
+            val settingRows = if (job.options.encrypt) 4 else 3
             SectionTitle(stringResource(R.string.sync_job_settings), Modifier.padding(top = 20.dp))
             GroupedList(Modifier.padding(top = 8.dp)) {
                 GroupedRow(
-                    0, 3, methodName(job.method),
+                    0, settingRows, methodName(job.method),
                     subtitle = methodDetail(job.method),
                     leading = { GroupedRowIcon(methodIcon(job.method)) },
                     trailing = { RowChevron() },
@@ -178,19 +188,28 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 )
                 val (whenTitle, whenSub) = triggerTexts(job.triggers)
                 GroupedRow(
-                    1, 3, whenTitle,
+                    1, settingRows, whenTitle,
                     subtitle = whenSub,
                     leading = { GroupedRowIcon(Sym.Schedule) },
                     trailing = { RowChevron() },
                     onClick = { vm.editJob(jobId, step = 2) },
                 )
                 GroupedRow(
-                    2, 3, stringResource(R.string.sync_filters),
+                    2, settingRows, stringResource(R.string.sync_filters),
                     subtitle = filtersSummary(job.filters),
                     leading = { GroupedRowIcon(Sym.FilterAlt) },
                     trailing = { RowChevron() },
                     onClick = { vm.editJob(jobId, step = 3) },
                 )
+                if (job.options.encrypt) {
+                    GroupedRow(
+                        3, settingRows, stringResource(R.string.sync_encrypted),
+                        subtitle = stringResource(R.string.sync_encrypted_detail),
+                        leading = { GroupedRowIcon(Sym.Lock) },
+                        trailing = { RowChevron() },
+                        onClick = { vm.editJob(jobId, step = 3) },
+                    )
+                }
             }
 
             // Jamais lancé : pas de section (état non dessiné).
@@ -203,7 +222,9 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                     onClick = when (lastRun.outcome) {
                         RunOutcome.Success -> ({ nav.open(Screen.Termine(lastRun.runId)) })
                         RunOutcome.Conflicts -> ({ nav.open(Screen.Analyse(jobId)) })
-                        RunOutcome.Failed -> failureScreen(lastRun.failure, jobId)?.let { target -> { nav.open(target) } }
+                        RunOutcome.Failed ->
+                            if (lastRun.failure.needsEncryptionPassword) ({ vm.editJob(jobId, step = 3) })
+                            else failureScreen(lastRun.failure, jobId)?.let { target -> { nav.open(target) } }
                     },
                 )
                 if (lastRun.failure.needsDeletionReview) {
@@ -260,28 +281,38 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
  * « Recréer », qui ouvre l'étape 1 avec le dossier du mauvais côté retiré.
  */
 @Composable
-internal fun InvalidJobCard(reason: JobInvalidReason, onRecreate: () -> Unit, modifier: Modifier = Modifier) {
+internal fun InvalidJobCard(reason: JobInvalidReason, onRecreate: () -> Unit, modifier: Modifier = Modifier) = JobNoticeCard(
+    title = stringResource(R.string.sync_job_invalid_title),
+    text = stringResource(
+        when (reason) {
+            JobInvalidReason.BothOnPhone -> R.string.sync_job_invalid_phone
+            JobInvalidReason.BothRemote -> R.string.sync_job_invalid_remote
+        },
+    ),
+    action = stringResource(R.string.sync_job_recreate), actionIcon = Sym.Edit, onAction = onRecreate, modifier = modifier,
+)
+
+/** Le bandeau d'un job qui ne peut pas tourner tant que [action] n'est pas faite. */
+@Composable
+private fun JobNoticeCard(
+    title: String,
+    text: String,
+    action: String,
+    actionIcon: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
             .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Symbol(Sym.Warning, size = 20.dp, filled = true, tint = cs.onErrorContainer, description = null)
-            Text(
-                stringResource(R.string.sync_job_invalid_title), style = rf(14, 20, 600), color = cs.onErrorContainer,
-            )
+            Text(title, style = rf(14, 20, 600), color = cs.onErrorContainer)
         }
-        Text(
-            stringResource(
-                when (reason) {
-                    JobInvalidReason.BothOnPhone -> R.string.sync_job_invalid_phone
-                    JobInvalidReason.BothRemote -> R.string.sync_job_invalid_remote
-                },
-            ),
-            Modifier.padding(top = 6.dp), style = rf(13, 18), color = cs.onErrorContainer,
-        )
+        Text(text, Modifier.padding(top = 6.dp), style = rf(13, 18), color = cs.onErrorContainer)
         TextPillButton(
-            stringResource(R.string.sync_job_recreate), onClick = onRecreate, icon = Sym.Edit,
+            action, onClick = onAction, icon = actionIcon,
             color = cs.onErrorContainer, modifier = Modifier.padding(top = 4.dp).offset(x = (-12).dp),
         )
     }

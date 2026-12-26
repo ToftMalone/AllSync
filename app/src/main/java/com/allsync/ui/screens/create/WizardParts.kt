@@ -116,6 +116,7 @@ internal fun rememberWizardClose(vm: MainViewModel, nav: Navigator, draft: JobDr
             onDismiss = vm::hideDraftSaveFailed,
         )
     }
+    EncryptionDialogs(vm, nav, draft)
     val overlap by vm.draftOverlap.collectAsStateWithLifecycle()
     overlap?.takeIf { (saved, _) -> saved == draft }?.let { (_, jobs) ->
         OverlapDialog(jobs, vm, onSave = { vm.saveDraft(despiteOverlap = true) }, onDismiss = vm::hideDraftOverlap)

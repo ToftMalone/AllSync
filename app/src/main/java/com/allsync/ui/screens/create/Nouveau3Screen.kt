@@ -81,7 +81,7 @@ import kotlinx.coroutines.android.awaitFrame
 import kotlin.math.roundToInt
 
 /** Les choix ouverts depuis une ligne d'options. */
-private enum class OptionSheet { Conflicts, Versions, Notify }
+private enum class OptionSheet { Conflicts, Versions, Encrypt, Notify }
 
 /** Nombre maximal d'anciennes versions gardées (SPEC 10.B Q32). */
 private const val MAX_VERSIONS = 10
@@ -140,6 +140,11 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
     val local = storages.firstOrNull { it.id == draft.local?.storageId }
     val remote = storages.firstOrNull { it.id == draft.remote?.storageId }
 
+    // Le job enregistré, s'il était déjà chiffré : son mot de passe est dans le coffre, sauf s'il est à saisir.
+    val saved = editJobId?.let(vm.repository::job)?.takeIf { it.options.encrypt }
+    val passwordKept = saved != null && !saved.encryptionPasswordMissing
+    val passwordKnown = draft.encryptionPassword != null || passwordKept
+
     WizardPage(
         step = 3,
         editing = editing,
@@ -179,7 +184,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
         WizardSection(stringResource(R.string.create_options), Modifier.padding(top = 20.dp).rise(4))
         GroupedList(Modifier.padding(top = 8.dp).rise(5)) {
             GroupedRow(
-                index = 0, count = 4, height = 60.dp,
+                index = 0, count = 5, height = 60.dp,
                 title = stringResource(R.string.create_conflicts),
                 subtitle = conflictLabel(options.conflictPolicy, local, remote),
                 leading = { GroupedRowIcon(Sym.Warning) },
@@ -187,7 +192,7 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 onClick = { sheet = OptionSheet.Conflicts },
             )
             GroupedRow(
-                index = 1, count = 4, height = 60.dp,
+                index = 1, count = 5, height = 60.dp,
                 title = stringResource(R.string.create_versions),
                 subtitle = versionsLabel(options.keepVersions),
                 leading = { GroupedRowIcon(Sym.Notes) },
@@ -195,14 +200,36 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 onClick = { sheet = OptionSheet.Versions },
             )
             GroupedSwitchRow(
-                index = 2, count = 4, icon = Sym.VerifiedUser, height = 60.dp,
+                index = 2, count = 5, icon = Sym.VerifiedUser, height = 60.dp,
                 title = stringResource(R.string.create_hash), subtitle = stringResource(R.string.create_hash_detail),
                 checked = options.compareByHash,
                 onCheckedChange = { on -> vm.updateDraft { it.copy(options = it.options.copy(compareByHash = on)) } },
             )
+            // L'activer demande le mot de passe d'abord : l'option ne s'allume qu'avec lui. La ligne permet d'en changer.
+            GroupedRow(
+                index = 3, count = 5, height = 60.dp,
+                title = stringResource(R.string.create_encrypt),
+                subtitle = stringResource(
+                    when {
+                        !options.encrypt -> R.string.create_encrypt_off
+                        passwordKnown -> R.string.create_encrypt_on
+                        else -> R.string.create_encrypt_missing
+                    },
+                ),
+                subtitleColor = if (options.encrypt && !passwordKnown) cs.error else cs.onSurfaceVariant,
+                leading = { GroupedRowIcon(Sym.Lock) },
+                trailing = {
+                    Switch(options.encrypt, onCheckedChange = { on ->
+                        haptics.segment()
+                        if (on && !passwordKnown) sheet = OptionSheet.Encrypt
+                        else vm.updateDraft { it.copy(options = it.options.copy(encrypt = on)) }
+                    })
+                },
+                onClick = { sheet = OptionSheet.Encrypt },
+            )
             // Trois choix (SPEC 10.B Q33) : la ligne ouvre la feuille, l'interrupteur passe de « Jamais » au choix par défaut.
             GroupedRow(
-                index = 3, count = 4, height = 60.dp,
+                index = 4, count = 5, height = 60.dp,
                 title = stringResource(R.string.create_notify),
                 subtitle = stringResource(options.notify.label()),
                 leading = { GroupedRowIcon(Sym.Notifications) },
@@ -270,6 +297,22 @@ fun Nouveau3Screen(editJobId: Long?, vm: MainViewModel, nav: Navigator) {
                 height = 48.dp,
             )
         }
+        OptionSheet.Encrypt -> EncryptionSheet(
+            text = when {
+                saved == null -> stringResource(
+                    R.string.create_encrypt_text,
+                    remote?.let { storageRef(it.name, NameForm.De) } ?: stringResource(R.string.create_remote_de),
+                )
+                passwordKept -> stringResource(R.string.create_encrypt_text_change)
+                else -> stringResource(R.string.create_encrypt_text_missing)
+            },
+            // Retapé, il a pu être choisi ailleurs (rclone, une autre version) : sa longueur n'est plus à discuter.
+            minLength = if (saved != null && !passwordKept) 1 else MIN_ENCRYPTION_PASSWORD,
+            onDismiss = { sheet = null },
+            onPassword = { password ->
+                vm.updateDraft { it.copy(options = it.options.copy(encrypt = true), encryptionPassword = password) }
+            },
+        )
         OptionSheet.Notify -> ChoiceSheet(stringResource(R.string.create_notify), onDismiss = { sheet = null }) { dismiss ->
             val all = listOf(NotifyWhen.Never, NotifyWhen.OnError, NotifyWhen.Always)
             GroupedList(Modifier.selectableGroup()) {

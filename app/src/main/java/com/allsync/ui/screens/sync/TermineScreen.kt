@@ -35,6 +35,7 @@ import com.allsync.ui.components.storageRef
 import com.allsync.util.NameForm
 import com.allsync.data.model.Job
 import com.allsync.data.model.RunOutcome
+import com.allsync.data.model.needsEncryptionPassword
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
 import com.allsync.ui.components.BottomActions
@@ -127,6 +128,10 @@ fun TermineScreen(runId: Long, vm: MainViewModel, nav: Navigator) {
                     Text(
                         failureText(entry.failure, storages, entry.retryAt),
                         Modifier.padding(top = 8.dp), style = rf(14, 20, 600), color = cs.error, textAlign = TextAlign.Center,
+                    )
+                    if (job != null && entry.failure.needsEncryptionPassword) TextPillButton(
+                        stringResource(R.string.sync_job_options), onClick = { vm.editJob(job.id, step = 3) },
+                        modifier = Modifier.padding(top = 8.dp), icon = Sym.Key,
                     )
                     when (val fix = job?.let { failureScreen(entry.failure, it.id) }) {
                         is Screen.Analyse -> TextPillButton(

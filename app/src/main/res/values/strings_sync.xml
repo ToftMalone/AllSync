@@ -24,6 +24,10 @@
     <string name="sync_job_invalid_remote">Ce job vient d’une version précédente d’AllSync, et ses deux dossiers sont sur des stockages réseau. Un job relie maintenant un dossier distant et un dossier local\u202F: recrée-le pour qu’il reprenne.</string>
     <string name="sync_job_invalid_title">Job à recréer</string>
     <string name="sync_job_recreate">Recréer</string>
+    <string name="sync_job_password_title">Mot de passe de chiffrement à saisir</string>
+    <string name="sync_job_password_text">Ce job est chiffré, mais son mot de passe n’est pas sur ce téléphone. Il ne synchronisera rien sans lui.</string>
+    <string name="sync_job_password_action">Saisir le mot de passe</string>
+    <string name="sync_job_options">Options du job</string>
     <string name="sync_proto_smb">SMB</string>
     <string name="sync_proto_sftp">SFTP</string>
     <string name="sync_proto_webdav">WebDAV</string>
@@ -104,6 +108,8 @@
     <string name="sync_job_edit">Modifier le job</string>
     <string name="sync_job_settings">Réglages du job</string>
     <string name="sync_filters">Filtres</string>
+    <string name="sync_encrypted">Chiffré sur le stockage</string>
+    <string name="sync_encrypted_detail">Noms et contenu des fichiers</string>
     <string name="sync_filters_all">Tous les fichiers</string>
     <string name="sync_filters_without">sans %1$s</string>
     <string name="sync_kind_photos">photos</string>
@@ -137,6 +143,7 @@
     <string name="sync_menu_delete">Supprimer</string>
     <string name="sync_copy_name">%1$s (copie)</string>
     <string name="sync_duplicated">«\u00A0%1$s\u00A0» créé, désactivé pour l’instant</string>
+    <string name="sync_duplicate_password_refused">Job non dupliqué\u202F: le téléphone n’a pas pu enregistrer son mot de passe de chiffrement. Réessaie.</string>
     <string name="sync_delete_title">Supprimer «\u00A0%1$s\u00A0»\u202F?</string>
     <string name="sync_delete_text">Le job est retiré d’AllSync. Les fichiers déjà synchronisés restent en place.</string>
 

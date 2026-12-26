@@ -278,6 +278,11 @@
         <item quantity="many">%1$d stockages à compléter\u202F: mot de passe ou clé</item>
         <item quantity="other">%1$d stockages à compléter\u202F: mot de passe ou clé</item>
     </plurals>
+    <plurals name="cfg_import_needs_encryption">
+        <item quantity="one">%1$d job chiffré demande son mot de passe</item>
+        <item quantity="many">%1$d jobs chiffrés demandent leur mot de passe</item>
+        <item quantity="other">%1$d jobs chiffrés demandent leur mot de passe</item>
+    </plurals>
     <string name="cfg_update_checking">Recherche d’une mise à jour…</string>
     <string name="cfg_update_up_to_date">À jour</string>
     <string name="cfg_update_available">Version %1$s disponible</string>

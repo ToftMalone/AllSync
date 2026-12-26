@@ -2,9 +2,14 @@ package com.allsync.bench
 
 import androidx.compose.ui.platform.ViewRootForTest
 import com.allsync.data.model.Endpoint
+import com.allsync.data.model.Job
+import com.allsync.storage.StorageSecret
 import com.allsync.testing.setActiveNetwork
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import android.net.NetworkCapabilities.TRANSPORT_WIFI
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.graphics.Canvas
@@ -38,6 +43,7 @@ import com.allsync.AllSyncApplication
 import com.allsync.MainViewModel
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.AppSettings
+import com.allsync.data.EncryptedFolderChangeException
 import com.allsync.data.ThemeMode
 import com.allsync.data.fake.FakeIds
 import com.allsync.data.fake.FakeRepository
@@ -176,8 +182,15 @@ class ScreenBench {
         Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.wrap = when (testName.methodName) {
-            "termineEchec" -> ::photosRejected
             "analyseRenommages", "termineRenommages", "historiqueRenommages" -> ::renames
+            "termineEchec" -> { fake -> photosFailed(fake, RunFailure.AuthRejected(FakeIds.NAS)) }
+            "termineChiffrementIllisible" -> { fake -> photosFailed(fake, RunFailure.Unexpected(RunFailure.ENCRYPTED_FOLDER_UNREADABLE)) }
+            "nouveau3AutreDossier" -> { fake ->
+                object : AllSyncRepository by fake {
+                    override suspend fun saveJob(job: Job, encryptionPassword: StorageSecret.Password?): Long =
+                        if (job.options.encrypt) fake.saveJob(job, encryptionPassword) else throw EncryptedFolderChangeException()
+                }
+            }
             else -> { fake -> fake }
         }
         BenchApplication.scenario = when (testName.methodName) {
@@ -412,11 +425,11 @@ class ScreenBench {
         )
     }
 
-    private fun photosRejected(fake: FakeRepository): AllSyncRepository = object : AllSyncRepository by fake {
+    private fun photosFailed(fake: FakeRepository, failure: RunFailure): AllSyncRepository = object : AllSyncRepository by fake {
         override val history = MutableStateFlow(
             fake.history.value.map {
                 if (it.runId != FakeIds.RUN_PHOTOS) it
-                else it.copy(outcome = RunOutcome.Failed, failure = RunFailure.AuthRejected(FakeIds.NAS), sent = 0, sentBytes = 0)
+                else it.copy(outcome = RunOutcome.Failed, failure = failure, sent = 0, sentBytes = 0)
             },
         )
     }
@@ -536,6 +549,82 @@ class ScreenBench {
         open(Screen.Nouveau1())
         open(Screen.Nouveau2())
         open(Screen.Nouveau3())
+    }
+
+    /** L'option « Chiffrer sur le stockage » allumée, puis sa feuille : vide, et avec deux mots de passe différents. */
+    @Test fun nouveau3Chiffre() = shell("Nouveau3-chiffre", interact = { rule.onNodeWithText("Chiffrer sur le stockage").performScrollTo() }) {
+        vm.startDraft(photosDraft().let { it.copy(options = it.options.copy(encrypt = true), encryptionPassword = StorageSecret.Password("mot de passe".toCharArray())) })
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau3())
+    }
+
+    @Test fun nouveau3FeuilleChiffrement() = shell("Nouveau3-feuille-chiffrement", dialog = true, interact = { rule.onNodeWithText("Chiffrer sur le stockage").performClick() }) {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau3())
+    }
+
+    @Test fun nouveau3FeuilleChiffrementErreur() = shell(
+        "Nouveau3-feuille-chiffrement-erreur", dialog = true,
+        interact = {
+            rule.onNodeWithText("Chiffrer sur le stockage").performClick()
+            pass(1_000)
+            rule.onAllNodes(hasSetTextAction())[0].performTextInput("mot de passe")
+            rule.onAllNodes(hasSetTextAction())[1].performTextInput("mot de paste")
+        },
+    ) {
+        vm.startDraft(photosDraft())
+        open(Screen.Nouveau1())
+        open(Screen.Nouveau3())
+    }
+
+    /** Un job chiffré importé, sans son mot de passe : le Détail le dit, ses options aussi. */
+    @Test fun jobChiffreSansMotDePasse() {
+        encryptPhotos(missing = true)
+        shell("Job-chiffre-sans-mot-de-passe") { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+    }
+
+    @Test fun nouveau3ChiffreSansMotDePasse() {
+        encryptPhotos(missing = true)
+        vm.editJob(FakeIds.JOB_PHOTOS, 3)
+        shell("Nouveau3-chiffre-sans-mot-de-passe", interact = { rule.onNodeWithText("Chiffrer sur le stockage").performScrollTo() })
+    }
+
+    @Test fun nouveau3FeuilleChiffrementARetaper() {
+        encryptPhotos(missing = true)
+        vm.editJob(FakeIds.JOB_PHOTOS, 3)
+        shell("Nouveau3-feuille-chiffrement-a-retaper", dialog = true, interact = { rule.onNodeWithText("Chiffrer sur le stockage").performClick() })
+    }
+
+    @Test fun nouveau3FeuilleChiffrementChanger() {
+        encryptPhotos(missing = false)
+        vm.editJob(FakeIds.JOB_PHOTOS, 3)
+        shell("Nouveau3-feuille-chiffrement-changer", dialog = true, interact = { rule.onNodeWithText("Chiffrer sur le stockage").performClick() })
+    }
+
+    /** Le Détail d'un job chiffré, en bas de page. */
+    @Test fun jobChiffre() {
+        encryptPhotos(missing = false)
+        shell("Job-chiffre", interact = { rule.onNodeWithText("Chiffré sur le stockage").performScrollTo() }) { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
+    }
+
+    /** Une synchro refusée : le dossier distant ne se déchiffre pas. */
+    @Test fun termineChiffrementIllisible() {
+        encryptPhotos(missing = false)
+        shell("Termine-chiffrement-illisible") { open(Screen.Termine(FakeIds.RUN_PHOTOS)) }
+    }
+
+    /** « Enregistrer » refusé : le chiffrement change, il faut un autre dossier. */
+    @Test fun nouveau3AutreDossier() {
+        encryptPhotos(missing = false)
+        vm.editJob(FakeIds.JOB_PHOTOS, 3)
+        vm.updateDraft { it.copy(options = it.options.copy(encrypt = false)) }
+        shell("Nouveau3-autre-dossier", dialog = true, interact = { rule.onNodeWithText("Enregistrer").performClick() })
+    }
+
+    private fun encryptPhotos(missing: Boolean) {
+        val photos = checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS))
+        runBlocking { vm.repository.saveJob(photos.copy(options = photos.options.copy(encrypt = true), encryptionPasswordMissing = missing)) }
     }
 
     /** « Créer le job » alors que « Musique », un miroir, contient le dossier choisi. */

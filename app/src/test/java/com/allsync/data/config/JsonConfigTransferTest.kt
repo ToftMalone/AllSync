@@ -131,6 +131,23 @@ class JsonConfigTransferTest {
         assertEquals(nasId, jobs.first { it.name == "Photos" }.remoteStorageId)
     }
 
+    /** Le fichier dit qu'un job est chiffré, jamais avec quel mot de passe : il arrive en pause, à compléter. */
+    @Test
+    fun `un job chiffre s'importe chiffre, en pause, son mot de passe a saisir`() = runBlocking {
+        val original = db.jobs().all().single()
+        db.jobs().upsert(original.copy(encrypt = true))
+        val json = transfer.export()
+        assertTrue(JSONObject(json).getJSONArray("jobs").getJSONObject(0).toString().contains("\"encrypt\":true"))
+        val result = transfer.import(json)
+        assertEquals(1, result.jobsNeedingPassword)
+        val copy = db.jobs().all().single { it.id != original.id }
+        assertTrue(copy.encrypt)
+        assertFalse(copy.enabled)
+        db.jobs().upsert(original)
+        db.jobs().delete(copy.id)
+        assertEquals(0, transfer.import(transfer.export()).jobsNeedingPassword)
+    }
+
     @Test
     fun `un fichier invalide est refuse sans rien ecrire`() = runBlocking {
         val before = db.storages().all().size
