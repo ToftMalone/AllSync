@@ -47,7 +47,7 @@
 8. Accès aux fichiers refusé : « Réglages » rouvre la page « Accès à tous les fichiers ». *Reco : oui.*
 9. Carte Réseau local masquée avant Android 17. *Reco : la masquer.*
 10. Recherche finie sans appareil : la section disparaît. Les cas « pas de Wi-Fi » et « Réseau local refusé » ne sont pas dessinés. *Reco : ligne « Aucun appareil trouvé · Relancer ».*
-11. Idées de premier job : le dossier du stockage est la racine `/` et la planification reste celle par défaut. *Reco : racine `/` ; Musique « chaque jour » ?*
+11. Idées de premier job : le dossier du stockage est la racine `/` et la planification reste celle par défaut. *Reco : racine `/` ; Musique « chaque jour » ?* ✅ Changé le 26/12/2026 : « Synchroniser mes documents » et « Récupérer ma musique » laissent le dossier distant vide, à choisir à l'étape 1 ; « Sauvegarder mes photos », qui ne fait qu'envoyer, garde la racine.
 12. Couleurs des idées fixes (téléphone, WebDAV, SFTP), quel que soit le stockage ajouté. *Reco : garder.*
 13. Le logo de Bienvenue tourne (48 s) et entre en dernier, à 360 ms. *Reco : oui, ou le laisser fixe.*
 14. Haptique de l'accueil :
@@ -65,7 +65,7 @@
 20. Puce de job : « Échec » (rouge) en échec, « Jamais lancé » sinon. *Reco : garder.*
 21. Cartes de job : ligne 1 = stockages (« Téléphone → NAS »), ligne 2 = mode · protocole. *Reco : oui, une règle unique.*
 22. Menu ⋮ du Détail :
-    - Dupliquer crée « X (copie) » et reste sur l'écran. Faut-il ouvrir la copie ?
+    - Dupliquer crée « X (copie) », désactivé (décision du 26/12/2026 : rien ne part avant d'avoir été relu), et reste sur l'écran. Faut-il ouvrir la copie ?
     - Supprimer demande confirmation, puis revient en arrière.
     - Désactiver est inactif tant que le modèle n'a pas de champ pour ça.
 23. Dernière synchro :

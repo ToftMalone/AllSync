@@ -70,8 +70,8 @@ import kotlinx.coroutines.launch
 internal val BarPageBottom = 128.dp
 
 /**
- * Détail du job [jobId] (maquette `Job.dc.html`) : crayon → Nouveau job 1 en modification ; ⋮ → Dupliquer, Désactiver
- * (inactif), Supprimer ; lignes de réglages → Nouveau job 2 (mode, planification) ou 3 (filtres) en modification ;
+ * Détail du job [jobId] (maquette `Job.dc.html`) : crayon → Nouveau job 1 en modification ; ⋮ → Dupliquer (la copie
+ * est désactivée), Désactiver, Supprimer ; lignes de réglages → Nouveau job 2 (mode, planification) ou 3 (filtres) en modification ;
  * Dernière synchro → Synchro terminée (réussie) ou Analyse (conflits) ; Analyser → Analyse ; Synchroniser → Synchro en
  * cours.
  */
@@ -113,14 +113,15 @@ fun JobScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                         listOf(
                             MenuEntry(Sym.ContentCopy, stringResource(R.string.sync_menu_duplicate), enabled = valid) {
                                 scope.launch {
+                                    // Désactivée : elle vise les mêmes dossiers, rien ne part avant d'avoir été relu.
                                     repo.saveJob(
                                         job.copy(
                                             id = 0, name = copyName, status = JobStatus.Idle, lastRunAt = null,
-                                            lastRunId = null, pendingConflicts = 0, nextRunAt = null,
+                                            lastRunId = null, pendingConflicts = 0, nextRunAt = null, enabled = false,
                                         ),
                                     )
+                                    toaster.show(duplicatedText)
                                 }
-                                toaster.show(duplicatedText)
                             },
                             // Désactivé : plus de planification ni de déclencheur, « Synchroniser » reste possible.
                             MenuEntry(

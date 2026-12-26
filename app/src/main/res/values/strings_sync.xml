@@ -121,7 +121,7 @@
     </plurals>
     <string name="sync_menu_delete">Supprimer</string>
     <string name="sync_copy_name">%1$s (copie)</string>
-    <string name="sync_duplicated">«\u00A0%1$s\u00A0» créé</string>
+    <string name="sync_duplicated">«\u00A0%1$s\u00A0» créé, désactivé pour l’instant</string>
     <string name="sync_delete_title">Supprimer «\u00A0%1$s\u00A0»\u202F?</string>
     <string name="sync_delete_text">Le job est retiré d’AllSync. Les fichiers déjà synchronisés restent en place.</string>
 
