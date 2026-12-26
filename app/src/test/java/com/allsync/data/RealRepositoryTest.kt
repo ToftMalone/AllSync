@@ -106,6 +106,9 @@ class RealRepositoryTest {
     @Volatile private var choicesAtStart: List<String?> = emptyList()
     @Volatile private var endError: Throwable? = null
 
+    /** Ce que la synchro arrêtée écrit encore avant de rendre la main. */
+    @Volatile private var beforeRunEnds: suspend () -> Unit = {}
+
     private inner class GatedEngine(private val real: SyncEngine) : SyncEngine {
         override suspend fun analyze(jobId: Long, listener: SyncListener): SyncPlan {
             analyses.incrementAndGet()
@@ -127,6 +130,7 @@ class RealRepositoryTest {
                 // Fermer la connexion prend du temps, puis le moteur écrit l'arrêt.
                 withContext(NonCancellable) {
                     delay(300)
+                    beforeRunEnds()
                     try {
                         db.runs().upsert(run.copy(state = "Cancelled"))
                     } catch (e: Exception) {
@@ -479,6 +483,24 @@ class RealRepositoryTest {
         delay(100)
         assertFalse(registry.isRunning(jobId))
         assertTrue(db.runs().unfinished().isEmpty())
+    }
+
+    @Test
+    fun `une synchro finie pendant l'attente d'un changement de reglages garde son bilan`() = runBlocking {
+        val (_, jobId) = nasJob()
+        runGate = CompletableDeferred()
+        repo.startSync(jobId, fromAnalysis = false)
+        waitUntil { runStarted }
+        // Les mêmes écritures qu'une synchro qui finit juste avant d'être arrêtée.
+        beforeRunEnds = {
+            db.jobs().setLastRun(jobId, 77, 5_000, 5_000)
+            db.jobs().setNextRunAt(jobId, 9_000)
+        }
+        val job = db.jobs().get(jobId)!!.toModel()
+        repo.saveJob(job.copy(filters = Filters(exclude = listOf("*.tmp"))))
+        val saved = db.jobs().get(jobId)!!
+        assertEquals("*.tmp", saved.excludeGlobs)
+        assertEquals(listOf<Long?>(77, 5_000, 5_000, 9_000), listOf(saved.lastRunId, saved.lastRunAt, saved.lastSuccessAt, saved.nextRunAt))
     }
 
     @Test

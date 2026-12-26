@@ -429,14 +429,20 @@ class RealRepository(
             remoteIsPhone && localIsPhone -> JobInvalidReason.BothOnPhone
             else -> JobInvalidReason.BothRemote
         }
-        val entity = job.copy(invalidReason = invalid).toEntity(existing, dao.nextPosition(), nowMs())
+        val valid = job.copy(invalidReason = invalid)
+        var entity = valid.toEntity(existing, dao.nextPosition(), nowMs())
         val id = if (existing == null) {
             dao.insert(entity.copy(id = 0))
         } else {
+            // La synchro arrêtée a pu finir pendant l'attente : sa date, son bilan et la prochaine heure prévue restent.
+            suspend fun stopThenReload() {
+                stopAndWait(entity.id)
+                entity = valid.toEntity(dao.get(entity.id) ?: existing, entity.position, nowMs())
+            }
             if (existing.endpointsDiffer(entity)) {
                 // Autres dossiers : l'ancien état et les anciens conflits ne veulent plus rien dire. Une synchro en
                 // cours écrirait encore l'état des anciens dossiers : on l'arrête d'abord, puis on oublie tout.
-                stopAndWait(entity.id)
+                stopThenReload()
                 db.withWriteTransaction {
                     dao.upsert(entity)
                     clearSyncState(entity.id)
@@ -446,9 +452,9 @@ class RealRepository(
                 val changed = DefaultSyncEngine.signatureOf(existing) != DefaultSyncEngine.signatureOf(entity)
                 // Méthode, filtres ou règle de conflit changés : une synchro en cours appliquerait les anciens. Elle est
                 // arrêtée avant l'écriture (sinon le moteur la finirait en échec) et n'est pas relancée.
-                if (changed) stopAndWait(entity.id)
+                if (changed) stopThenReload()
                 val nowDeletes = existing.toModel().method != job.method && job.method.canDelete
-                val hasRun = existing.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
+                val hasRun = entity.lastSuccessAt != null || db.fileStates().forJob(entity.id).isNotEmpty()
                 dao.upsert(if (nowDeletes && hasRun) entity.copy(lastSuccessAt = DELETIONS_TO_REVIEW) else entity)
                 // L'analyse non plus ne dit plus ce que la synchro ferait.
                 if (changed) dropAnalysis(entity.id)
