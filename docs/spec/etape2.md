@@ -786,6 +786,9 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
 ### 6.2 Notification de progression (canal « Synchro en cours », priorité basse)
 Titre = nom du job, texte = « 62 % · 12,4 Mo/s · 3 min restantes », barre de progression, actions « Pause »/« Reprendre »
 et « Arrêter » (PendingIntent → récepteur → registry). Tap → ouvre Synchro en cours. Mise à jour au plus 1/s.
+Affichée pour **toute** synchro, automatique et courte comprise, dès qu'elle commence et jusqu'à sa fin. Sans premier plan
+(synchro automatique courte, ou premier plan refusé par Android), c'est une notification ordinaire : elle s'efface
+d'elle-même après 15 min sans mise à jour (processus tué), ou au démarrage suivant de l'app.
 Fin (« Notifier à la fin ») : canal « Résultats » ; `NotifyWhen.Always` → toujours, `OnError` → Failed/Partial/Conflicts,
 `Never` → rien ; et seulement si Réglages › « Conflits et erreurs » est actif pour les erreurs.
 

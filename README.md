@@ -35,7 +35,7 @@ L'app est écrite en Kotlin avec Jetpack Compose et Material 3 Expressive. Son i
 - **Arrière-plan** : synchros planifiées (de toutes les 15 min à tous les 30 jours, ou chaque jour à une heure précise ;
   Wi-Fi seulement, en charge seulement), tuile « Synchro auto » dans les réglages rapides, « à chaque
   nouvelle photo » pour les dossiers du téléphone, reprise d'une synchro interrompue là où elle s'était arrêtée,
-  notification de progression avec Pause et Arrêter, nouveaux essais après une coupure réseau.
+  notification de progression pendant chaque synchro, avec Pause et Arrêter, nouveaux essais après une coupure réseau.
 - **Tableau de bord** : l'onglet Accueil dit si tout va bien ou ce qu'il faut vérifier (conflits, fichiers non
   copiés, stockage injoignable ou plein, identifiants refusés, autorisation retirée, synchros manquées), avec un
   bouton pour régler chaque point.

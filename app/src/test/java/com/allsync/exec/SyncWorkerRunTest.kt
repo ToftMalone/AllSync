@@ -150,6 +150,43 @@ class SyncWorkerRunTest {
     // ---- Notification ----------------------------------------------------------------------------------------------
 
     @Test
+    fun a_small_automatic_sync_is_shown_while_it_runs() = runBlocking {
+        var end = CompletableDeferred<Unit>()
+        outcome = { _, l -> l.onProgress(progress(3)); end.await(); SyncOutcome(1, jobId, RunState.Success) }
+        val fg = Foreground(granted = true)
+        for (trigger in listOf(RunTrigger.Scheduled, RunTrigger.NewFile)) {
+            val work = async(Dispatchers.Default) { worker(trigger, fg = fg).doWork() }
+            waitUntil { shown() != null }
+            with(shown()!!) {
+                assertEquals("Photos", extras.getString(Notification.EXTRA_TITLE))
+                assertEquals(SyncNotifications.CHANNEL_PROGRESS, channelId)
+                assertEquals(listOf("Pause", "Arrêter"), actions.map { it.title.toString() })
+                assertTrue(timeoutAfter > 10 * 60_000L) // processus tué : elle ne reste pas pour toujours
+            }
+            assertEquals(0, fg.asked)
+            end.complete(Unit)
+            work.await()
+            assertEquals(null, shown())
+            end = CompletableDeferred()
+        }
+    }
+
+    /** Le job tourne déjà dans un autre exécutant : sa notification, au même identifiant, n'est ni remplacée ni retirée. */
+    @Test
+    fun a_worker_that_finds_the_job_running_leaves_its_notification_alone() = runBlocking {
+        val end = CompletableDeferred<Unit>()
+        outcome = { _, l -> l.onProgress(progress(3)); end.await(); SyncOutcome(1, jobId, RunState.Success) }
+        val first = async(Dispatchers.Default) { worker(RunTrigger.Scheduled).doWork() }
+        waitUntil { shown() != null }
+        worker(RunTrigger.Scheduled).doWork()
+        assertEquals(1, runs.size)
+        assertTrue(shown() != null)
+        end.complete(Unit)
+        first.await()
+        assertEquals(null, shown())
+    }
+
+    @Test
     fun a_refused_foreground_leaves_no_notification_behind() = runBlocking {
         val end = CompletableDeferred<Unit>()
         outcome = { _, l ->
@@ -162,6 +199,7 @@ class SyncWorkerRunTest {
         val work = async(Dispatchers.Default) { worker(RunTrigger.Scheduled, fg = fg).doWork() }
         waitUntil { fg.asked == 1 }
         delay(100)
+        assertTrue(shown() != null) // refusé : visible quand même pendant la synchro
         end.complete(Unit)
         assertEquals(Result.success(), work.await())
         assertEquals(null, shown())

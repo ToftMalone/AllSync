@@ -13,7 +13,9 @@ import kotlinx.coroutines.launch
  * La notification de progression d'une synchro, commune à tous les exécutants : au plus une mise à jour par seconde, et
  * tout de suite à chaque pause / reprise (pendant une pause, le moteur n'émet plus rien).
  *
- * @property visible faux tant que l'exécutant n'a pas de notification à lui (worker pas encore au premier plan).
+ * @property visible faux tant que la synchro de cet exécutant n'a pas commencé.
+ * @property foreground faux tant que l'exécutant n'est pas au premier plan : si le processus meurt, Android ne retire pas
+ *   la notification avec lui. Elle s'efface alors d'elle-même, faute de mise à jour.
  */
 internal class ProgressRenderer(
     private val context: Context,
@@ -23,6 +25,7 @@ internal class ProgressRenderer(
     private val notificationId: Int,
     private val clock: () -> Long = System::currentTimeMillis,
     @Volatile var visible: Boolean = true,
+    @Volatile var foreground: Boolean = true,
 ) {
     @Volatile private var last: SyncProgress? = null
     private var lastPostAt = 0L
@@ -44,7 +47,8 @@ internal class ProgressRenderer(
         val now = clock()
         if (!force && now - lastPostAt < 1_000) return
         lastPostAt = now
-        SyncNotifications.notify(context, notificationId, SyncNotifications.progress(context, jobName, p, isPaused()))
+        val timeout = if (foreground) null else ORPHAN_TIMEOUT_MS
+        SyncNotifications.notify(context, notificationId, SyncNotifications.progress(context, jobName, p, isPaused(), timeout))
     }
 
     /** Plus rien n'est affiché ensuite, même par un avancement en retard. */
@@ -58,4 +62,9 @@ internal class ProgressRenderer(
         scope.launch { registry.pausedFlow(jobId).drop(1).collect { post(force = true) } }
 
     private fun isPaused() = registry.control(jobId)?.paused?.value ?: false
+
+    private companion object {
+        /** Plus que les 10 min laissées par Android à un travail qui n'est pas au premier plan. */
+        const val ORPHAN_TIMEOUT_MS = 15 * 60_000L
+    }
 }

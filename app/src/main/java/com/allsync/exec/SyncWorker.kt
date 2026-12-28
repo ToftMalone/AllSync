@@ -37,7 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * WorkManager (docs/spec/etape2.md §6.3).
  *
  * - Passe au premier plan (`dataSync`) quand le plan dépasse ~50 Mo ou 200 fichiers, ou au bout de 2 min (parcours ou
- *   comparaison longs), pour ne pas être coupée au bout de 10 min ; sinon elle reste discrète.
+ *   comparaison longs), pour ne pas être coupée au bout de 10 min.
+ * - La notification de progression est là dès que la synchro commence, premier plan ou pas (même refusé par Android).
  * - Arrêtée par le système (contraintes perdues, quota) : le moteur passe en Interrupted et WorkManager relance. Un
  *   passage « nouveau fichier » relancé attendrait un nouveau média : une reprise, sans déclencheur, le remplace.
  * - Échec passager (stockage injoignable) : nouvel essai avec un délai qui double depuis 5 min, 3 fois au plus (pour
@@ -186,8 +187,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     ): SyncOutcome? = supervisorScope {
         val notificationId = SyncNotifications.progressId(jobId)
         SyncNotifications.ensureChannels(applicationContext)
-        // Rien d'affiché tant que le premier plan n'est pas accordé : sans lui, personne ne retirerait la notification.
-        val renderer = ProgressRenderer(applicationContext, registry, jobId, jobName, notificationId, visible = false)
+        // Affichée au premier avancement seulement : le job tourne peut-être déjà ailleurs, avec le même identifiant.
+        val renderer = ProgressRenderer(applicationContext, registry, jobId, jobName, notificationId, visible = false, foreground = false)
         val big = CompletableDeferred<Unit>()
         val promoter = launch {
             // Un parcours ou une comparaison d'empreintes n'annonce pas son volume : au bout d'un moment, on n'attend plus.
@@ -195,11 +196,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             try {
                 setForeground(ForegroundInfo(notificationId, renderer.current(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
                 renderer.visible = true
+                renderer.foreground = true
                 renderer.post(force = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Refusé (Android 12+ en arrière-plan sans exemption) : la synchro continue sans premier plan.
+                // Refusé (Android 12+ en arrière-plan sans exemption) : la synchro continue, notification ordinaire comprise.
                 Log.i(SyncExecution.TAG, "Premier plan refusé à la synchro automatique du job $jobId", e)
             }
         }
@@ -207,6 +209,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val work = async {
             runner.run(jobId, trigger, launcher?.takePlan(jobId)) { p: SyncProgress ->
                 if (p.totalBytes > FOREGROUND_BYTES || p.totalFiles > FOREGROUND_FILES) big.complete(Unit)
+                renderer.visible = true
                 renderer.onProgress(p)
             }
         }

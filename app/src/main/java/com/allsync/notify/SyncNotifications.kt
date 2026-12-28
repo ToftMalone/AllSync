@@ -113,8 +113,8 @@ object SyncNotifications {
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
 
-    /** La notification de progression d'une synchro (même texte que Synchro en cours). */
-    fun progress(context: Context, jobName: String, p: SyncProgress, paused: Boolean): Notification {
+    /** La notification de progression d'une synchro (même texte que Synchro en cours), effacée après [timeoutMs] sans mise à jour. */
+    fun progress(context: Context, jobName: String, p: SyncProgress, paused: Boolean, timeoutMs: Long? = null): Notification {
         val percent = ProgressText.percent(p)
         val builder = Notification.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_sync)
@@ -131,6 +131,7 @@ object SyncNotifications {
         } else {
             builder.setProgress(0, 0, true)
         }
+        timeoutMs?.let { builder.setTimeoutAfter(it) }
         val pauseAction = if (paused) {
             Notification.Action.Builder(
                 null, context.getString(R.string.exec_action_resume),
