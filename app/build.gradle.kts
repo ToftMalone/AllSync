@@ -15,8 +15,8 @@ android {
         applicationId = "com.allsync"
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.8"
+        versionCode = 9
+        versionName = "1.0"
     }
 
     buildTypes {
