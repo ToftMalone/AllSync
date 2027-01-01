@@ -4,15 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.allsync.data.model.ConflictChoice
-import com.allsync.data.model.SyncDirection
-import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.DeletionCause
+import com.allsync.data.model.IgnoredFile
+import com.allsync.data.model.TransferKind
 import com.allsync.ui.components.TextPillButton
 import com.allsync.ui.screens.config.ChoiceDialog
 import com.allsync.ui.screens.create.ChoiceSheet
 import com.allsync.util.NameForm
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,9 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,9 +32,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,11 +43,9 @@ import com.allsync.MainViewModel
 import com.allsync.R
 import com.allsync.data.AllSyncRepository
 import com.allsync.data.model.Analysis
-import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.Side
 import com.allsync.nav.Navigator
 import com.allsync.nav.Screen
-import com.allsync.ui.components.AllSyncFilterChip
 import com.allsync.ui.components.BarButton
 import com.allsync.ui.components.ConflictCard
 import com.allsync.ui.components.ConflictSide
@@ -57,7 +53,6 @@ import com.allsync.ui.components.FloatingActionBar
 import com.allsync.ui.components.GroupedRow
 import com.allsync.ui.components.GroupedRowIcon
 import com.allsync.ui.components.IconActionButton
-import com.allsync.ui.components.ListEntrance
 import com.allsync.ui.components.PageHeader
 import com.allsync.ui.components.StatGrid
 import com.allsync.ui.components.StatTileData
@@ -82,33 +77,22 @@ import com.allsync.ui.components.Symbol
 private fun Analysis.expired(): Boolean =
     createdAt?.let { Duration.between(it, AppClock.now()).toMillis() >= SyncPlan.MAX_AGE_MS } ?: false
 
-/** Les puces de filtre de l'Analyse. */
-private enum class AnalysisFilter(val label: Int) {
-    All(R.string.sync_filter_all),
-    ToCopy(R.string.sync_filter_to_copy),
-    Conflicts(R.string.sync_filter_conflicts),
-    Ignored(R.string.sync_filter_ignored),
-    ;
-
-    /** « À envoyer », « À recevoir » ou « À copier » (à double sens) pour la puce des fichiers à transférer. */
-    fun label(method: SyncMethod): Int = if (this != ToCopy) label else when (method.direction) {
-        SyncDirection.Send -> R.string.sync_filter_to_send
-        SyncDirection.Receive -> R.string.sync_filter_to_receive
-        SyncDirection.TwoWay -> R.string.sync_filter_to_copy
-    }
-}
-
-/** Libellé de la tuile des fichiers à transférer : « à envoyer vers le NAS », « à recevoir », « à synchroniser ». */
-@Composable
-private fun toCopyTile(method: SyncMethod, remoteRef: String): String = when (method.direction) {
-    SyncDirection.Send -> stringResource(R.string.sync_tile_to_send, remoteRef)
-    SyncDirection.Receive -> stringResource(R.string.sync_tile_to_receive)
-    SyncDirection.TwoWay -> stringResource(R.string.sync_tile_to_copy, remoteRef)
+/** Les listes de fichiers que l'Analyse peut ouvrir, avec le côté où l'action a lieu. */
+private enum class AnalysisList(val side: Side? = null) {
+    Send(Side.Remote),
+    Receive(Side.Local),
+    DeleteOnRemote(Side.Remote),
+    DeleteOnLocal(Side.Local),
+    RenameOnRemote(Side.Remote),
+    RenameOnLocal(Side.Local),
+    Ignored,
 }
 
 /**
- * Analyse du job [jobId] (maquette `Analyse.dc.html`) : compteurs 2 × 2, puces de filtre, conflits dont un seul est
- * déplié à la fois (le retour le replie d'abord), « Synchroniser N fichiers » → Synchro en cours à la place de
+ * Analyse du job [jobId] (maquette `Analyse.dc.html`, tuiles revues avec Thomas le 01/01/2027) : une tuile par action (à
+ * envoyer, à recevoir, à supprimer de chaque côté) qui ouvre la liste de ses fichiers, puis les conflits, renommages,
+ * ignorés et identiques en lignes, puis chaque conflit, dont un seul est déplié à la fois (le retour le replie d'abord).
+ * Tout est montré sans filtre : lancer d'ici vaut confirmation des suppressions. « Synchroniser N fichiers » → Synchro en cours à la place de
  * l'Analyse, même s'il reste des conflits à trancher (ils sont laissés de côté). Sans analyse prête, elle est lancée
  * et l'écran attend ; pendant une synchro du job, il le dit et y mène (l'analyse part à la fin).
  */
@@ -156,22 +140,18 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     // analyze() efface l'échec précédent : s'il y en a un, il est plus récent que l'analyse en mémoire.
     val fresh = leaving || current != null && failed == null && (renewing == null || current.createdAt != renewing)
 
-    var filter by rememberSaveable {
-        mutableStateOf(if (analysis == null || analysis.conflicts.isNotEmpty()) AnalysisFilter.Conflicts else AnalysisFilter.All)
-    }
     var expanded by rememberSaveable { mutableStateOf(analysis?.conflicts?.firstOrNull()?.id) }
-    // Analyse arrivée après l'ouverture : même état de départ que la maquette (Conflits, le premier déplié).
+    // Analyse arrivée après l'ouverture : même état de départ que la maquette (le premier conflit déplié).
     var defaulted by rememberSaveable { mutableStateOf(analysis != null) }
     LaunchedEffect(analysis != null) {
         if (!defaulted && analysis != null) {
-            filter = if (analysis.conflicts.isNotEmpty()) AnalysisFilter.Conflicts else AnalysisFilter.All
             expanded = analysis.conflicts.firstOrNull()?.id
             defaulted = true
         }
     }
     ToolBack(expanded != null) { expanded = null }
-    // Liste des suppressions ouverte : son côté, et l'analyse qu'elle montre (refaite, la liste se ferme).
-    var listedSide by rememberSaveable { mutableStateOf<Side?>(null) }
+    // Liste de fichiers ouverte, et l'analyse qu'elle montre (refaite, la liste se ferme).
+    var listed by rememberSaveable { mutableStateOf<AnalysisList?>(null) }
     var listedAt by rememberSaveable { mutableStateOf<LocalDateTime?>(null) }
 
     fun sync() {
@@ -196,9 +176,7 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
     val askedSync = rememberManualStart(listOf(job), about = current?.createdAt) { sync() }
 
     // Seules les lignes à l'écran sont composées : une première synchro à double sens peut donner des milliers de conflits.
-    val entrance = rememberListEntrance(filter to fresh)
-    val phoneRoles = AllSyncTheme.storage.phone
-    val goodRoles = AllSyncTheme.storage.smb
+    val entrance = rememberListEntrance(fresh)
     val localSide = ConflictSide(local.name, AllSyncTheme.storage[local.type].accent)
     val remoteSide = ConflictSide(remote.name, AllSyncTheme.storage[remote.type].accent)
 
@@ -279,58 +257,22 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
                 Notice(stringResource(R.string.sync_analysis_emptied, job.remote.path, storageRef(remote.name)))
             }
 
-            item(key = "stats") {
-                StatGrid(
-                    listOf(
-                        StatTileData(
-                            formatCount(analysis.toCopy), toCopyTile(job.method, storageRef(remote.name)),
-                            phoneRoles.container, phoneRoles.onContainer,
-                        ),
-                        StatTileData(
-                            formatCount(analysis.conflicts.size),
-                            pluralStringResource(R.plurals.sync_tile_conflicts, analysis.conflicts.size),
-                            cs.errorContainer, cs.onErrorContainer,
-                        ),
-                        StatTileData(
-                            formatCount(analysis.ignored), pluralStringResource(R.plurals.sync_tile_ignored, analysis.ignored),
-                            cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant,
-                        ),
-                        StatTileData(
-                            formatCount(analysis.identical), pluralStringResource(R.plurals.sync_tile_identical, analysis.identical),
-                            goodRoles.container, goodRoles.onContainer,
-                        ),
-                    ),
-                    Modifier.padding(top = 16.dp),
+            fun open(list: AnalysisList) {
+                haptics.tick()
+                listedAt = analysis.createdAt
+                listed = list
+            }
+            item(key = "stats") { ActionTiles(analysis, remote.name, Modifier.padding(top = 16.dp), ::open) }
+            item(key = "rows") { SummaryRows(analysis, remote.name, Modifier.padding(top = 16.dp), ::open) }
+            itemsIndexed(analysis.conflicts, key = { _, c -> c.id }, contentType = { _, _ -> "conflict" }) { i, c ->
+                ConflictCard(
+                    conflict = c, source = localSide, destination = remoteSide,
+                    expanded = expanded == c.id,
+                    onToggle = { expanded = if (expanded == c.id) null else c.id },
+                    onChoose = { repo.resolveConflict(jobId, c.id, it) },
+                    modifier = Modifier.padding(top = if (i == 0) 16.dp else 8.dp).riseWith(entrance, i),
                 )
             }
-
-            item(key = "deletions") {
-                DeletionRows(analysis, job.method, remote.name, Modifier.padding(top = 16.dp)) { side ->
-                    haptics.tick()
-                    listedAt = analysis.createdAt
-                    listedSide = side
-                }
-            }
-
-            item(key = "filters") {
-                val groupLabel = stringResource(R.string.sync_filter_group)
-                Row(
-                    Modifier.padding(top = 16.dp, bottom = 4.dp).horizontalScroll(rememberScrollState()).selectableGroup()
-                        .semantics { contentDescription = groupLabel },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AnalysisFilter.entries.forEach { f ->
-                        AllSyncFilterChip(stringResource(f.label(job.method)), filter == f, onClick = { filter = f })
-                    }
-                }
-            }
-
-            analysisRows(
-                filter, analysis, job.method, localSide, remoteSide, entrance,
-                expanded = expanded,
-                onToggle = { id -> expanded = if (expanded == id) null else id },
-                onChoose = { id, choice -> repo.resolveConflict(jobId, id, choice) },
-            )
         }
 
         FloatingActionBar(Modifier.align(Alignment.BottomCenter)) {
@@ -350,12 +292,9 @@ fun AnalyseScreen(jobId: Long, vm: MainViewModel, nav: Navigator) {
         }
     }
 
-    listedSide?.let { side ->
+    listed?.let { list ->
         if (analysis != null && fresh && analysis.createdAt == listedAt) {
-            DeletedFilesSheet(
-                remember(analysis, side) { analysis.allDeletedFiles(side) }, sideText(side, remote.name),
-                onDismiss = { listedSide = null },
-            )
+            AnalysisListSheet(list, analysis, remote.name, onDismiss = { listed = null })
         }
     }
 
@@ -403,121 +342,105 @@ private fun RuleDialogHost(
     )
 }
 
-/** Les lignes du filtre choisi, chacune à 8 dp de la précédente. */
-private fun LazyListScope.analysisRows(
-    filter: AnalysisFilter,
-    analysis: Analysis,
-    method: SyncMethod,
-    localSide: ConflictSide,
-    remoteSide: ConflictSide,
-    entrance: ListEntrance,
-    expanded: Long?,
-    onToggle: (Long) -> Unit,
-    onChoose: (Long, ConflictChoice) -> Unit,
-) {
-    var index = 0
-    if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
-        // Les déplacements (« … puis supprimer ») sont comptés dans toCopy, mais montrés à part.
-        val n = analysis.toCopy - analysis.toMove
-        if (n > 0 || analysis.toMove == 0 && analysis.toRename == 0) {
-            val i = index++
-            item(key = "to-copy") {
-                val phone = AllSyncTheme.storage.phone
-                val remoteRef = storageRef(remoteSide.name)
-                val (rowTitle, rowSub, rowIcon) = when (method.direction) {
-                    SyncDirection.Send -> Triple(R.plurals.sync_row_to_send, stringResource(R.string.sync_row_to_send_sub, remoteRef), Sym.ArrowForward)
-                    SyncDirection.Receive -> Triple(R.plurals.sync_row_to_receive, stringResource(R.string.sync_row_to_receive_sub, remoteRef), Sym.ArrowBack)
-                    SyncDirection.TwoWay -> Triple(R.plurals.sync_row_to_copy, stringResource(R.string.sync_row_to_copy_sub, remoteRef), Sym.SwapHoriz)
-                }
-                ListRowFrame(
-                    rowIcon, phone.container, phone.onContainer,
-                    pluralStringResource(rowTitle, n, formatCount(n)), rowSub,
-                    Modifier.padding(top = 8.dp).riseWith(entrance, i), height = 64, radius = 20,
-                )
-            }
+/**
+ * Ce que la synchro fera, une tuile par action, toujours les quatre : « 0 à supprimer du téléphone » rassure autant qu'un
+ * nombre renseigne. Les conflits tranchés y sont comptés, et une tuile à 0 est neutre et n'ouvre rien.
+ */
+@Composable
+private fun ActionTiles(analysis: Analysis, remoteName: String, modifier: Modifier, onOpen: (AnalysisList) -> Unit) {
+    val storage = AllSyncTheme.storage
+    val showList = stringResource(R.string.a11y_show_list)
+    val afterCopy = stringResource(R.string.sync_tile_after_copy)
+
+    @Composable
+    fun tile(list: AnalysisList, count: Int, label: String, icon: String, detail: String?, container: Color, content: Color) =
+        if (count == 0) {
+            StatTileData(formatCount(0), label, cs.surfaceContainerHigh, cs.onSurface, cs.onSurfaceVariant, icon)
+        } else {
+            StatTileData(formatCount(count), label, container, content, content, icon, detail, { onOpen(list) }, showList)
         }
-    }
-    if (filter == AnalysisFilter.All || filter == AnalysisFilter.ToCopy) {
+
+    @Composable
+    fun deletions(list: AnalysisList, side: Side, from: String) = tile(
+        list, analysis.deletionCount(side), stringResource(R.string.sync_tile_to_delete, from), Sym.Delete,
+        detail = afterCopy.takeIf { analysis.method.deletesAfterTransfer }, cs.errorContainer, cs.onErrorContainer,
+    )
+    StatGrid(
+        listOf(
+            tile(
+                AnalysisList.Send, analysis.transferCount(Side.Remote), stringResource(R.string.sync_tile_to_send, storageRef(remoteName)),
+                Sym.ArrowUpward, formatBytes(remember(analysis) { analysis.transferBytes(Side.Remote) }),
+                storage.phone.container, storage.phone.onContainer,
+            ),
+            tile(
+                AnalysisList.Receive, analysis.transferCount(Side.Local), stringResource(R.string.sync_tile_to_receive),
+                Sym.ArrowDownward, formatBytes(remember(analysis) { analysis.transferBytes(Side.Local) }),
+                storage.webdav.container, storage.webdav.onContainer,
+            ),
+            deletions(AnalysisList.DeleteOnRemote, Side.Remote, storageRef(remoteName, NameForm.De)),
+            deletions(AnalysisList.DeleteOnLocal, Side.Local, stringResource(R.string.sync_phone_de)),
+        ),
+        modifier,
+    )
+}
+
+/** Le reste, en lignes : conflits (chacun est plus bas), renommages de chaque côté, ignorés et identiques. */
+@Composable
+private fun SummaryRows(analysis: Analysis, remoteName: String, modifier: Modifier, onOpen: (AnalysisList) -> Unit) {
+    val showList = stringResource(R.string.a11y_show_list)
+    val neutral = cs.surfaceContainerHigh to cs.onSurfaceVariant
+
+    @Composable
+    fun row(icon: String, colors: Pair<Color, Color>, title: String, subtitle: String?, list: AnalysisList? = null) = ListRowFrame(
+        icon, colors.first, colors.second, title, subtitle, height = 64, radius = 20,
+        onClick = list?.let { { onOpen(it) } }, onClickLabel = showList,
+    )
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val conflicts = analysis.conflicts.size
+        val pending = analysis.pendingConflicts
+        row(
+            Sym.Warning, if (pending > 0) cs.errorContainer to cs.onErrorContainer else neutral,
+            if (conflicts == 0) stringResource(R.string.sync_no_conflict)
+            else pluralStringResource(R.plurals.sync_row_conflicts, conflicts, formatCount(conflicts)),
+            when {
+                pending > 0 -> pluralStringResource(R.plurals.sync_row_conflicts_pending, pending, formatCount(pending))
+                conflicts > 0 -> stringResource(R.string.sync_row_conflicts_settled)
+                else -> null
+            },
+        )
         // Renommés ou déplacés d'un côté : renommés de l'autre, sans recopie.
-        for ((n, side) in listOf(analysis.toRenameOnRemote to Side.Remote, analysis.toRenameOnLocal to Side.Local)) {
+        val phone = AllSyncTheme.storage.phone
+        for (list in listOf(AnalysisList.RenameOnRemote, AnalysisList.RenameOnLocal)) {
+            val side = checkNotNull(list.side)
+            val n = analysis.renamed(side).size
             if (n == 0) continue
-            val i = index++
-            item(key = "to-rename-$side") {
-                val phone = AllSyncTheme.storage.phone
-                ListRowFrame(
-                    Sym.Edit, phone.container, phone.onContainer,
-                    pluralStringResource(R.plurals.sync_row_to_rename, n, formatCount(n)), sideText(side, remoteSide.name),
-                    Modifier.padding(top = 8.dp).riseWith(entrance, i), height = 64, radius = 20,
-                )
-            }
-        }
-    }
-    if (filter == AnalysisFilter.All || filter == AnalysisFilter.Conflicts) {
-        if (analysis.conflicts.isEmpty() && filter == AnalysisFilter.Conflicts) item(key = "no-conflict") {
-            Text(stringResource(R.string.sync_no_conflict), Modifier.padding(top = 8.dp), style = rf(14, 20), color = cs.onSurfaceVariant)
-        }
-        val first = index
-        index += analysis.conflicts.size
-        itemsIndexed(analysis.conflicts, key = { _, c -> c.id }, contentType = { _, _ -> "conflict" }) { i, c ->
-            ConflictCard(
-                conflict = c, source = localSide, destination = remoteSide,
-                expanded = expanded == c.id,
-                onToggle = { onToggle(c.id) },
-                onChoose = { onChoose(c.id, it) },
-                modifier = Modifier.padding(top = 8.dp).riseWith(entrance, first + i),
+            row(
+                Sym.Edit, phone.container to phone.onContainer,
+                pluralStringResource(R.plurals.sync_row_to_rename, n, formatCount(n)), sideText(side, remoteName), list,
             )
         }
-    }
-    if (filter == AnalysisFilter.All || filter == AnalysisFilter.Ignored) item(key = "ignored") {
-        val n = analysis.ignored
-        ListRowFrame(
-            Sym.FilterAlt, cs.surfaceContainerHigh, cs.onSurfaceVariant,
-            pluralStringResource(R.plurals.sync_row_ignored, n, formatCount(n)),
-            stringResource(R.string.sync_row_ignored_sub),
-            Modifier.padding(top = 8.dp).riseWith(entrance, index), height = 64, radius = 20,
+        row(
+            Sym.FilterAlt, neutral, ignoredTitle(analysis.ignored),
+            stringResource(
+                if (remember(analysis.ignored) { analysis.ignored.any { it.unreadable } }) R.string.sync_row_ignored_unreadable_sub
+                else R.string.sync_row_ignored_sub,
+            ),
+            AnalysisList.Ignored.takeIf { analysis.ignored.isNotEmpty() },
+        )
+        row(
+            Sym.Check, neutral,
+            pluralStringResource(R.plurals.sync_row_identical, analysis.identical, formatCount(analysis.identical)),
+            stringResource(R.string.sync_row_identical_sub),
         )
     }
 }
 
-/**
- * Ce que la synchro supprimera, toujours montré, quel que soit le filtre : lancer depuis l'Analyse vaut confirmation et
- * lève le garde-fou. Comprend les déplacements (« … puis supprimer ») et les conflits tranchés pour une version supprimée.
- */
+/** « 3 fichiers ignorés », ou « 3 éléments ignorés » quand il y a des dossiers entiers. */
 @Composable
-private fun DeletionRows(
-    analysis: Analysis,
-    method: SyncMethod,
-    remoteName: String,
-    modifier: Modifier = Modifier,
-    onList: (Side) -> Unit,
-) {
-    val moved = analysis.toMove
-    val deletions = listOf(
-        analysis.allDeletionsOnRemote to Side.Remote,
-        analysis.allDeletionsOnLocal to Side.Local,
-    ).filter { it.first > 0 }
-    if (moved == 0 && deletions.isEmpty()) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // « … puis supprimer » : copiés, vérifiés, puis supprimés du côté qui envoie (le garde-fou ne les bloque pas).
-        if (moved > 0) {
-            val sending = method.direction == SyncDirection.Send
-            ListRowFrame(
-                if (sending) Sym.MoveUp else Sym.MoveDown, cs.errorContainer, cs.onErrorContainer,
-                pluralStringResource(if (sending) R.plurals.sync_row_to_move_send else R.plurals.sync_row_to_move_receive, moved, formatCount(moved)),
-                if (sending) stringResource(R.string.sync_row_to_move_send_sub)
-                else stringResource(R.string.sync_row_to_move_receive_sub, storageRef(remoteName, NameForm.De)),
-                height = 64, radius = 20,
-            )
-        }
-        deletions.forEach { (n, side) ->
-            ListRowFrame(
-                Sym.Delete, cs.errorContainer, cs.onErrorContainer,
-                pluralStringResource(R.plurals.sync_row_to_delete, n, formatCount(n)), sideText(side, remoteName),
-                height = 64, radius = 20,
-                onClick = { onList(side) }, onClickLabel = stringResource(R.string.a11y_show_list),
-            )
-        }
-    }
+private fun ignoredTitle(ignored: List<IgnoredFile>): String {
+    val folders = remember(ignored) { ignored.any { it.isDirectory } }
+    val title = if (folders) R.plurals.sync_row_ignored_items else R.plurals.sync_row_ignored
+    return pluralStringResource(title, ignored.size, formatCount(ignored.size))
 }
 
 /** « Sur le NAS », « Sur le téléphone ». */
@@ -526,29 +449,143 @@ private fun sideText(side: Side, remoteName: String): String =
     if (side == Side.Remote) stringResource(R.string.sync_row_to_delete_sub, storageRef(remoteName))
     else stringResource(R.string.sync_row_to_delete_phone_sub)
 
-/**
- * Les fichiers que la synchro supprimera d'un côté ([where]) : nom, dossier et taille, dans la feuille des choix. Seules
- * les lignes à l'écran sont composées, il peut y en avoir des milliers.
- */
+/** Les fichiers de l'action [list], un par un, groupés par ce qui leur arrive. */
 @Composable
-private fun DeletedFilesSheet(files: List<DeletedFile>, where: String, onDismiss: () -> Unit) {
-    ChoiceSheet(pluralStringResource(R.plurals.sync_row_to_delete, files.size, formatCount(files.size)), onDismiss) {
-        Text(where, Modifier.padding(start = 4.dp, bottom = 12.dp), style = rf(14, 20), color = cs.onSurfaceVariant)
-        LazyColumn(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            itemsIndexed(files) { i, file ->
-                val folder = file.path.substringBeforeLast('/', "").ifEmpty { "/" }
-                GroupedRow(
-                    i, files.size, file.path.substringAfterLast('/'),
-                    subtitle = file.sizeBytes?.let { stringResource(R.string.sync_two_parts, formatBytes(it), folder) } ?: folder,
-                    height = 56.dp,
-                    leading = { GroupedRowIcon(Sym.Draft) },
+private fun AnalysisListSheet(list: AnalysisList, analysis: Analysis, remoteName: String, onDismiss: () -> Unit) {
+    when (list) {
+        AnalysisList.Send, AnalysisList.Receive -> {
+            val to = checkNotNull(list.side)
+            val files = remember(analysis, list) { analysis.transfers(to) }
+            val sending = to == Side.Remote
+            val version = if (sending) storageRef(remoteName, NameForm.De) else stringResource(R.string.sync_phone_de)
+            val groups = remember(files) { files.groupBy { it.kind } }
+            FileSheet(
+                title = pluralStringResource(if (sending) R.plurals.sync_row_to_send else R.plurals.sync_row_to_receive, files.size, formatCount(files.size)),
+                where = stringResource(
+                    R.string.sync_two_parts,
+                    stringResource(if (sending) R.string.sync_row_to_send_sub else R.string.sync_row_to_receive_sub, storageRef(remoteName)),
+                    formatBytes(remember(analysis, list) { analysis.transferBytes(to) }),
+                ),
+                // Ce qui écrase une version existante d'abord : c'est ce qu'il faut vérifier.
+                groups = listOf(TransferKind.Replaces, TransferKind.KeepsBoth, TransferKind.New).mapNotNull { kind ->
+                    val group = groups[kind] ?: return@mapNotNull null
+                    val n = formatCount(group.size)
+                    FileGroup(
+                        when (kind) {
+                            TransferKind.Replaces -> pluralStringResource(R.plurals.sync_group_replaces, group.size, version, n)
+                            TransferKind.KeepsBoth -> pluralStringResource(R.plurals.sync_group_keeps_both, group.size, n)
+                            TransferKind.New -> pluralStringResource(R.plurals.sync_group_new, group.size, n)
+                        },
+                        group,
+                    )
+                },
+                onDismiss,
+            ) { i, count, file -> FileRow(i, count, file.path, file.sizeBytes?.let { formatBytes(it) }) }
+        }
+
+        AnalysisList.DeleteOnRemote, AnalysisList.DeleteOnLocal -> {
+            val side = checkNotNull(list.side)
+            val files = remember(analysis, list) { analysis.deletions(side) }
+            val groups = remember(files) { files.groupBy { it.cause } }
+            FileSheet(
+                title = pluralStringResource(R.plurals.sync_row_to_delete, files.size, formatCount(files.size)),
+                where = sideText(side, remoteName),
+                groups = DeletionCause.entries.mapNotNull { cause ->
+                    val group = groups[cause] ?: return@mapNotNull null
+                    val n = formatCount(group.size)
+                    FileGroup(
+                        when (cause) {
+                            DeletionCause.Gone -> null
+                            DeletionCause.AfterCopy -> pluralStringResource(R.plurals.sync_group_after_copy, group.size, n)
+                            DeletionCause.AlreadyCopied -> pluralStringResource(R.plurals.sync_group_already_copied, group.size, n)
+                        },
+                        group,
+                    )
+                },
+                onDismiss,
+            ) { i, count, file -> FileRow(i, count, file.path, file.sizeBytes?.let { formatBytes(it) }) }
+        }
+
+        AnalysisList.RenameOnRemote, AnalysisList.RenameOnLocal -> {
+            val side = checkNotNull(list.side)
+            val files = analysis.renamed(side)
+            FileSheet(
+                title = pluralStringResource(R.plurals.sync_row_to_rename, files.size, formatCount(files.size)),
+                where = sideText(side, remoteName), groups = listOf(FileGroup(null, files)), onDismiss,
+            ) { i, count, file ->
+                // Dans le même dossier, l'ancien nom suffit ; déplacé, c'est l'ancien chemin qui compte.
+                val sameFolder = file.oldPath.substringBeforeLast('/', "") == file.newPath.substringBeforeLast('/', "")
+                val old = if (sameFolder) file.oldPath.substringAfterLast('/') else "/${file.oldPath}"
+                FileRow(i, count, file.newPath, stringResource(R.string.sync_renamed_from, old))
+            }
+        }
+
+        AnalysisList.Ignored -> {
+            val (unreadable, filtered) = remember(analysis) { analysis.ignored.partition { it.unreadable } }
+            FileSheet(
+                title = ignoredTitle(analysis.ignored),
+                where = null,
+                groups = listOfNotNull(
+                    filtered.takeIf { it.isNotEmpty() }?.let {
+                        FileGroup(pluralStringResource(R.plurals.sync_group_filtered, it.size, formatCount(it.size)), it)
+                    },
+                    unreadable.takeIf { it.isNotEmpty() }?.let {
+                        FileGroup(pluralStringResource(R.plurals.sync_group_unreadable, it.size, formatCount(it.size)), it)
+                    },
+                ),
+                onDismiss,
+            ) { i, count, file ->
+                FileRow(
+                    i, count, file.path,
+                    if (file.isDirectory) stringResource(R.string.sync_whole_folder) else file.sizeBytes?.let { formatBytes(it) },
+                    if (file.isDirectory) Sym.Folder else Sym.Draft,
                 )
             }
         }
     }
+}
+
+/** Des fichiers qui vont ensemble dans une [FileSheet], sous leur [title]. */
+private class FileGroup<T>(val title: String?, val files: List<T>)
+
+/** Une liste de fichiers dans la feuille des choix. Seules les lignes à l'écran sont composées, il peut y en avoir des milliers. */
+@Composable
+private fun <T> FileSheet(
+    title: String,
+    where: String?,
+    groups: List<FileGroup<T>>,
+    onDismiss: () -> Unit,
+    row: @Composable (index: Int, count: Int, file: T) -> Unit,
+) {
+    ChoiceSheet(title, onDismiss) {
+        if (where != null) Text(where, Modifier.padding(start = 4.dp, bottom = 12.dp), style = rf(14, 20), color = cs.onSurfaceVariant)
+        LazyColumn(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainer).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            groups.forEach { group ->
+                if (group.title != null) item(contentType = "title") {
+                    Text(
+                        group.title, Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 8.dp).semantics { heading() },
+                        style = rf(13, 18, 600), color = cs.onSurfaceVariant,
+                    )
+                }
+                itemsIndexed(group.files, contentType = { _, _ -> "file" }) { i, file -> row(i, group.files.size, file) }
+            }
+        }
+    }
+}
+
+/** Un fichier de [FileSheet] : son nom, puis [detail] (sa taille, le plus souvent) et son dossier. */
+@Composable
+private fun FileRow(index: Int, count: Int, path: String, detail: String?, icon: String = Sym.Draft) {
+    val folder = path.substringBeforeLast('/', "").ifEmpty { "/" }
+    GroupedRow(
+        index, count, path.substringAfterLast('/'),
+        subtitle = detail?.let { stringResource(R.string.sync_two_parts, it, folder) } ?: folder,
+        height = 56.dp,
+        leading = { GroupedRowIcon(icon) },
+    )
 }
 
 /** Ce qu'il faut lire avant de synchroniser, dans l'orange des légers soucis. */

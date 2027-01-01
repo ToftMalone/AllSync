@@ -118,7 +118,7 @@ class RealRepositoryTest {
             analyses.incrementAndGet()
             val gate = analysisGate ?: return real.analyze(jobId, listener)
             withContext(NonCancellable) { gate.await() }
-            return SyncPlan(jobId, analysedAt, 0, emptyList(), emptyList(), 0, 0, 0, 0, 0, 0, "sig")
+            return SyncPlan(jobId, analysedAt, 0, emptyList(), emptyList(), 0, 0, emptyList(), 0, 0, 0, "sig")
         }
 
         override suspend fun run(request: SyncRequest, control: RunControl, listener: SyncListener): SyncOutcome {
@@ -812,8 +812,8 @@ class RealRepositoryTest {
             repo.analyze(jobId)
             waitUntil { jobId in repo.analyses.value }
             val analysis = repo.analyses.value.getValue(jobId)
-            assertEquals(3, analysis.toDeleteOnRemote)
-            assertEquals("ceux du plan, avec leur taille", 3, analysis.allDeletedFiles(Side.Remote).count { nasFiles.read("/Photos/${it.path}")?.length?.toLong() == it.sizeBytes })
+            assertEquals(3, analysis.deletionCount(Side.Remote))
+            assertEquals("ceux du plan, avec leur taille", 3, analysis.deletions(Side.Remote).count { nasFiles.read("/Photos/${it.path}")?.length?.toLong() == it.sizeBytes })
             repo.startSync(jobId, fromAnalysis = true)
             waitUntil { saved() == 0 && !registry.isRunning(jobId) }
             // C'est vu une fois pour toutes : les suivantes sont des suppressions ordinaires de cette méthode.
@@ -901,7 +901,7 @@ class RealRepositoryTest {
         nasFiles.failNext["/Photos/d"] = StorageError.AccessDenied("/Photos/d")
         repo.analyze(jobId)
         waitUntil { jobId in repo.analyses.value }
-        assertEquals(0, repo.analyses.value.getValue(jobId).toDeleteOnRemote)
+        assertEquals(0, repo.analyses.value.getValue(jobId).deletionCount(Side.Remote))
         repo.startSync(jobId, fromAnalysis = true)
         waitUntil { nasFiles.read("/Photos/neuf.jpg") == "N" && !registry.isRunning(jobId) }
         val next = sync(jobId)

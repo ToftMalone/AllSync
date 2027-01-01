@@ -2,6 +2,7 @@ package com.allsync.ui.screens.sync
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyDescendant
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
@@ -19,6 +21,12 @@ import com.allsync.data.model.Analysis
 import com.allsync.data.model.Conflict
 import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.DeletedFile
+import com.allsync.data.model.IgnoredFile
+import com.allsync.data.model.RenamedFile
+import com.allsync.data.model.SyncEffects
+import com.allsync.data.model.SyncMethod
+import com.allsync.data.model.TransferFile
+import com.allsync.data.model.TransferKind
 import com.allsync.data.model.SyncRun
 import com.allsync.nav.Screen
 import com.allsync.ui.MainShell
@@ -47,11 +55,11 @@ class AnalyseScreenTest : ScreenTest() {
     }
 
     private fun conflicts(n: Int) = Analysis(
-        jobId = FakeIds.JOB_PHOTOS, comparedFiles = n, duration = Duration.ofSeconds(1), toCopy = 0,
+        jobId = FakeIds.JOB_PHOTOS, method = SyncMethod.TwoWay, comparedFiles = n, duration = Duration.ofSeconds(1),
         conflicts = (1..n).map {
             Conflict(it.toLong(), "IMG_%04d.jpg".format(it), ConflictReason.ModifiedBothSides, local = null, remote = null, choice = null)
         },
-        ignored = 0, identical = 0, createdAt = AppClock.now(),
+        identical = 0, createdAt = AppClock.now(),
     )
 
     /** Des milliers de conflits (première synchro à double sens) : seules les cartes à l'écran sont composées. */
@@ -62,9 +70,9 @@ class AnalyseScreenTest : ScreenTest() {
         showShell()
         assertTrue(rule.onAllNodesWithText("IMG_", substring = true).fetchSemanticsNodes().size in 1..20)
 
-        // Au-dessus des conflits : en-tête, compteurs, suppressions, filtres.
+        // Au-dessus des conflits : en-tête, tuiles, lignes.
         val list = rule.onNode(hasScrollToIndexAction())
-        list.performScrollToIndex(4 + 299)
+        list.performScrollToIndex(3 + 299)
         pass()
         rule.onNodeWithText("IMG_0300.jpg").assertIsDisplayed()
         // La première, dépliée à l'ouverture, l'est encore au retour.
@@ -76,9 +84,11 @@ class AnalyseScreenTest : ScreenTest() {
         rule.onNodeWithText("Les deux").assertDoesNotExist()
     }
 
-    private fun mirror(n: Int) = conflicts(0).copy(deletedOnRemote = List(n) { DeletedFile("Album/IMG_%04d.jpg".format(it + 1), 2_000_000) })
+    private fun mirror(n: Int) = conflicts(0).copy(
+        planned = SyncEffects(deletedOnRemote = List(n) { DeletedFile("Album/IMG_%04d.jpg".format(it + 1), 2_000_000) }), plannedFiles = n,
+    )
 
-    /** Des milliers de suppressions : la ligne ouvre leur liste, dont seules les lignes à l'écran sont composées. */
+    /** Des milliers de suppressions : la tuile ouvre leur liste, dont seules les lignes à l'écran sont composées. */
     @Test
     fun deletions_open_their_list() {
         analyses.value = mapOf(FakeIds.JOB_PHOTOS to mirror(5_000))
@@ -88,7 +98,7 @@ class AnalyseScreenTest : ScreenTest() {
             AllSyncTheme(settings) { CompositionLocalProvider(LocalToaster provides toaster) { MainShell(vm) } }
         }
         pass(1_000)
-        val row = rule.onNodeWithText("fichiers à supprimer", substring = true)
+        val row = rule.onNodeWithContentDescription("à supprimer du NAS", substring = true)
         assertEquals("Voir la liste", row.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         row.performSemanticsAction(SemanticsActions.OnClick)
         pass(1_000)
@@ -108,13 +118,15 @@ class AnalyseScreenTest : ScreenTest() {
         analyses.value = mapOf(FakeIds.JOB_PHOTOS to mirror(3).copy(createdAt = AppClock.now().plusMinutes(1)))
         pass(1_000)
         assertEquals(0, shown())
-        rule.onNodeWithText("3 fichiers à supprimer").assertExists()
+        rule.onNodeWithContentDescription("3 à supprimer du NAS").assertExists()
     }
 
     /** Rien que des renommages : dits avec leur côté, et la synchro peut partir. */
     @Test
     fun renames_alone_can_be_started() {
-        analyses.value = mapOf(FakeIds.JOB_PHOTOS to conflicts(0).copy(toRenameOnRemote = 3, toRenameOnLocal = 1))
+        analyses.value = mapOf(FakeIds.JOB_PHOTOS to conflicts(0).copy(
+            renamedOnRemote = List(3) { RenamedFile("Album/a$it.jpg", "Album/b$it.jpg") }, renamedOnLocal = listOf(RenamedFile("x.jpg", "Trié/x.jpg")),
+        ))
         vm.nav.open(Screen.Analyse(FakeIds.JOB_PHOTOS))
         showShell()
         rule.onNodeWithText("3 fichiers à renommer").assertExists()
@@ -122,6 +134,57 @@ class AnalyseScreenTest : ScreenTest() {
         rule.onNodeWithText("1 fichier à renommer").assertExists()
         rule.onNodeWithText("Sur le téléphone").assertExists()
         rule.onNodeWithText("Synchroniser 4 fichiers").assertIsEnabled()
+
+        rule.onNodeWithText("3 fichiers à renommer").performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        rule.onNodeWithText("b0.jpg").assertExists()
+        rule.onNodeWithText("Avant\u202F: a0.jpg · Album").assertExists()
+    }
+
+    /** Les quatre actions sont toujours dites, même à 0 ; une tuile à 0 n'ouvre rien, les autres ouvrent leur liste. */
+    @Test
+    fun each_action_has_its_tile_and_its_list() {
+        analyses.value = mapOf(
+            FakeIds.JOB_PHOTOS to conflicts(0).copy(
+                planned = SyncEffects(
+                    sends = listOf(TransferFile("Album/neuf.jpg", 3_000_000), TransferFile("Album/vieux.jpg", 1_000_000, TransferKind.Replaces)),
+                    receives = listOf(TransferFile("notes.txt", 12_000)),
+                ),
+                plannedFiles = 3,
+                ignored = listOf(IgnoredFile("cache", isDirectory = true, sizeBytes = null), IgnoredFile("Privé", true, null, unreadable = true)),
+            ),
+        )
+        vm.nav.open(Screen.Analyse(FakeIds.JOB_PHOTOS))
+        showShell()
+        rule.onNodeWithContentDescription("1 à recevoir sur le téléphone, 12\u00A0Ko").assertExists()
+        for (none in listOf("0 à supprimer du NAS", "0 à supprimer du téléphone")) {
+            rule.onNodeWithContentDescription(none).assertExists().assertHasNoClickAction()
+        }
+        rule.onNodeWithText("Aucun conflit").assertExists()
+
+        rule.onNodeWithContentDescription("2 à envoyer vers le NAS, 4\u00A0Mo").performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        rule.onNodeWithText("Vers le NAS · 4\u00A0Mo").assertExists()
+        rule.onNodeWithText("Remplace la version du NAS · 1").assertExists()
+        rule.onNodeWithText("Nouveau · 1").assertExists()
+        rule.onNodeWithText("neuf.jpg").assertExists()
+    }
+
+    /** Ignorés : les dossiers entiers et ce qui n'a pas pu être lu sont dits comme tels. */
+    @Test
+    fun ignored_items_open_their_list() {
+        analyses.value = mapOf(
+            FakeIds.JOB_PHOTOS to conflicts(0).copy(
+                ignored = listOf(IgnoredFile("cache", isDirectory = true, sizeBytes = null), IgnoredFile("lien.txt", false, null, unreadable = true)),
+            ),
+        )
+        vm.nav.open(Screen.Analyse(FakeIds.JOB_PHOTOS))
+        showShell()
+        rule.onNodeWithText("2 éléments ignorés").performSemanticsAction(SemanticsActions.OnClick)
+        pass(1_000)
+        rule.onNodeWithText("Exclu par les filtres · 1").assertExists()
+        rule.onNodeWithText("Dossier entier · /").assertExists()
+        rule.onNodeWithText("Illisible ou non suivi, laissé tel quel · 1").assertExists()
     }
 
     /** Une synchro du job tourne et aucune analyse n'est prête : la page ne prétend pas comparer, elle mène à la synchro. */

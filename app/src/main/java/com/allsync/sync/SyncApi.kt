@@ -3,6 +3,7 @@ package com.allsync.sync
 import com.allsync.data.model.ActivityItem
 import com.allsync.data.model.Conflict
 import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.IgnoredFile
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Side
@@ -196,7 +197,7 @@ data class SyncPlan(
     val conflicts: List<Conflict>,
     val compared: Int,
     val identical: Int,
-    val ignored: Int,
+    val ignoredFiles: List<IgnoredFile>,
     val sourceFiles: Int,
     val sourceBytes: Long,
     val destinationBytes: Long,
@@ -232,6 +233,9 @@ data class SyncPlan(
     /** Clés des [conflicts] : tranchés, ils ont aussi leur action, mais ne sont comptés que comme conflits. */
     val conflictKeys: Set<String> = emptySet(),
 ) {
+    /** Éléments laissés de côté par les filtres, ou illisibles ([ignoredFiles]). */
+    val ignored: Int get() = ignoredFiles.size
+
     /** Fichiers à transférer (« À copier »), déplacements compris. */
     val toCopy: Int
         get() = actions.count {
@@ -239,19 +243,9 @@ data class SyncPlan(
                 it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource)
         }
 
-    /** Parmi [toCopy], fichiers déplacés (copiés, vérifiés, puis supprimés du côté qui envoie). */
-    val toMove: Int
-        get() = actions.count {
-            it.key !in conflictKeys && (it.type == ActionType.MoveToDestination || it.type == ActionType.MoveToSource)
-        }
-
     /** Fichiers à supprimer sur le distant (miroir, double sens) ; [toDeleteOnLocal] sur le téléphone. */
     val toDeleteOnRemote: Int get() = actions.count { it.deletesFile(ActionType.DeleteOnDestination) }
     val toDeleteOnLocal: Int get() = actions.count { it.deletesFile(ActionType.DeleteOnSource) }
-
-    /** Les lignes comptées par [toDeleteOnRemote] et [toDeleteOnLocal], pour les montrer une par une. */
-    val deletedOnRemote: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnDestination) }
-    val deletedOnLocal: List<PlannedAction> get() = actions.filter { it.deletesFile(ActionType.DeleteOnSource) }
 
     /** Fichiers à renommer sur le distant, et sur le téléphone, au lieu de les recopier. */
     val toRenameOnRemote: Int get() = actions.count { it.type == ActionType.RenameOnDestination }

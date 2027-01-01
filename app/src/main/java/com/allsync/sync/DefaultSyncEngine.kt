@@ -20,6 +20,7 @@ import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.ConflictReason
 import com.allsync.data.model.FileErrorKind
+import com.allsync.data.model.IgnoredFile
 import com.allsync.data.model.RunFailure
 import com.allsync.data.model.RunTrigger
 import com.allsync.data.model.Side as JobSide
@@ -553,11 +554,18 @@ class DefaultSyncEngine(
         val keys = (srcItems.items.keys + dstScan.items.keys + base.keys).toSortedSet()
         val classified = ArrayList<Classified>(keys.size)
         val mismatched = HashSet<String>()
-        var hiddenCount = 0
+        val hidden = ArrayList<IgnoredFile>()
         for (key in keys) {
-            if (key in unknown) { hiddenCount++; continue }
             val s = srcItems.items[key]
             val d = dstScan.items[key]
+            if (key in unknown) {
+                val seen = s ?: d
+                hidden += IgnoredFile(
+                    seen?.rel ?: base[key]?.path ?: key, seen?.isDirectory ?: (base[key]?.isDirectory == true),
+                    seen?.takeIf { !it.isDirectory }?.entry?.size, unreadable = true,
+                )
+                continue
+            }
             // Un nom que l'autre côté refuse n'a pas pu y être supprimé : l'état (d'une version qui ne le voyait pas) ne
             // compte pas, le fichier est « à copier » et l'erreur de nom est signalée.
             val b = base[key]?.takeUnless {
@@ -667,7 +675,7 @@ class DefaultSyncEngine(
             compared = compared,
             identical = identical,
             // Les doublons de casse et les dossiers illisibles sont signalés comme erreurs de fichier (§12, Q18-19).
-            ignored = (srcItems.ignored + dstScan.ignored).size + hiddenCount,
+            ignoredFiles = (srcItems.ignored + dstScan.ignored).values + hidden,
             sourceFiles = srcItems.fileCount,
             sourceBytes = srcItems.bytes,
             destinationBytes = dstScan.bytes,
@@ -679,7 +687,7 @@ class DefaultSyncEngine(
             sourceFolders = srcItems.folders,
             destinationFolders = dstScan.folders,
             emptiedSides = emptied,
-            incomplete = srcScan.unreadable.isNotEmpty() || dstScan.unreadable.isNotEmpty() || hiddenCount > 0,
+            incomplete = srcScan.unreadable.isNotEmpty() || dstScan.unreadable.isNotEmpty() || hidden.isNotEmpty(),
             conflictKeys = conflictKeys,
         )
         return PlanResult(plan, srcItems, dstScan, srcHashes, dstHashes, firstSync = base.isEmpty(), leftovers = leftovers)

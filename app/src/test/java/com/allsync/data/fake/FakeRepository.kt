@@ -35,6 +35,7 @@ import com.allsync.data.model.JobStatus
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.Storage
 import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.SyncRun
 import com.allsync.util.AppClock
 import com.allsync.sync.RunState
@@ -206,10 +207,8 @@ class FakeRepository(
     override suspend fun setJobEnabled(id: Long, enabled: Boolean) = updateJob(id) { it.copy(enabled = enabled && it.isValid) }
 
     override fun analyze(jobId: Long) {
-        val analysis = FakeData.analysis(jobId, clock(), scenario)
-        // « … puis supprimer » : les fichiers à copier sont des déplacements (comptés à part dans l'Analyse).
-        val moves = job(jobId)?.method?.deletesAfterTransfer == true
-        _analyses.update { it + (jobId to if (moves) analysis.copy(toMove = analysis.toCopy) else analysis) }
+        val analysis = FakeData.analysis(jobId, clock(), scenario, job(jobId)?.method ?: SyncMethod.SendOnly)
+        _analyses.update { it + (jobId to analysis) }
     }
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {

@@ -25,7 +25,6 @@ import com.allsync.data.model.Alert
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.DashboardSummary
-import com.allsync.data.model.DeletedFile
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.FileError
 import com.allsync.data.model.FinishedRun
@@ -683,9 +682,12 @@ class RealRepository(
             val work = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val plan = engine.analyze(jobId)
+                    // Réglages changés entre-temps : l'analyse est oubliée ([dropAnalysis]), rien ne sera publié.
+                    val job = db.jobs().get(jobId)?.toModel() ?: return@launch
+                    val analysis = plan.toAnalysis(job.method, job.local.path, job.remote.path)
                     publishAnalysis(jobId, coroutineContext[CoroutineJob]) {
                         plans[jobId] = plan
-                        _analyses.update { it + (jobId to plan.toAnalysis()) }
+                        _analyses.update { it + (jobId to analysis) }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -708,23 +710,6 @@ class RealRepository(
             publish()
         }
     }
-
-    private fun SyncPlan.toAnalysis() = Analysis(
-        jobId = jobId,
-        comparedFiles = compared,
-        duration = java.time.Duration.ofMillis(durationMs),
-        toCopy = toCopy,
-        conflicts = conflicts,
-        ignored = ignored,
-        identical = identical,
-        deletedOnRemote = deletedOnRemote.map { DeletedFile(it.path, it.destination?.size) },
-        deletedOnLocal = deletedOnLocal.map { DeletedFile(it.path, it.source?.size) },
-        toMove = toMove,
-        toRenameOnRemote = toRenameOnRemote,
-        toRenameOnLocal = toRenameOnLocal,
-        createdAt = createdAt.toLocalDateTime(),
-        emptiedSides = emptiedSides,
-    )
 
     override fun resolveConflict(jobId: Long, conflictId: Long, choice: ConflictChoice?) {
         _analyses.update { all ->

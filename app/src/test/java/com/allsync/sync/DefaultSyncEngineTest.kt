@@ -424,7 +424,8 @@ class DefaultSyncEngineTest : EngineTestBase() {
         val plan = analyze(id)
         assertEquals(1, plan.toCopy)
         assertEquals(0, plan.toDelete)
-        assertEquals(3, plan.ignored) // x.tmp, cache/ (source) ; y.tmp, cache/ (destination) : 3 clés
+        // x.tmp, cache/ (source) ; y.tmp, cache/ (destination) : 3 clés
+        assertEquals(mapOf("cache" to true, "x.tmp" to false, "y.tmp" to false), plan.ignoredFiles.associate { it.path to it.isDirectory })
         assertEquals(RunState.Success, sync(id).state)
         assertEquals(mapOf("a.jpg" to "A", "y.tmp" to "Y", "cache/old.bin" to "O"), tree(dst, "/Backup"))
         assertEquals("partiel", src.read("/Photos/.z.jpg.allsync-part")) // la source n'est pas écrite en Miroir

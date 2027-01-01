@@ -14,6 +14,7 @@ import com.allsync.data.model.Job
 import com.allsync.data.model.JobOptions
 import com.allsync.data.model.Storage
 import com.allsync.data.model.StorageTestResult
+import com.allsync.data.model.Side
 import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.Triggers
 import com.allsync.discovery.DeviceDiscovery
@@ -512,7 +513,7 @@ abstract class EndToEndScenario {
         val jobId = newJob(SyncMethod.SendMirror)
         repo.analyze(jobId)
         val analysis = withTimeout(60_000) { repo.analyses.first { jobId in it } }[jobId]!!
-        assertEquals(1, analysis.toCopy)
+        assertEquals(listOf("a.jpg"), analysis.transfers(Side.Remote).map { it.path })
         assertNull("l'analyse n'écrit rien", readRemote("a.jpg"))
         val (state, runId) = sync(jobId)
         val run = db.runs().get(runId)!!

@@ -1,5 +1,6 @@
 package com.allsync.ui.screens.sync
 
+import com.allsync.data.model.SyncMethod
 import com.allsync.data.model.SyncRun
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.net.NetworkCapabilities.TRANSPORT_ETHERNET
@@ -79,8 +80,8 @@ class ManualStartTest : ScreenTest() {
     }
 
     private fun analysis(secondsAgo: Long = 0) = Analysis(
-        jobId = photos, comparedFiles = 3, duration = Duration.ofSeconds(1), toCopy = 3, conflicts = emptyList(),
-        ignored = 0, identical = 0, createdAt = AppClock.now().minusSeconds(secondsAgo),
+        jobId = photos, method = SyncMethod.SendOnly, comparedFiles = 3, duration = Duration.ofSeconds(1), conflicts = emptyList(),
+        plannedFiles = 3, identical = 0, createdAt = AppClock.now().minusSeconds(secondsAgo),
     )
 
     @Test

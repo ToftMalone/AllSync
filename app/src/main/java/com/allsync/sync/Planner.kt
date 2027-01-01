@@ -4,6 +4,7 @@ import com.allsync.data.db.FileStateEntity
 import com.allsync.data.model.ConflictChoice
 import com.allsync.data.model.ConflictPolicy
 import com.allsync.data.model.ConflictReason
+import com.allsync.data.model.IgnoredFile
 import com.allsync.data.model.SyncDirection
 import com.allsync.data.model.SyncMethod
 import com.allsync.storage.RemoteEntry
@@ -19,8 +20,8 @@ internal data class ScanItem(val rel: String, val entry: RemoteEntry) {
 internal data class SideScan(
     /** Par clé de comparaison. */
     val items: Map<String, ScanItem>,
-    /** Clés filtrées (comptées « Ignorés », jamais touchées). */
-    val ignored: Set<String>,
+    /** Éléments filtrés (« ignorés », jamais touchés), par clé de comparaison. */
+    val ignored: Map<String, IgnoredFile>,
     /** Fichiers temporaires et échanges laissés par une exécution précédente (`…allsync-part`, `.allsync-swap-*`). */
     val leftovers: List<ScanItem>,
     /**
@@ -60,7 +61,7 @@ internal data class SideScan(
     val bytes: Long get() = items.values.sumOf { if (it.isDirectory) 0L else it.entry.size }
 
     companion object {
-        val Empty = SideScan(emptyMap(), emptySet(), emptyList(), emptyMap())
+        val Empty = SideScan(emptyMap(), emptyMap(), emptyList(), emptyMap())
     }
 }
 

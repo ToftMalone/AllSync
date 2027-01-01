@@ -164,41 +164,12 @@
     <!-- %1$s = « le NAS » -->
     <string name="sync_tile_to_send">à envoyer vers %1$s</string>
     <string name="sync_tile_to_receive">à recevoir sur le téléphone</string>
-    <string name="sync_tile_to_copy">à synchroniser avec %1$s</string>
-    <plurals name="sync_tile_conflicts">
-        <item quantity="one">conflit à trancher</item>
-        <item quantity="many">conflits à trancher</item>
-        <item quantity="other">conflits à trancher</item>
-    </plurals>
-    <plurals name="sync_tile_ignored">
-        <item quantity="one">ignoré par les filtres</item>
-        <item quantity="many">ignorés par les filtres</item>
-        <item quantity="other">ignorés par les filtres</item>
-    </plurals>
-    <plurals name="sync_tile_identical">
-        <item quantity="one">déjà identique</item>
-        <item quantity="many">déjà identiques</item>
-        <item quantity="other">déjà identiques</item>
-    </plurals>
-    <string name="sync_filter_group">Filtrer</string>
-    <string name="sync_filter_all">Tout</string>
-    <string name="sync_filter_to_copy">À copier</string>
-    <string name="sync_filter_to_send">À envoyer</string>
-    <string name="sync_filter_to_receive">À recevoir</string>
-    <string name="sync_filter_conflicts">Conflits</string>
-    <string name="sync_filter_ignored">Ignorés</string>
-    <plurals name="sync_row_to_copy">
-        <item quantity="one">%1$s fichier à copier</item>
-        <item quantity="many">%1$s fichiers à copier</item>
-        <item quantity="other">%1$s fichiers à copier</item>
-    </plurals>
-    <!-- %1$s = « le NAS » -->
-    <string name="sync_row_to_copy_sub">Entre le téléphone et %1$s</string>
     <plurals name="sync_row_to_send">
         <item quantity="one">%1$s fichier à envoyer</item>
         <item quantity="many">%1$s fichiers à envoyer</item>
         <item quantity="other">%1$s fichiers à envoyer</item>
     </plurals>
+    <!-- %1$s = « le NAS » -->
     <string name="sync_row_to_send_sub">Vers %1$s</string>
     <plurals name="sync_row_to_receive">
         <item quantity="one">%1$s fichier à recevoir</item>
@@ -206,19 +177,6 @@
         <item quantity="other">%1$s fichiers à recevoir</item>
     </plurals>
     <string name="sync_row_to_receive_sub">Depuis %1$s</string>
-    <plurals name="sync_row_to_move_send">
-        <item quantity="one">%1$s fichier à envoyer puis supprimer</item>
-        <item quantity="many">%1$s fichiers à envoyer puis supprimer</item>
-        <item quantity="other">%1$s fichiers à envoyer puis supprimer</item>
-    </plurals>
-    <string name="sync_row_to_move_send_sub">Supprimés du téléphone après une copie vérifiée</string>
-    <plurals name="sync_row_to_move_receive">
-        <item quantity="one">%1$s fichier à recevoir puis supprimer</item>
-        <item quantity="many">%1$s fichiers à recevoir puis supprimer</item>
-        <item quantity="other">%1$s fichiers à recevoir puis supprimer</item>
-    </plurals>
-    <!-- %1$s = « du NAS » -->
-    <string name="sync_row_to_move_receive_sub">Supprimés %1$s après une copie vérifiée</string>
     <plurals name="sync_row_to_rename">
         <item quantity="one">%1$s fichier à renommer</item>
         <item quantity="many">%1$s fichiers à renommer</item>
@@ -237,6 +195,73 @@
         <item quantity="other">%1$s fichiers ignorés</item>
     </plurals>
     <string name="sync_row_ignored_sub">Exclus par les filtres du job</string>
+    <string name="sync_row_ignored_unreadable_sub">Exclus par les filtres, ou illisibles</string>
+    <!-- %1$s = « du NAS », « du téléphone » -->
+    <string name="sync_tile_to_delete">à supprimer %1$s</string>
+    <string name="sync_tile_after_copy">après copie vérifiée</string>
+    <plurals name="sync_row_conflicts">
+        <item quantity="one">%1$s conflit</item>
+        <item quantity="many">%1$s conflits</item>
+        <item quantity="other">%1$s conflits</item>
+    </plurals>
+    <plurals name="sync_row_conflicts_pending">
+        <item quantity="one">%1$s à trancher, laissé de côté d’ici là</item>
+        <item quantity="many">%1$s à trancher, laissés de côté d’ici là</item>
+        <item quantity="other">%1$s à trancher, laissés de côté d’ici là</item>
+    </plurals>
+    <string name="sync_row_conflicts_settled">Tout est tranché</string>
+    <plurals name="sync_row_identical">
+        <item quantity="one">%1$s fichier déjà identique</item>
+        <item quantity="many">%1$s fichiers déjà identiques</item>
+        <item quantity="other">%1$s fichiers déjà identiques</item>
+    </plurals>
+    <string name="sync_row_identical_sub">Rien à faire</string>
+    <!-- Avec des dossiers entiers -->
+    <plurals name="sync_row_ignored_items">
+        <item quantity="one">%1$s élément ignoré</item>
+        <item quantity="many">%1$s éléments ignorés</item>
+        <item quantity="other">%1$s éléments ignorés</item>
+    </plurals>
+    <!-- Titres de groupe dans la liste des fichiers d’une action -->
+    <!-- %1$s = « du NAS », « du téléphone » -->
+    <plurals name="sync_group_replaces">
+        <item quantity="one">Remplace la version %1$s · %2$s</item>
+        <item quantity="many">Remplacent la version %1$s · %2$s</item>
+        <item quantity="other">Remplacent la version %1$s · %2$s</item>
+    </plurals>
+    <plurals name="sync_group_keeps_both">
+        <item quantity="one">Gardé en deux versions · %1$s</item>
+        <item quantity="many">Gardés en deux versions · %1$s</item>
+        <item quantity="other">Gardés en deux versions · %1$s</item>
+    </plurals>
+    <plurals name="sync_group_new">
+        <item quantity="one">Nouveau · %1$s</item>
+        <item quantity="many">Nouveaux · %1$s</item>
+        <item quantity="other">Nouveaux · %1$s</item>
+    </plurals>
+    <plurals name="sync_group_after_copy">
+        <item quantity="one">Supprimé après une copie vérifiée · %1$s</item>
+        <item quantity="many">Supprimés après une copie vérifiée · %1$s</item>
+        <item quantity="other">Supprimés après une copie vérifiée · %1$s</item>
+    </plurals>
+    <plurals name="sync_group_already_copied">
+        <item quantity="one">Déjà copié, supprimé après vérification · %1$s</item>
+        <item quantity="many">Déjà copiés, supprimés après vérification · %1$s</item>
+        <item quantity="other">Déjà copiés, supprimés après vérification · %1$s</item>
+    </plurals>
+    <plurals name="sync_group_filtered">
+        <item quantity="one">Exclu par les filtres · %1$s</item>
+        <item quantity="many">Exclus par les filtres · %1$s</item>
+        <item quantity="other">Exclus par les filtres · %1$s</item>
+    </plurals>
+    <plurals name="sync_group_unreadable">
+        <item quantity="one">Illisible ou non suivi, laissé tel quel · %1$s</item>
+        <item quantity="many">Illisibles ou non suivis, laissés tels quels · %1$s</item>
+        <item quantity="other">Illisibles ou non suivis, laissés tels quels · %1$s</item>
+    </plurals>
+    <string name="sync_whole_folder">Dossier entier</string>
+    <!-- Ancien nom d’un fichier à renommer -->
+    <string name="sync_renamed_from">Avant\u202F: %1$s</string>
     <string name="sync_no_conflict">Aucun conflit</string>
     <string name="sync_rule_all_conflicts">Règle pour tous les conflits</string>
     <!-- « Garder la version du NAS : supprime 3 fichiers du téléphone » -->

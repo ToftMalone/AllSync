@@ -1,5 +1,11 @@
 package com.allsync.data.fake
 
+import com.allsync.data.model.DeletionCause
+import com.allsync.data.model.IgnoredFile
+import com.allsync.data.model.SyncDirection
+import com.allsync.data.model.SyncEffects
+import com.allsync.data.model.TransferFile
+import com.allsync.data.model.TransferKind
 import com.allsync.data.model.ActivityDirection
 import com.allsync.data.model.ActivityItem
 import com.allsync.data.model.Analysis
@@ -201,15 +207,20 @@ internal object FakeData {
 
     /** Analyse de la maquette (job Photos) : 128 à copier, 2 conflits, 5 ignorés, 4 010 identiques, 6 s. */
     /** [FakeScenario.AllGood] : en plus, des suppressions prévues et un fichier supprimé d'un côté, modifié de l'autre. */
-    fun analysis(jobId: Long, now: LocalDateTime, scenario: FakeScenario = FakeScenario.Step1): Analysis {
+    fun analysis(
+        jobId: Long,
+        now: LocalDateTime,
+        scenario: FakeScenario = FakeScenario.Step1,
+        method: SyncMethod = SyncMethod.SendOnly,
+    ): Analysis {
         val deletions = scenario == FakeScenario.AllGood
         val yesterday = now.toLocalDate().minusDays(1)
         val fiveDaysAgo = now.toLocalDate().minusDays(5)
         return Analysis(
             jobId = jobId,
+            method = method,
             comparedFiles = 4_145,
             duration = Duration.ofSeconds(6),
-            toCopy = 128,
             conflicts = listOf(
                 Conflict(
                     1, "PXL_20261218_1402.jpg", ConflictReason.ModifiedBothSides,
@@ -228,13 +239,42 @@ internal object FakeData {
                     local = FileVersion(yesterday.atTime(9, 30), 310 * KO), remote = null,
                 ),
             ) else emptyList(),
-            ignored = 5,
+            ignored = listOf(
+                IgnoredFile(".thumbnails", isDirectory = true, sizeBytes = null),
+                IgnoredFile("Camera/brouillon.tmp", isDirectory = false, sizeBytes = 84 * KO),
+                IgnoredFile("Camera/essai.tmp", isDirectory = false, sizeBytes = 12 * KO),
+                IgnoredFile("Montages/export.tmp", isDirectory = false, sizeBytes = 310 * MO),
+                IgnoredFile("Privé", isDirectory = true, sizeBytes = null, unreadable = true),
+            ),
             identical = 4_010,
-            deletedOnRemote = if (deletions) deletedFiles(14) else emptyList(),
-            deletedOnLocal = if (deletions) deletedFiles(3) else emptyList(),
+            planned = effects(method, deletions),
+            plannedFiles = 128 + if (deletions) 17 else 0,
             createdAt = now,
             // Une photothèque vidée sur le NAS, à confirmer.
             emptiedSides = if (scenario == FakeScenario.Warning) setOf(Side.Remote) else emptySet(),
+        )
+    }
+
+    /** 128 fichiers à copier (un sur huit en remplace un autre), dans le sens de [method] ; à double sens, 28 sont reçus. */
+    private fun effects(method: SyncMethod, deletions: Boolean): SyncEffects {
+        val files = List(128) { i ->
+            TransferFile(
+                "Camera/PXL_202612%02d_%04d.jpg".format(1 + i % 28, 900 + i), 2_400 * KO + i * 31 * KO,
+                if (i % 8 == 0) TransferKind.Replaces else TransferKind.New,
+            )
+        }.sortedBy { it.path }
+        val moved = if (!method.deletesAfterTransfer) emptyList() else
+            files.map { DeletedFile(it.path, it.sizeBytes, DeletionCause.AfterCopy) }
+        val sent = when (method.direction) {
+            SyncDirection.Send -> 128
+            SyncDirection.TwoWay -> 100
+            SyncDirection.Receive -> 0
+        }
+        val receives = method.direction == SyncDirection.Receive
+        return SyncEffects(
+            sends = files.take(sent), receives = files.drop(sent),
+            deletedOnRemote = (if (receives) moved else emptyList()) + if (deletions) deletedFiles(14) else emptyList(),
+            deletedOnLocal = (if (receives) emptyList() else moved) + if (deletions) deletedFiles(3) else emptyList(),
         )
     }
 

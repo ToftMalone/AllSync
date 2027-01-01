@@ -1,5 +1,6 @@
 package com.allsync.sync
 
+import com.allsync.data.model.IgnoredFile
 import com.allsync.storage.RemoteEntry
 import com.allsync.storage.SkippedEntry
 import com.allsync.storage.StorageClient
@@ -37,7 +38,7 @@ internal class Scanner(
 ) {
     private val permits = Semaphore(parallelism.coerceAtLeast(1))
     private val found = ConcurrentLinkedQueue<ScanItem>()
-    private val ignored = ConcurrentLinkedQueue<String>()
+    private val ignored = ConcurrentLinkedQueue<IgnoredFile>()
     private val leftovers = ConcurrentLinkedQueue<ScanItem>()
     private val unreadable = ConcurrentHashMap<String, StorageError>()
     private val notFollowed = ConcurrentLinkedQueue<String>()
@@ -63,7 +64,7 @@ internal class Scanner(
         folders.sorted().forEach { realFolders.putIfAbsent(StoragePaths.matchKey(it, caseInsensitive), it) }
         return SideScan(
             items = items,
-            ignored = ignored.map { StoragePaths.matchKey(it, caseInsensitive) }.toSet(),
+            ignored = ignored.associateBy { StoragePaths.matchKey(it.path, caseInsensitive) },
             leftovers = leftovers.toList(),
             twins = twins,
             unreadable = unreadable.toMap(),
@@ -114,14 +115,15 @@ internal class Scanner(
                     if (childRel.count { it == '/' } >= MAX_DEPTH || childRel.length > MAX_PATH) throw tooBig(childRel.take(200))
                     folders += childRel
                     if (filter.isExcluded(childRel, true)) {
-                        ignored += childRel
+                        ignored += IgnoredFile(childRel, isDirectory = true, sizeBytes = null)
                         continue
                     }
                     if (closedRels.any { it.equals(childRel, ignoreCase = true) }) continue
                     if (filter.isIncluded(childRel, true)) found += ScanItem(childRel, e)
                     if (filter.shouldDescend(childRel)) launch { walk(childRel) }
                 } else {
-                    if (filter.accepts(childRel, false)) found += ScanItem(childRel, e) else ignored += childRel
+                    if (filter.accepts(childRel, false)) found += ScanItem(childRel, e)
+                    else ignored += IgnoredFile(childRel, isDirectory = false, sizeBytes = e.size)
                 }
             }
         }

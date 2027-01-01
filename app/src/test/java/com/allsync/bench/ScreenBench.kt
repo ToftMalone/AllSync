@@ -5,6 +5,7 @@ import com.allsync.data.model.Endpoint
 import com.allsync.data.model.Job
 import com.allsync.storage.StorageSecret
 import com.allsync.testing.setActiveNetwork
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.hasSetTextAction
@@ -58,6 +59,7 @@ import org.junit.rules.TestName
 import com.allsync.data.model.DiscoveredDevice
 import com.allsync.data.model.Analysis
 import com.allsync.data.model.RunFailure
+import com.allsync.data.model.RenamedFile
 import com.allsync.data.model.SyncRun
 import com.allsync.data.model.RunOutcome
 import com.allsync.data.model.JobDraft
@@ -183,7 +185,7 @@ class ScreenBench {
         Greetings.draw = if (testName.methodName == "tableauDeBordProbleme") 5 else 0
         // Le dépôt n'est créé qu'au premier accès (MainViewModel) : le scénario doit être choisi avant.
         BenchApplication.wrap = when (testName.methodName) {
-            "analyseRenommages", "termineRenommages", "historiqueRenommages" -> ::renames
+            "analyseRenommages", "analyseRenommagesListe", "termineRenommages", "historiqueRenommages" -> ::renames
             "termineEchec" -> { fake -> photosFailed(fake, RunFailure.AuthRejected(FakeIds.NAS)) }
             "termineChiffrementIllisible" -> { fake -> photosFailed(fake, RunFailure.Unexpected(RunFailure.ENCRYPTED_FOLDER_UNREADABLE)) }
             "termineDossierChiffre" -> { fake -> photosFailed(fake, RunFailure.Unexpected(RunFailure.FOLDER_ENCRYPTED)) }
@@ -206,7 +208,7 @@ class ScreenBench {
             "tableauDeBordProbleme", "tableauDeBordProblemeFeuille", "jobs", "historiqueIncomplete", "jobIncomplete", "termineIncomplete" -> FakeScenario.Attention
             "tableauDeBordAttention", "tableauDeBordAttentionFeuille", "jobsChoix", "tableauDeBordChoixFeuille", "analyseDossierVide" -> FakeScenario.Warning
             "tableauDeBordRecreer", "jobsRecreer", "jobRecreer", "nouveau1Recreer", "nouveau2Recreer" -> FakeScenario.Migrated
-            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionsListe", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
+            "tableauDeBordOk", "analyseSuppressions", "analyseSuppressionsListe", "analyseEnvoisListe", "analyseIgnoresListe", "analyseSuppressionChoisie", "analyseRefaite", "analyseGrandTexte" -> FakeScenario.AllGood
             else -> FakeScenario.Step1
         }
         val activity = rule.activity
@@ -313,28 +315,37 @@ class ScreenBench {
         },
     ) { open(Screen.Job(FakeIds.JOB_PHOTOS)) }
 
-    /** « Envoyer puis supprimer » : les fichiers à déplacer montrés à part des copies. */
+    /** « Envoyer puis supprimer » : les fichiers comptent à envoyer et à supprimer du téléphone. */
     @Test fun analyseDeplacement() {
         val photos = checkNotNull(vm.repository.job(FakeIds.JOB_PHOTOS))
         runBlocking { vm.repository.saveJob(photos.copy(method = SyncMethod.SendThenDelete)) }
         vm.repository.analyze(FakeIds.JOB_PHOTOS)
-        // Puce « Tout » : les fichiers à envoyer, ceux à déplacer et les conflits.
-        shell("Analyse-deplacement", interact = { rule.onNodeWithText("Tout").performClick() }) {
+        shell("Analyse-deplacement") {
             open(Screen.Job(FakeIds.JOB_PHOTOS))
             open(Screen.Analyse(FakeIds.JOB_PHOTOS))
         }
     }
 
-    /** Des suppressions prévues : montrées au-dessus des filtres, même sur « Conflits ». */
+    /** À double sens, avec des suppressions des deux côtés. */
     @Test fun analyseSuppressions() = shell("Analyse-suppressions") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
     /** Rien que des fichiers renommés, sur le NAS et sur le téléphone : le bouton les compte. */
     @Test fun analyseRenommages() = shell("Analyse-renommages") { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
-    /** La ligne touchée : la liste des fichiers à supprimer du stockage. */
+    /** Les listes des tuiles et des lignes : ce qui part (remplacés d'abord), ce qui est renommé, ce qui est ignoré. */
+    @Test fun analyseEnvoisListe() = analysisList("Analyse-envois-liste") { rule.onNodeWithContentDescription("à envoyer", substring = true) }
+
+    @Test fun analyseRenommagesListe() = analysisList("Analyse-renommages-liste") { rule.onNodeWithText("14 fichiers à renommer") }
+
+    @Test fun analyseIgnoresListe() = analysisList("Analyse-ignores-liste") { rule.onNodeWithText("5 éléments ignorés") }
+
+    private fun analysisList(name: String, node: () -> SemanticsNodeInteraction) =
+        shell(name, interact = { node().performSemanticsAction(SemanticsActions.OnClick) }) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
+
+    /** La tuile touchée : la liste des fichiers à supprimer du stockage. */
     @Test fun analyseSuppressionsListe() = shell(
         "Analyse-suppressions-liste",
-        interact = { rule.onNodeWithText("14 fichiers à supprimer").performSemanticsAction(SemanticsActions.OnClick) },
+        interact = { rule.onNodeWithContentDescription("14 à supprimer", substring = true).performSemanticsAction(SemanticsActions.OnClick) },
     ) { open(Screen.Analyse(FakeIds.JOB_DOCUMENTS)) }
 
     /** Conflit « supprimé d'un côté » tranché pour ce côté : « Supprimer », et une suppression de plus au-dessus. */
@@ -417,8 +428,13 @@ class ScreenBench {
         override val analyses = MutableStateFlow(
             mapOf(
                 FakeIds.JOB_DOCUMENTS to Analysis(
-                    FakeIds.JOB_DOCUMENTS, comparedFiles = 1_248, duration = Duration.ofSeconds(3), toCopy = 0, conflicts = emptyList(),
-                    ignored = 4, identical = 1_233, toRenameOnRemote = 14, toRenameOnLocal = 1, createdAt = benchClock,
+                    FakeIds.JOB_DOCUMENTS, SyncMethod.TwoWay, comparedFiles = 1_248, duration = Duration.ofSeconds(3), conflicts = emptyList(),
+                    identical = 1_233, createdAt = benchClock,
+                    renamedOnRemote = List(14) {
+                        val new = "Factures/2026/Facture %02d.pdf".format(it + 1)
+                        RenamedFile(if (it % 2 == 0) "Factures/2026/scan_%04d.pdf".format(it + 31) else "À trier/Facture %02d.pdf".format(it + 1), new)
+                    },
+                    renamedOnLocal = listOf(RenamedFile("Notes.md", "Notes réunion.md")),
                 ),
             ),
         )
