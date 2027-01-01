@@ -48,11 +48,11 @@ data class SyncRun(
 ) {
     /** Avancement 0..1 (barres), sur la même base que [percent]. */
     val fraction: Float
-        get() = when {
-            totalBytes > 0 -> (doneBytes.toDouble() / totalBytes).toFloat()
-            totalFiles > 0 -> doneFiles.toFloat() / totalFiles
-            else -> 1f
-        }.coerceIn(0f, 1f)
+        get() {
+            val total = progressWeight(totalBytes, totalFiles)
+            return if (total <= 0) 1f
+            else (progressWeight(doneBytes, doneFiles).toDouble() / total).toFloat().coerceIn(0f, 1f)
+        }
 
     /** Mise en pause par l'utilisateur, puis arrêtée par Android : elle attend « Reprendre » sans rien occuper. */
     val pausedAtRest: Boolean get() = atRest && paused
@@ -62,14 +62,23 @@ data class SyncRun(
 }
 
 /**
- * Le pourcentage d'une synchro, arrondi vers le bas : en volume copié, pour qu'un gros fichier ne le bloque pas près de
- * la fin ; en fichiers quand il n'y a rien à copier (suppressions, renommages). Null quand il n'y a rien à faire.
+ * Ce que pèse chaque action dans l'avancement, en plus des octets qu'elle copie : supprimer, renommer ou créer un dossier
+ * ne copie rien mais prend du temps. Assez petit pour que les gros fichiers gardent leur poids.
  */
-fun progressPercent(doneBytes: Long, totalBytes: Long, doneFiles: Int, totalFiles: Int): Int? = when {
-    totalBytes > 0 -> (doneBytes * 100 / totalBytes).toInt()
-    totalFiles > 0 -> (doneFiles * 100L / totalFiles).toInt()
-    else -> null
-}?.coerceIn(0, 100)
+private const val ACTION_WEIGHT_BYTES = 512L * 1024
+
+private fun progressWeight(bytes: Long, actions: Int): Long = bytes + actions * ACTION_WEIGHT_BYTES
+
+/**
+ * Le pourcentage d'une synchro, arrondi vers le bas : en volume copié, pour qu'un gros fichier ne le bloque pas près de
+ * la fin, plus un petit poids par action ([ACTION_WEIGHT_BYTES]), pour que 100 % attende aussi les suppressions. Sans
+ * rien à copier, il revient donc à compter les actions. Null quand il n'y a rien à faire.
+ */
+fun progressPercent(doneBytes: Long, totalBytes: Long, doneFiles: Int, totalFiles: Int): Int? {
+    val total = progressWeight(totalBytes, totalFiles)
+    if (total <= 0) return null
+    return (progressWeight(doneBytes, doneFiles) * 100 / total).toInt().coerceIn(0, 100)
+}
 
 /** Issue d'une synchro passée. */
 enum class RunOutcome { Success, Conflicts, Failed }
