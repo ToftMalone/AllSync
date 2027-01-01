@@ -786,6 +786,8 @@ Contrats : `exec/RunRegistry` (fait), `exec/SyncRunner` (fait), `exec/SyncLaunch
 ### 6.2 Notification de progression (canal « Synchro en cours », priorité basse)
 Titre = nom du job, texte = « 62 % · 12,4 Mo/s · 3 min restantes », barre de progression, actions « Pause »/« Reprendre »
 et « Arrêter » (PendingIntent → récepteur → registry). Tap → ouvre Synchro en cours. Mise à jour au plus 1/s.
+Le pourcentage et la barre sont les mêmes partout (notification, Synchro en cours, carte du job, Accueil) : en volume
+copié ; en fichiers quand il n'y a rien à copier (décision de Thomas, 01/01/2027).
 Affichée pour **toute** synchro, automatique et courte comprise, dès qu'elle commence et jusqu'à sa fin. Sans premier plan
 (synchro automatique courte, ou premier plan refusé par Android), c'est une notification ordinaire : elle s'efface
 d'elle-même après 15 min sans mise à jour (processus tué), ou au démarrage suivant de l'app.

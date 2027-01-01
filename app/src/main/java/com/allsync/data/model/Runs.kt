@@ -46,15 +46,30 @@ data class SyncRun(
     /** Rien ne tourne : en pause mais arrêtée par Android, ou reprise demandée et pas encore repartie. */
     val atRest: Boolean = false,
 ) {
-    /** Avancement 0..1. */
-    val fraction: Float get() = if (totalFiles == 0) 1f else doneFiles.toFloat() / totalFiles
+    /** Avancement 0..1 (barres), sur la même base que [percent]. */
+    val fraction: Float
+        get() = when {
+            totalBytes > 0 -> (doneBytes.toDouble() / totalBytes).toFloat()
+            totalFiles > 0 -> doneFiles.toFloat() / totalFiles
+            else -> 1f
+        }.coerceIn(0f, 1f)
 
     /** Mise en pause par l'utilisateur, puis arrêtée par Android : elle attend « Reprendre » sans rien occuper. */
     val pausedAtRest: Boolean get() = atRest && paused
 
-    /** Avancement en pour cent, arrondi vers le bas (« 62 % »). */
-    val percent: Int get() = (fraction * 100).toInt().coerceIn(0, 100)
+    /** Avancement en pour cent (« 62 % »), le même que dans la notification. */
+    val percent: Int get() = progressPercent(doneBytes, totalBytes, doneFiles, totalFiles) ?: 100
 }
+
+/**
+ * Le pourcentage d'une synchro, arrondi vers le bas : en volume copié, pour qu'un gros fichier ne le bloque pas près de
+ * la fin ; en fichiers quand il n'y a rien à copier (suppressions, renommages). Null quand il n'y a rien à faire.
+ */
+fun progressPercent(doneBytes: Long, totalBytes: Long, doneFiles: Int, totalFiles: Int): Int? = when {
+    totalBytes > 0 -> (doneBytes * 100 / totalBytes).toInt()
+    totalFiles > 0 -> (doneFiles * 100L / totalFiles).toInt()
+    else -> null
+}?.coerceIn(0, 100)
 
 /** Issue d'une synchro passée. */
 enum class RunOutcome { Success, Conflicts, Failed }

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import com.allsync.MainActivity
 import com.allsync.R
+import com.allsync.data.model.progressPercent
 import com.allsync.exec.NotificationActionReceiver
 import com.allsync.sync.SyncPhase
 import com.allsync.sync.SyncProgress
@@ -182,11 +183,7 @@ object SyncNotifications {
 
 /** Le texte de la notification de progression, testable en JVM. */
 object ProgressText {
-    fun percent(p: SyncProgress): Int = when {
-        p.totalBytes > 0 -> ((p.doneBytes * 100) / p.totalBytes).toInt()
-        p.totalFiles > 0 -> (p.doneFiles * 100) / p.totalFiles
-        else -> 0
-    }.coerceIn(0, 100)
+    fun percent(p: SyncProgress): Int = progressPercent(p.doneBytes, p.totalBytes, p.doneFiles, p.totalFiles) ?: 0
 
     /** Secondes restantes d'après le débit, ou null s'il n'est pas encore connu. */
     fun secondsLeft(p: SyncProgress): Long? {
