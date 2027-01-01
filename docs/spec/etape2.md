@@ -21,7 +21,7 @@ versions selon la règle validée (0 à 10 dans `.allsync/`). Dans le doute, on 
 | Exécution (Q26) | « Synchroniser » = job UIDT (Android 14+), repli service au premier plan `dataSync` ; planifié = WorkManager périodique (≥ 15 min), reprise fichier par fichier. |
 | Modes (Q27) | Miroir avertit (bandeau ; sans ancienne version gardée, il dit que rien ne pourra être récupéré) ; Sauvegarde ne supprime jamais rien ; « Garder les anciennes versions » visible partout (Q37). |
 | Conflits (Q28) | Me demander / Le plus récent gagne / Téléphone gagne (source) / Stockage gagne (destination) / Garder les deux ; « Les deux » = `nom (conflit AAAA-MM-JJ HHmm).ext`. |
-| Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). Les suppressions prévues, conflits tranchés compris, sont toujours visibles quel que soit le filtre. Analyse de plus de 10 min au moment de synchroniser : rien n'est lancé, elle est refaite et à relire. |
+| Analyse (Q29) | « Synchroniser N fichiers » actif même avec des conflits non tranchés (ils restent « À trancher »). Ce que fera la synchro est dit par quatre tuiles, toujours là même à 0 : à envoyer, à recevoir, à supprimer du distant, à supprimer du téléphone, conflits tranchés compris (validé par Thomas le 01/01/2027, à la place des tuiles et des puces de filtre de la maquette ; détail : etape1.md, question 29). Analyse de plus de 10 min au moment de synchroniser : rien n'est lancé, elle est refaite et à relire. |
 | Planification (Q30) | 15 min / 1 h / 6 h / 1 jour, ou « Personnalisé… » (nombre entier en minutes, heures ou jours, de 15 min à 30 jours ; validé par Thomas le 20/12/2026), ou « Chaque jour à une heure précise » (v0.8, §6.3) ; « À chaque nouveau fichier » (« nouvelle photo » pour DCIM). |
 | Filtres (Q31) | glob, `/` final = dossier, inclusion vide = tout. |
 | Versions (Q32) | 0–10, dossier `.allsync/` côté destination. |
@@ -503,7 +503,7 @@ copie et suppression, comme avant.
   renommage ne se peut pas (refusé par le stockage, fichier changé ou nom pris entre-temps), le nouveau est copié (§5.7),
   puis l'ancien supprimé **seulement une fois la copie faite**, avec les vérifications d'une suppression. Nom interdit en
   face : fichier en erreur, l'ancien reste.
-- *Affichage* : « N fichiers à renommer » dans l'Analyse, avec le côté ; « renommés » au bilan, dans l'historique, la
+- *Affichage* : « N fichiers à renommer » dans l'Analyse, avec le côté et la liste « ancien → nouveau » ; « renommés » au bilan, dans l'historique, la
   notification de fin et le CSV (`runs.renamed`). Ni envoyés, ni reçus, ni supprimés, et sans octets.
 
 ### 5.3 Table de décision par méthode
